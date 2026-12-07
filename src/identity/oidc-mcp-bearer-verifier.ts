@@ -17,7 +17,7 @@ import {
   IdentityProviderFailure,
 } from "../core/errors.js";
 import type {ExternalIdentity} from "../core/installation-identity.js";
-import {requireOidcIssuer} from "./oidc-issuer.js";
+import {normalizeOidcIssuer, requireOidcIssuer} from "./oidc-issuer.js";
 
 const defaultAlgorithms = ["RS256", "ES256"];
 const idTokenType = "ID";
@@ -67,6 +67,12 @@ export interface OidcMcpBearerVerifierConfig {
   readonly audience: string;
   readonly fetch?: typeof globalThis.fetch;
   readonly issuer: string;
+  /**
+   * The issuer exactly as discovery published it, when it differs from the
+   * configured value only by normalization (such as a trailing slash). Tokens
+   * must name this exact string in `iss`. Defaults to the normalized issuer.
+   */
+  readonly tokenIssuer?: string;
   readonly jwksUri: string;
   readonly userInfoEndpoint?: string | null;
 }
@@ -79,6 +85,7 @@ export class OidcMcpBearerVerifier implements ExternalMcpBearerVerifier {
   readonly #issuer: string;
   readonly #jwks: ReturnType<typeof createRemoteJWKSet>;
   readonly #provider: string;
+  readonly #tokenIssuer: string;
   readonly #userInfoEndpoint: string | null;
 
   constructor(config: OidcMcpBearerVerifierConfig) {
@@ -90,6 +97,11 @@ export class OidcMcpBearerVerifier implements ExternalMcpBearerVerifier {
     // Browser login records the same provider name, so one person keeps one
     // membership whether they arrive through the interface or through MCP.
     this.#provider = `oidc:${this.#issuer}`;
+    const tokenIssuer = config.tokenIssuer ?? this.#issuer;
+    if (normalizeOidcIssuer(tokenIssuer) !== this.#issuer) {
+      throw new Error("The OIDC token issuer must name the configured issuer.");
+    }
+    this.#tokenIssuer = tokenIssuer;
     this.#userInfoEndpoint = config.userInfoEndpoint ?? null;
     this.#jwks = createRemoteJWKSet(new URL(config.jwksUri), {
       cacheMaxAge: jwksCacheMilliseconds,
@@ -153,7 +165,7 @@ export class OidcMcpBearerVerifier implements ExternalMcpBearerVerifier {
           algorithms: this.#algorithms,
           audience: this.#audience,
           clockTolerance,
-          issuer: this.#issuer,
+          issuer: this.#tokenIssuer,
         });
         return result;
       },
