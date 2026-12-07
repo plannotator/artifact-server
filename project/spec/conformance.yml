@@ -1710,14 +1710,14 @@ requirements:
     depends_on: [AUTH-001, AUTH-023, AUTH-025]
     evidence: []
 
-  - id: AUTH-029
+  - id: AUTH-034
     kind: behavior
     behavior: A browser whose identity-provider sign-in resolves to a person this installation does not admit sees an application page that names the account the provider returned and offers a fresh sign-in that asks the provider to let the person choose another account; API and MCP clients keep the IDENTITY_ADMISSION_DENIED JSON error, and the normal sign-in path does not force account selection.
     owner: authorization
     source: {file: oidc-interactive-login-spec.md, anchor: refused-browser-sign-in}
     acceptance:
-      behavior: {id: AUTH-029-B, description: "Sign in through a real stub OIDC provider as an unadmitted person, receive a 403 HTML page naming the provider email with a same-origin different-account link, follow it to a new authorization request carrying prompt=select_account with fresh state and nonce, and complete sign-in as an admitted person back to the original return path."}
-      failure: {id: AUTH-029-F, description: "An email or returnTo carrying HTML is escaped and never executes; JSON, header-less, and non-navigation script clients keep the exact JSON error without the email; unsupported prompt values are refused before any provider redirect; no member, binding, or session is created for the refused person."}
+      behavior: {id: AUTH-034-B, description: "Sign in through a real stub OIDC provider as an unadmitted person, receive a 403 HTML page naming the provider email with a same-origin different-account link, follow it to a new authorization request carrying prompt=select_account with fresh state and nonce, and complete sign-in as an admitted person back to the original return path."}
+      failure: {id: AUTH-034-F, description: "An email or returnTo carrying HTML is escaped and never executes; JSON, header-less, and non-navigation script clients keep the exact JSON error without the email; unsupported prompt values are refused before any provider redirect; no member, binding, or session is created for the refused person."}
     deployments: *all
     status: implementing
     proof_gap: The Node conformance test proves the refusal page, the account switch, the JSON contract, and fail-closed admission against a real stub OIDC provider; the Cloudflare Worker test proves only that the shared HTTP application forwards prompt=select_account to a generic OIDC issuer. WorkOS AuthKit has no documented select_account prompt, so its account switch sends the documented max_age=0 instead, proved only at the authorization-URL level. No deployment evidence run is recorded yet.

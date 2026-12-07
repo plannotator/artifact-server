@@ -72,7 +72,7 @@ describe("browser sign-in as a person who is not admitted", () => {
     await removeTestInstallation(installation);
   });
 
-  test("AUTH-029-B: a refused browser sign-in names the provider account and switches accounts with prompt=select_account", async () => {
+  test("AUTH-034-B: a refused browser sign-in names the provider account and switches accounts with prompt=select_account", async () => {
     server = await startOidcServer(installation, provider);
     provider.claims.email = strangerEmail;
     provider.claims.subject = strangerSubject;
@@ -136,7 +136,7 @@ describe("browser sign-in as a person who is not admitted", () => {
     expect(rowCount(installation, "application_sessions")).toBe(1);
   });
 
-  test("AUTH-029-F: the refusal page escapes the provider email, API clients keep JSON, and nothing is created", async () => {
+  test("AUTH-034-F: the refusal page escapes the provider email, API clients keep JSON, and nothing is created", async () => {
     server = await startOidcServer(installation, provider);
     const hostileEmail =
       "\"><script>alert(1)</script><img src=x onerror=alert(2)>'&@example.test";
