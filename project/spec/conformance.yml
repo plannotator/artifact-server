@@ -2558,15 +2558,15 @@ requirements:
 
   - id: CMT-022
     kind: behavior
-    behavior: Ordinary same-frame fragment-only links in HTML Review previews scroll within the rendered document without navigating to the injected resource base or weakening sandbox isolation.
+    behavior: Ordinary same-frame fragment-only links in HTML Review previews perform a real same-document fragment navigation of the rendered document, with native scrolling, `:target`, and `hashchange`, without navigating to the injected resource base or weakening sandbox isolation.
     owner: artifact-comments
     source: {file: artifact-comments-spec.md, anchor: html-fragment-navigation}
     acceptance:
-      behavior: {id: CMT-022-B, description: "In Interact mode, activate nested, encoded, legacy named, and keyboard fragment links and observe the target within the same sandboxed document; empty and top fragments return to the document start with no navigation request."}
-      failure: {id: CMT-022-F, description: "Missing and malformed fragment targets cause no navigation or script error, authored element and document cancellation retains control, and Annotate mode can save a comment on a link without scrolling or weakening the opaque-origin sandbox."}
+      behavior: {id: CMT-022-B, description: "In Interact mode, activate nested, encoded, legacy named, keyboard, and hash-route fragment links and observe the target scrolled into view with `:target` applied, a `hashchange` event per changed fragment, and the document URL kept at about:srcdoc; repeating the current fragment scrolls again without a hashchange, and empty and top fragments return to the document start with no navigation request."}
+      failure: {id: CMT-022-F, description: "Missing and malformed fragment targets change only the fragment, with no scroll, document navigation, or script error; authored element and document cancellation retains control without a hashchange; and an Annotate mode link click opens the comment composer without a fragment navigation or weakening the opaque-origin sandbox."}
     deployments: *all
     status: behavior_verified
-    proof_gap: Local Chromium production-build evidence proves fragment scrolling, cancellation, annotation ownership, and retained sandbox isolation. Equivalent Firefox, WebKit, and team-deployment evidence remains unrecorded; URL hash and history emulation are outside this contract.
+    proof_gap: Local Chromium production-build evidence proves native fragment navigation, `:target`, `hashchange`, cancellation, annotation ownership, and retained sandbox isolation. Equivalent Firefox, WebKit, and team-deployment evidence remains unrecorded.
     depends_on: [CMT-014, CMT-018]
     evidence:
       - deployment: local

@@ -314,14 +314,18 @@ browser focus and button semantics remain intact.
 ### HTML fragment navigation
 
 In Interact mode, ordinary same-frame fragment-only links in HTML previews
-scroll to an element ID or legacy named anchor within the rendered document.
-Encoded fragments and keyboard activation work; an empty fragment returns to
-the top. Missing or malformed targets cannot navigate to the injected resource
-base URL. Authored element and document click cancellation and Annotate mode
-retain ownership of their gestures. Modified clicks, downloads, and other browsing targets retain
-their authored behavior. This preview behavior changes scrolling and focus,
-without emulating URL hash changes or browser history. It preserves stored
-artifact bytes, relative resource resolution, and the opaque-origin sandbox.
+perform a real same-document fragment navigation of the rendered document,
+whose URL stays `about:srcdoc` with the new fragment. The browser scrolls to an
+element ID or legacy named anchor, applies `:target`, records the fragment in
+frame history, and fires `hashchange`, so hash-based routers inside an
+artifact work. Encoded fragments and keyboard activation work; an empty or
+`top` fragment returns to the top. Missing or malformed targets change only the
+fragment and cannot navigate to the injected resource base URL. Authored
+element and document click cancellation and Annotate mode retain ownership of
+their gestures. Modified clicks, downloads, and other browsing targets retain
+their authored behavior. The preview preserves stored artifact bytes, relative
+resource resolution, the frame Content Security Policy, and the opaque-origin
+sandbox.
 
 ### Review route resolution
 

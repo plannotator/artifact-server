@@ -8,6 +8,8 @@ import {
 } from "./browser-fixture.js";
 import {listThreadsOverApi} from "./comment-api.js";
 
+const targetOutline = "rgb(200, 0, 0)";
+
 const anchorArtifact = `<!doctype html>
 <html lang="en">
   <head>
@@ -16,6 +18,8 @@ const anchorArtifact = `<!doctype html>
       body { margin: 0; }
       nav { position: fixed; top: 0; background: white; z-index: 1; }
       section { height: 1200px; padding-top: 80px; }
+      :target { outline: 3px solid rgb(200, 0, 0); }
+      #hash-log { display: none; }
     </style>
   </head>
   <body>
@@ -29,6 +33,9 @@ const anchorArtifact = `<!doctype html>
       <a id="empty-link" href="#">Document start</a>
       <a id="top-link" href="#top">Top</a>
       <a id="owned-link" href="#section">Authored action</a>
+      <a id="route-link" href="#/settings">Settings route</a>
+      <output id="route">/</output>
+      <ol id="hash-log"></ol>
     </nav>
     <section><h1>Fragment links remain in the preview</h1></section>
     <section id="section"><h2>Nested target</h2></section>
@@ -36,6 +43,13 @@ const anchorArtifact = `<!doctype html>
     <section><a name="legacy">Legacy target</a></section>
     <section id="keyboard"><h2>Keyboard target</h2></section>
     <script>
+      window.addEventListener("hashchange", function (event) {
+        var entry = document.createElement("li");
+        entry.textContent = event.newURL.replace(/^[^#]*/, "");
+        document.getElementById("hash-log").append(entry);
+        document.getElementById("route").textContent =
+          location.hash.indexOf("#/") === 0 ? location.hash.slice(1) : "/";
+      });
       document.addEventListener("click", function (event) {
         if (event.target.id === "owned-link") {
           event.preventDefault();
@@ -52,7 +66,7 @@ const anchorArtifact = `<!doctype html>
 </html>`;
 
 test.describe("Review fragment links", () => {
-  test("CMT-022-B CMT-022-F: fragment links scroll within the sandbox and tolerate invalid targets without navigation", async ({browser}) => {
+  test("CMT-022-B CMT-022-F: fragment links navigate within the sandboxed document and tolerate invalid targets", async ({browser}) => {
     const fixture = await startBrowserFixture(browser);
     try {
       const published = await publishNew(fixture.server, fixture.installation, {
@@ -75,11 +89,11 @@ test.describe("Review fragment links", () => {
       expect(contentBase).toMatch(/^http:\/\/review-[a-f0-9]+\.localhost:\d+\/$/u);
       await preview.locator("#nested-link").focus();
       await fixture.page.keyboard.press("Escape");
-      await expect(fixture.page.getByRole("button", {name: /^Interact mode:/u}))
-        .toHaveAttribute("aria-pressed", "false");
+      const interactMode = fixture.page.getByRole("button", {name: /^Interact mode:/u});
+      await expect(interactMode).toHaveAttribute("aria-pressed", "false");
       const reviewUrl = fixture.page.url();
-      const previewUrl = await preview.locator("body").evaluate(() => window.location.href);
-      expect(previewUrl).toBe("about:srcdoc");
+      expect(await previewLocation(preview)).toBe("about:srcdoc");
+      await expect(preview.locator("#section")).not.toHaveCSS("outline-color", targetOutline);
 
       const navigations: string[] = [];
       const documentRequests: string[] = [];
@@ -89,46 +103,82 @@ test.describe("Review fragment links", () => {
         if (request.isNavigationRequest()) documentRequests.push(request.url());
       });
       fixture.page.on("pageerror", (error) => browserErrors.push(error.message));
+      const hashChanges = preview.locator("#hash-log li");
 
       await preview.locator("#nested-link span").click();
       await expectTargetAtTop(preview, "#section");
+      await expect(hashChanges).toHaveText(["#section"]);
+      expect(await previewLocation(preview)).toBe("about:srcdoc#section");
+      await expect(preview.locator("#section")).toHaveCSS("outline-color", targetOutline);
+      await preview.locator("body").evaluate(() => window.scrollTo(0, 0));
+      await preview.locator("#nested-link").click();
+      await expectTargetAtTop(preview, "#section");
+      await expect(hashChanges).toHaveText(["#section"]);
+
       await preview.locator("#encoded-link").click();
       await expectTargetAtTop(preview, '[id="café [section]"]');
+      await expect(preview.locator('[id="café [section]"]')).toHaveCSS("outline-color", targetOutline);
+      await expect(preview.locator("#section")).not.toHaveCSS("outline-color", targetOutline);
       await preview.locator("#named-link").click();
       await expectTargetAtTop(preview, 'a[name="legacy"]');
       await preview.locator("#keyboard-link").focus();
       await fixture.page.keyboard.press("Enter");
       await expectTargetAtTop(preview, "#keyboard");
+      await expect(hashChanges).toHaveText([
+        "#section", "#caf%C3%A9%20%5Bsection%5D", "#legacy", "#keyboard",
+      ]);
 
       const beforeMissing = await preview.locator("body").evaluate(() => window.scrollY);
       await preview.locator("#missing-link").click();
+      await expect(hashChanges.last()).toHaveText("#missing");
       expect(await preview.locator("body").evaluate(() => window.scrollY)).toBe(beforeMissing);
+      expect(await preview.locator("body").evaluate(() => document.querySelector(":target"))).toBeNull();
       await preview.locator("#malformed-link").click();
+      await expect(hashChanges.last()).toHaveText("#bad%escape");
       expect(await preview.locator("body").evaluate(() => window.scrollY)).toBe(beforeMissing);
       await preview.locator("#empty-link").click();
       await expect.poll(() => preview.locator("body").evaluate(() => window.scrollY)).toBe(0);
+      await expect(hashChanges.last()).toHaveText("#");
       await preview.locator("#nested-link").click();
       await expectTargetAtTop(preview, "#section");
       await preview.locator("#top-link").click();
       await expect.poll(() => preview.locator("body").evaluate(() => window.scrollY)).toBe(0);
+      await expect(hashChanges.last()).toHaveText("#top");
+      const settledChanges = await hashChanges.count();
       await preview.locator("#owned-link").click();
       await expect(preview.locator("#owned-link")).toHaveText("Authored action handled");
       expect(await preview.locator("body").evaluate(() => window.scrollY)).toBe(0);
+      await expect(hashChanges).toHaveCount(settledChanges);
       await preview.locator("#dynamic-link").click();
       await expectTargetAtTop(preview, "#section");
+      await preview.locator("#route-link").click();
+      await expect(preview.locator("#route")).toHaveText("/settings");
+      await expect(hashChanges.last()).toHaveText("#/settings");
+      expect(await previewLocation(preview)).toBe("about:srcdoc#/settings");
+
+      const routedChanges = await hashChanges.count();
+      await interactMode.click();
+      await expect(fixture.page.getByRole("button", {name: /^Annotate mode:/u}))
+        .toHaveAttribute("aria-pressed", "true");
+      await preview.locator("#nested-link span").click();
+      await expect(review.getByPlaceholder("Add a comment...")).toBeVisible();
+      await expect(hashChanges).toHaveCount(routedChanges);
+      expect(await previewLocation(preview)).toBe("about:srcdoc#/settings");
 
       await expect(preview.locator("h1")).toHaveText("Fragment links remain in the preview");
-      expect(navigations).toEqual([]);
+      await expect(review.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts");
+      expect(await preview.locator("base").getAttribute("href")).toBe(contentBase);
+      expect(navigations.length).toBeGreaterThan(0);
+      expect(navigations.filter((url) => !url.startsWith("about:srcdoc#"))).toEqual([]);
       expect(documentRequests).toEqual([]);
       expect(browserErrors).toEqual([]);
       expect(fixture.page.url()).toBe(reviewUrl);
-      expect(await preview.locator("body").evaluate(() => window.location.href)).toBe(previewUrl);
     } finally {
       await stopBrowserFixture(fixture);
     }
   });
 
-  test("CMT-022-F CMT-014-B: fragment links remain selectable for comments in annotation mode", async ({browser}) => {
+  test("fragment links remain selectable for comments in annotation mode", async ({browser}) => {
     const fixture = await startBrowserFixture(browser);
     try {
       const published = await publishNew(fixture.server, fixture.installation, {
@@ -164,6 +214,10 @@ test.describe("Review fragment links", () => {
     }
   });
 });
+
+async function previewLocation(preview: FrameLocator): Promise<string> {
+  return preview.locator("body").evaluate(() => window.location.href);
+}
 
 async function expectTargetAtTop(preview: FrameLocator, selector: string): Promise<void> {
   await expect.poll(() => preview.locator(selector).evaluate((element) =>
