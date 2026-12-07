@@ -2573,7 +2573,7 @@ requirements:
         tests: [CMT-022-B, CMT-022-F]
         result: pass
         run: project/evidence/html-fragment-navigation-browser.json
-        recorded_at: "2026-10-06T15:37:19.847Z"
+        recorded_at: "2026-12-07T23:37:54.642Z"
 
   - id: ADM-001
     kind: behavior
