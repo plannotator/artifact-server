@@ -167,6 +167,7 @@ const actionSchema = z.enum([
 const stagedUploadGrantRowSchema = z.object({
   grantDigest: z.string().nullable(),
   principalId: z.string(),
+  projectArchivedAt: z.string().nullable(),
   projectId: z.string(),
 });
 const projectRowSchema = z.object({
@@ -2162,9 +2163,13 @@ export function createD1ArtifactRepository(
     findStagedUpload: readStagedUploadOrNull,
     findStagedUploadGrant: async (uploadId: string) => {
       const row = await database.prepare(`
-        SELECT grant_digest AS grantDigest, principal_id AS principalId,
-          project_id AS projectId
-        FROM staged_uploads WHERE id = ?
+        SELECT upload.grant_digest AS grantDigest,
+          upload.principal_id AS principalId,
+          project.archived_at AS projectArchivedAt,
+          upload.project_id AS projectId
+        FROM staged_uploads AS upload
+        JOIN projects AS project ON project.id = upload.project_id
+        WHERE upload.id = ?
       `).bind(uploadId).first();
       return stagedUploadGrantRowSchema.nullable().parse(row ?? null);
     },

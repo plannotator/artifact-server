@@ -23,7 +23,7 @@ describe("staged upload grant storage on SQLite", () => {
     await rm(directory, {force: true, recursive: true});
   });
 
-  test("stores the grant digest and finds it by upload id alone", async () => {
+  test("stores the grant digest and finds it with its project state by upload id alone", async () => {
     const repository = new SqliteArtifactRepository(databasePath);
     try {
       const projectId = await defaultProjectId(repository);
@@ -37,14 +37,22 @@ describe("staged upload grant storage on SQLite", () => {
       expect(await repository.findStagedUploadGrant("upl_with_grant")).toEqual({
         grantDigest: "a".repeat(64),
         principalId: "member_owner",
+        projectArchivedAt: null,
         projectId,
       });
       expect(await repository.findStagedUploadGrant("upl_without_grant")).toEqual({
         grantDigest: null,
         principalId: "member_owner",
+        projectArchivedAt: null,
         projectId,
       });
       expect(await repository.findStagedUploadGrant("upl_missing")).toBeNull();
+
+      const archivedAt = "2026-10-12T08:30:00.000Z";
+      await repository.setProjectArchive({archivedAt, projectId});
+      expect(await repository.findStagedUploadGrant("upl_with_grant")).toMatchObject({
+        projectArchivedAt: archivedAt,
+      });
     } finally {
       repository.close();
     }

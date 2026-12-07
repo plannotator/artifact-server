@@ -692,6 +692,8 @@ export interface ContentSessionRepository {
 export interface StagedUploadGrantRecord {
   readonly grantDigest: string | null;
   readonly principalId: string;
+  /** When the upload's project was archived, or null while it is active. */
+  readonly projectArchivedAt: string | null;
   readonly projectId: string;
 }
 

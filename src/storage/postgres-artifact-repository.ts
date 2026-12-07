@@ -345,6 +345,7 @@ const stagedUploadFileRowSchema = z.object({
 const stagedUploadGrantRowSchema = z.object({
   grantDigest: z.string().nullable(),
   principalId: z.string(),
+  projectArchivedAt: z.string().nullable(),
   projectId: z.string(),
 });
 const expiredStagedUploadRowSchema = z.object({
@@ -2161,10 +2162,16 @@ export class PostgresArtifactRepository implements
     const installationId = this.#installationId;
     return this.#database.run(Effect.gen(function*() {
       const sql = yield* SqlClient;
-      const rows = yield* sql`SELECT grant_digest AS "grantDigest",
-          principal_id AS "principalId", project_id AS "projectId"
-        FROM staged_uploads
-        WHERE installation_id = ${installationId} AND id = ${uploadId}`;
+      const rows = yield* sql`SELECT upload.grant_digest AS "grantDigest",
+          upload.principal_id AS "principalId",
+          project.archived_at AS "projectArchivedAt",
+          upload.project_id AS "projectId"
+        FROM staged_uploads AS upload
+        JOIN projects AS project
+          ON project.installation_id = upload.installation_id
+          AND project.id = upload.project_id
+        WHERE upload.installation_id = ${installationId}
+          AND upload.id = ${uploadId}`;
       return stagedUploadGrantRowSchema.nullable().parse(rows[0] ?? null);
     }));
   }

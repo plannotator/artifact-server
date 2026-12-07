@@ -2065,9 +2065,15 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
       expect(await repository.findStagedUploadGrant(uploadId)).toEqual({
         grantDigest: "c".repeat(64),
         principalId: "member_owner",
+        projectArchivedAt: null,
         projectId: defaultProjectId,
       });
       expect(await other.findStagedUploadGrant(uploadId)).toBeNull();
+      const archivedAt = new Date().toISOString();
+      await repository.setProjectArchive({archivedAt, projectId: defaultProjectId});
+      expect(await repository.findStagedUploadGrant(uploadId)).toMatchObject({
+        projectArchivedAt: archivedAt,
+      });
     } finally {
       await database.close();
       await server.stop();

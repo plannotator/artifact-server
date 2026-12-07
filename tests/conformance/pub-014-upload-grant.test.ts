@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import {mkdtemp, rm} from "node:fs/promises";
+import {mkdtemp, readdir, readFile, rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import path from "node:path";
 
@@ -30,6 +30,7 @@ import {LocalStagingStore} from "../../src/storage/local-staging-store.js";
 import {SqliteArtifactRepository} from "../../src/storage/sqlite-artifact-repository.js";
 import {SqliteIdentityRepository} from "../../src/storage/sqlite-identity-repository.js";
 import {
+  apiHeaders,
   createTestInstallation,
   removeTestInstallation,
   type RunningTestServer,
@@ -48,12 +49,19 @@ const uploadPlanSchema = z.object({
     path: z.string(),
     uploadUrl: z.url(),
   })).min(1),
+  projectId: z.string(),
   uploadGrant: z.object({
     expiresAt: z.string(),
     scheme: z.literal("Bearer"),
     token: z.string().startsWith("as_upg_"),
   }),
   uploadId: z.string(),
+});
+const restUploadPlanSchema = z.object({
+  files: z.array(z.object({uploadUrl: z.url()})).min(1),
+});
+const errorBodySchema = z.object({
+  error: z.object({code: z.string(), message: z.string()}),
 });
 const toolCallResultSchema = z.object({
   result: z.object({
@@ -128,6 +136,7 @@ describe("upload grants: staged upload service", () => {
     const stored = await repository.findStagedUploadGrant(upload.id);
     expect(stored?.grantDigest).toBe(createHash("sha256").update(token).digest("hex"));
     expect(JSON.stringify(stored)).not.toContain(token);
+    expect(await filesContaining(dataDirectory, token)).toEqual([]);
     const slot = upload.files[0];
     if (slot === undefined) throw new Error("The upload has no file slot.");
 
@@ -444,8 +453,18 @@ describe("upload grants: HTTP and MCP", () => {
         bytes,
       ),
       sendFile(ownFile.uploadUrl, changedGrant, bytes),
+      fetch(`${server.baseUrl}/mcp`, {
+        body: JSON.stringify({id: 1, jsonrpc: "2.0", method: "tools/list"}),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          Authorization: `Bearer ${grant}`,
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": protocolVersion,
+        },
+        method: "POST",
+      }),
     ]);
-    expect(refused.map(({status}) => status)).toEqual(Array(8).fill(401));
+    expect(refused.map(({status}) => status)).toEqual(Array(9).fill(401));
 
     expect((await sendFile(ownFile.uploadUrl, grant, bytes)).status).toBe(200);
     expect((await commit(own.uploadId, "upload-grant-http-closed")).isError).not.toBe(true);
@@ -454,8 +473,70 @@ describe("upload grants: HTTP and MCP", () => {
     clock.set(new Date(Date.parse(other.uploadGrant.expiresAt) + 1_000));
     expect((await sendFile(otherFile.uploadUrl, other.uploadGrant.token, bytes)).status)
       .toBe(410);
+
+    // An archived project refuses grant uploads exactly as it refuses API-key
+    // uploads: before any byte is read, so even undeclared bytes get 409.
+    const granted = await createPlan([{bytes, path: "index.html"}]);
+    const grantedFile = granted.files[0];
+    const keyed = restUploadPlanSchema.parse(await (await fetch(
+      `${server.baseUrl}/api/v1/uploads`,
+      {
+        body: JSON.stringify({
+          entryPath: "index.html",
+          files: [{
+            mediaType: "text/html",
+            path: "index.html",
+            sha256: createHash("sha256").update(bytes).digest("hex"),
+            size: bytes.byteLength,
+          }],
+          projectId: granted.projectId,
+        }),
+        headers: apiHeaders(installation, "upload-grant-archive-keyed-upload"),
+        method: "POST",
+      },
+    )).json());
+    const keyedFile = keyed.files[0];
+    if (grantedFile === undefined || keyedFile === undefined) {
+      throw new Error("An upload plan is empty.");
+    }
+    expect((await fetch(
+      `${server.baseUrl}/api/v1/projects/${granted.projectId}/archive`,
+      {
+        headers: apiHeaders(installation, "upload-grant-archive-project"),
+        method: "POST",
+      },
+    )).status).toBe(200);
+    const undeclared = new TextEncoder().encode("bytes nobody declared");
+    const archived = await Promise.all([
+      sendFile(grantedFile.uploadUrl, granted.uploadGrant.token, bytes),
+      sendFile(grantedFile.uploadUrl, granted.uploadGrant.token, undeclared),
+      sendFile(keyedFile.uploadUrl, installation.apiToken, bytes),
+      sendFile(keyedFile.uploadUrl, installation.apiToken, undeclared),
+    ]);
+    const archivedResults = await Promise.all(archived.map(async (response) => ({
+      code: errorBodySchema.parse(await response.json()).error.code,
+      status: response.status,
+    })));
+    expect(archivedResults).toEqual(Array.from(
+      {length: 4},
+      () => ({code: "PROJECT_ARCHIVED", status: 409}),
+    ));
   });
 });
+
+async function filesContaining(
+  directory: string,
+  needle: string,
+): Promise<readonly string[]> {
+  const entries = await readdir(directory, {recursive: true, withFileTypes: true});
+  const files = entries.filter((entry) => entry.isFile())
+    .map((entry) => path.join(entry.parentPath, entry.name));
+  const contents = await Promise.all(files.map(async (file) => ({
+    file,
+    found: (await readFile(file)).includes(needle),
+  })));
+  return contents.filter(({found}) => found).map(({file}) => file);
+}
 
 function sendFile(
   url: string,

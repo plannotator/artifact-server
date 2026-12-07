@@ -756,7 +756,7 @@ requirements:
     source: {file: decisions/0031-upload-grants-for-mcp-uploads.md, anchor: decision}
     acceptance:
       behavior: {id: PUB-014-B, description: "An MCP client whose credential /api/ refuses uploads every planned file with the returned grant, in parallel, and commits through MCP; the grant never appears in logs."}
-      failure: {id: PUB-014-F, description: "The grant is refused on another upload, another route, another method, a changed path, the wrong project, and when altered; after commit and after expiry it is refused with the upload's own error; the MCP credential itself is still refused on /api/."}
+      failure: {id: PUB-014-F, description: "The grant is refused on another upload, another route including MCP, another method, a changed path, the wrong project, and when altered; after commit and after expiry it is refused with the upload's own error; after its project is archived it is refused with PROJECT_ARCHIVED before any byte is read, as an API key is; the MCP credential itself is still refused on /api/."}
     deployments: *all
     status: implementing
     proof_gap: PUB-014-B and PUB-014-F run against the local SQLite server; Postgres and D1 runtime tests cover grant storage and a D1 publish through MCP. No deployment-specific evidence is recorded.

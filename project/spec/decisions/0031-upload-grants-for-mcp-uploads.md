@@ -17,6 +17,7 @@ and then commits through MCP as before.
 | --- | --- |
 | `PUT /api/v1/uploads/{id}/files/{token}` of its own upload, while open | the declared bytes are stored |
 | the same route after commit or expiry | the upload's own `UPLOAD_CLOSED` or `UPLOAD_EXPIRED` error |
+| the same route after its project is archived | `409 PROJECT_ARCHIVED`, before any byte is read |
 | any other upload, route, method, or project | `401 AUTHENTICATION_REQUIRED` |
 
 ## Why
@@ -67,6 +68,10 @@ runs the full publication check, and again at commit, because
 lets only the declared bytes in, like a presigned URL. A member deactivated
 during an upload can still store those bytes until the upload expires, at most
 one hour later, but cannot publish them. Expiry cleanup removes them.
+
+An archived project refuses grant uploads the way it refuses API-key uploads:
+the file route checks the upload's project before it reads any byte and answers
+`409 PROJECT_ARCHIVED`.
 
 ### Lifetime follows the upload
 

@@ -5,7 +5,7 @@ import {
   AuthenticationRequired,
   type AuthorizationDenied,
   StagingStorageFailure,
-  type ProjectArchived,
+  ProjectArchived,
   UploadClosed,
   UploadExpired,
   UploadFileNotFound,
@@ -401,6 +401,12 @@ function makeStagedUploadService(
     ) {
       return yield* new AuthenticationRequired({
         message: "A valid upload grant is required.",
+      });
+    }
+    // Refuse before reading any bytes, as the API-key path does.
+    if (record.projectArchivedAt !== null) {
+      return yield* new ProjectArchived({
+        message: "The project is archived and cannot accept new work.",
       });
     }
     const upload = yield* requiredUpload(
