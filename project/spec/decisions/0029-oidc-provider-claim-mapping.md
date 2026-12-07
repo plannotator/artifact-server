@@ -16,7 +16,7 @@ today's behavior:
 | --- | --- | --- |
 | `ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM` | `sub` | The ID-token and access-token claim that binds a person to a member |
 | `ARTIFACT_SERVER_OIDC_MCP_AUDIENCE` | `<origin>/mcp` | The one `aud` value an MCP access token must contain |
-| `ARTIFACT_SERVER_OIDC_MCP_SCOPES` | none | The scopes advertised as `scopes_supported` in the MCP protected-resource metadata |
+| `ARTIFACT_SERVER_OIDC_MCP_SCOPES` | none | The scopes advertised as `scopes_supported` in the MCP protected-resource metadata; with an audience override, a token must also grant one of them |
 
 Discovery also stops refusing an issuer that leaves
 `code_challenge_methods_supported` out. An issuer that lists its methods
@@ -80,16 +80,44 @@ so only the verified audience changes, not the advertised resource.
 
 With the client ID as the MCP audience, an ID token issued to the same client
 carries the same `aud`. 0028 already refuses any JWT typed or shaped as an ID
-token (`nonce`, `at_hash`, `c_hash`, payload `typ` of `ID`), and Entra ID
-tokens always carry `nonce` for this flow. AUTH-029-F proves the refusal with
-the configured audience.
+token (`nonce`, `at_hash`, `c_hash`, payload `typ` of `ID`). Those checks stay,
+but they are not enough on their own: an ID token from a flow without a nonce,
+or from an issuer that omits these markers, would still pass.
+
+So whenever `ARTIFACT_SERVER_OIDC_MCP_AUDIENCE` is set, a token must also grant
+at least one configured MCP scope in `scope` or in `scp` (Entra and Okta use
+`scp`). ID tokens carry no granted scopes. OpenID Connect login scopes
+(`openid`, `profile`, `email`, `address`, `phone`, `offline_access`) do not
+count, because they say nothing about the API. Startup fails when the override
+is set without any other scope in `ARTIFACT_SERVER_OIDC_MCP_SCOPES`.
+
+Entra records a scope requested as `<origin>/mcp/access` as `access` in `scp`.
+A granted scope therefore also matches the last path segment of a URI-form
+configured scope. The audience has already named this API, so the short form
+cannot come from another one. A configured scope without a path, such as Okta's
+`mcp:access`, matches only exactly.
+
+AUTH-029-F proves both refusals with the configured audience.
 
 ### The subject claim applies to both paths at once
 
 One variable sets the claim for browser login and for MCP tokens, because the
 binding `oidc:<issuer>` plus subject must match whichever way a person
 arrives. A token or ID token without the configured claim, or with a blank
-one, names nobody and is refused. The userinfo fallback still compares the
+one, names nobody and is refused.
+
+The claim must be a stable identifier that the issuer never reassigns, such as
+`sub`, `oid`, or `uid`. Startup fails, naming
+`ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM`, when it names a claim that people can
+change or that can pass to another person: `email`, `upn`,
+`preferred_username`, `unique_name`, `name`, `given_name`, `family_name`,
+`middle_name`, `nickname`, `login`, `username`, or `phone_number`, in any
+letter case. A binding on such a claim would let a renamed or recycled account
+take over someone else's membership.
+
+Okta has the same need. Its custom authorization servers put the login in the
+access token's `sub` and the stable user ID in `uid`, so an Okta installation
+adds `uid` to the ID token and binds by `uid`. The userinfo fallback still compares the
 userinfo `sub` with the access token's own `sub`, because userinfo answers
 with `sub` whatever claim binds the person here.
 

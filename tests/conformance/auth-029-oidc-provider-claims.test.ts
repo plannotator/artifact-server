@@ -6,7 +6,7 @@ import {
   CLIENT_INFO_META_KEY,
   PROTOCOL_VERSION_META_KEY,
 } from "@modelcontextprotocol/server";
-import {Redacted} from "effect";
+import {Effect, Exit, Redacted} from "effect";
 import type {JWTPayload} from "jose";
 import {afterEach, beforeEach, describe, expect, test} from "vitest";
 import {z} from "zod";
@@ -151,6 +151,29 @@ describe("OIDC provider claim mapping", () => {
     expect(refused).toEqual([401, 401, 401, 401]);
     expect(rowCount(installation, "installation_members")).toBe(0);
 
+    // Once the person is bound, only a token granting an MCP API scope reaches
+    // MCP. An ID token for the same client carries the overridden audience and
+    // the same oid but grants no such scope, even without a nonce.
+    provider.claims.objectId = objectId;
+    expect((await completeStubLogin(server.baseUrl)).status).toBe(303);
+    const control = await provider.signJwt(accessTokenClaims({oid: objectId}));
+    expect((await mcpDiscovery(control)).status).toBe(200);
+    const unscoped = await Promise.all([
+      accessTokenClaims({
+        email: administratorEmail,
+        oid: objectId,
+        scp: undefined,
+        sub: "subject-without-object-id",
+      }),
+      // Login scopes and another API's scope do not prove MCP access.
+      accessTokenClaims({oid: objectId, scp: "openid profile offline_access"}),
+      accessTokenClaims({oid: objectId, scp: "other.read"}),
+    ].map(async (claims) =>
+      (await mcpDiscovery(await provider.signJwt(claims))).status
+    ));
+    expect(unscoped).toEqual([401, 401, 401]);
+    expect(rowCount(installation, "installation_members")).toBe(1);
+
     await expect(loadOidcAuthorizationServer(provider.issuer, {
       fetch: async () => Response.json({
         authorization_endpoint: `${provider.issuer}/authorize`,
@@ -175,10 +198,55 @@ describe("OIDC provider claim mapping", () => {
       ...complete,
       ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM: "oid sub",
     })).rejects.toThrow("ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM must name one JWT claim");
+    // Names, usernames, and email addresses change hands, so none binds a person.
+    await Promise.all([
+      "email",
+      "upn",
+      "preferred_username",
+      "unique_name",
+      "name",
+      "given_name",
+      "family_name",
+      "nickname",
+      "login",
+      "Email",
+    ].map((mutableClaim) =>
+      expect(loadOidcConfiguration({
+        ...complete,
+        ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM: mutableClaim,
+      })).rejects.toThrow(
+        "ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM must name a stable identifier claim",
+      )
+    ));
     await expect(loadOidcConfiguration({
       ...complete,
       ARTIFACT_SERVER_OIDC_MCP_AUDIENCE: `${clientId} other`,
     })).rejects.toThrow("must be one audience value");
+    // An overridden audience without an MCP API scope cannot tell an ID token
+    // for the same client from an access token.
+    const withoutMcpScope = {
+      ...complete,
+      ARTIFACT_SERVER_OIDC_MCP_AUDIENCE: clientId,
+    };
+    await Promise.all([
+      withoutMcpScope,
+      {
+        ...withoutMcpScope,
+        ARTIFACT_SERVER_OIDC_MCP_SCOPES: "openid offline_access",
+      },
+    ].map((environment) =>
+      expect(loadOidcConfiguration(environment)).rejects.toThrow(
+        "ARTIFACT_SERVER_OIDC_MCP_AUDIENCE requires ARTIFACT_SERVER_OIDC_MCP_SCOPES",
+      )
+    ));
+    await expect(createOidcHostedAuthentication({
+      applicationOrigin,
+      clientId,
+      clientSecret: null,
+      issuer: provider.issuer,
+      mcpAudience: clientId,
+      scopes,
+    })).rejects.toThrow("requires the OIDC MCP scopes");
     await expect(loadOidcConfiguration({
       ...complete,
       ARTIFACT_SERVER_OIDC_MCP_AUDIENCE: clientId,
@@ -191,8 +259,45 @@ describe("OIDC provider claim mapping", () => {
     });
   });
 
+  test("an Okta-shaped token binds by uid and grants its MCP scope through an scp array", async () => {
+    expect.hasAssertions();
+    // Okta custom authorization servers put the login in `sub`, the stable user
+    // ID in `uid`, and delegated scopes in an `scp` array.
+    const okta = await createOidcHostedAuthentication({
+      applicationOrigin,
+      clientId,
+      clientSecret: null,
+      issuer: provider.issuer,
+      mcpAudience: "api://artifact-server",
+      mcpScopes: "mcp:access offline_access",
+      scopes,
+      subjectClaim: "uid",
+    });
+    const verify = async (overrides: Parameters<typeof accessTokenClaims>[0]) =>
+      Effect.runPromiseExit(okta.externalMcpOAuthVerifier.verify(
+        Redacted.make(await provider.signJwt(accessTokenClaims({
+          aud: "api://artifact-server",
+          scp: ["mcp:access", "offline_access"],
+          sub: "person@example.test",
+          uid: "00u1okta-user-id",
+          ...overrides,
+        }))),
+      ));
+
+    const granted = await verify({});
+    expect(Exit.isSuccess(granted) && granted.value).toMatchObject({
+      scopes: ["mcp:access", "offline_access"],
+      subject: "00u1okta-user-id",
+    });
+    const refused = await Promise.all(
+      [undefined, ["openid", "offline_access"], ["access"]]
+        .map(async (scp) => Exit.isFailure(await verify({scp}))),
+    );
+    expect(refused).toEqual([true, true, true]);
+  });
+
   function accessTokenClaims(
-    overrides: Readonly<Record<string, string | undefined>>,
+    overrides: Readonly<Record<string, string | readonly string[] | undefined>>,
   ): JWTPayload {
     const now = Math.floor(Date.now() / 1_000);
     const claims: JWTPayload = {

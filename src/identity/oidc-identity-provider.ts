@@ -17,7 +17,7 @@ import {
 import {
   defaultOidcSubjectClaim,
   oidcSubjectOf,
-  requireOidcClaimName,
+  requireOidcSubjectClaim,
 } from "./oidc-subject.js";
 
 /** Scopes requested when a deployment does not configure its own. */
@@ -110,7 +110,7 @@ export class OidcIdentityProvider implements InteractiveIdentityProvider {
     this.#issuer = requireOidcIssuer(config.issuer, "The OIDC issuer");
     this.#redirectUri = config.redirectUri;
     this.#scopes = config.scopes;
-    this.#subjectClaim = requireOidcClaimName(
+    this.#subjectClaim = requireOidcSubjectClaim(
       config.subjectClaim ?? defaultOidcSubjectClaim,
       "The OIDC subject claim",
     );

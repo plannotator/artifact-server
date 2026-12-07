@@ -3,7 +3,11 @@ import {z} from "zod";
 
 import {defaultOidcScopes} from "../identity/oidc-identity-provider.js";
 import {requireOidcIssuer} from "../identity/oidc-issuer.js";
-import {requireOidcClaimName} from "../identity/oidc-subject.js";
+import {
+  parseOidcScopeList,
+  requireMcpAccessScopes,
+} from "../identity/oidc-mcp-scopes.js";
+import {requireOidcSubjectClaim} from "../identity/oidc-subject.js";
 import {
   loadOptionalCredential,
   type LoadedSecret,
@@ -84,13 +88,20 @@ export async function loadOidcConfiguration(
   if (parsed.ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM !== undefined) {
     configuration = {
       ...configuration,
-      subjectClaim: requireOidcClaimName(
+      subjectClaim: requireOidcSubjectClaim(
         parsed.ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM,
         "ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM",
       ),
     };
   }
   if (parsed.ARTIFACT_SERVER_OIDC_MCP_AUDIENCE !== undefined) {
+    requireMcpAccessScopes(
+      parseOidcScopeList(parsed.ARTIFACT_SERVER_OIDC_MCP_SCOPES),
+      {
+        audience: "ARTIFACT_SERVER_OIDC_MCP_AUDIENCE",
+        scopes: "ARTIFACT_SERVER_OIDC_MCP_SCOPES",
+      },
+    );
     configuration = {
       ...configuration,
       mcpAudience: parsed.ARTIFACT_SERVER_OIDC_MCP_AUDIENCE,

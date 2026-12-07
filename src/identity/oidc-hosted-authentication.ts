@@ -9,6 +9,10 @@ import {
 } from "./oidc-identity-provider.js";
 import {requireOidcIssuer} from "./oidc-issuer.js";
 import {
+  parseOidcScopeList,
+  requireMcpAccessScopes,
+} from "./oidc-mcp-scopes.js";
+import {
   OidcMcpBearerVerifier,
   type OidcMcpBearerVerifierConfig,
 } from "./oidc-mcp-bearer-verifier.js";
@@ -25,7 +29,10 @@ export interface OidcHostedAuthenticationConfig {
    * Microsoft Entra ID v2.0 tokens name the API's client ID instead.
    */
   readonly mcpAudience?: string;
-  /** Scopes MCP clients must request at the issuer, advertised to them. */
+  /**
+   * Scopes MCP clients must request at the issuer, advertised to them. With
+   * an audience override, a token must also grant one of them.
+   */
   readonly mcpScopes?: string;
   readonly scopes: string;
   /** The claim that binds a person on both paths; `sub` when left out. */
@@ -44,6 +51,13 @@ export async function createOidcHostedAuthentication(
 ): Promise<OidcHostedAuthentication> {
   const issuer = requireOidcIssuer(config.issuer, "ARTIFACT_SERVER_OIDC_ISSUER");
   const resource = new URL("/mcp", config.applicationOrigin).toString();
+  const mcpScopes = parseOidcScopeList(config.mcpScopes);
+  const accessScopes = config.mcpAudience === undefined
+    ? null
+    : requireMcpAccessScopes(mcpScopes, {
+      audience: "The OIDC MCP audience override",
+      scopes: "the OIDC MCP scopes",
+    });
   const authorizationServer = await loadOidcAuthorizationServer(
     issuer,
     config.fetch === undefined ? {} : {fetch: config.fetch},
@@ -56,6 +70,9 @@ export async function createOidcHostedAuthentication(
   };
   if (config.fetch !== undefined) {
     verifierConfig = {...verifierConfig, fetch: config.fetch};
+  }
+  if (accessScopes !== null) {
+    verifierConfig = {...verifierConfig, accessScopes};
   }
   if (config.subjectClaim !== undefined) {
     verifierConfig = {...verifierConfig, subjectClaim: config.subjectClaim};
@@ -74,8 +91,6 @@ export async function createOidcHostedAuthentication(
     authorizationServerMetadata: authorizationServer.metadata,
     resource,
   };
-  const mcpScopes = config.mcpScopes?.split(/\s+/u)
-    .filter((scope) => scope !== "") ?? [];
   if (mcpScopes.length > 0) {
     mcpOAuthResource = {...mcpOAuthResource, scopesSupported: mcpScopes};
   }

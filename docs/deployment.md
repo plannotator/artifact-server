@@ -67,6 +67,23 @@ it then replaces `<ARTIFACT_SERVER_ORIGIN>/mcp`. Set
 `ARTIFACT_SERVER_OIDC_MCP_SCOPES` to the scopes a client must request for such
 a token, and the server advertises them in its protected-resource metadata.
 
+When the audience is the client ID, an ID token issued to the same client
+carries the same `aud`. The audience override therefore requires at least one
+MCP API scope in `ARTIFACT_SERVER_OIDC_MCP_SCOPES`; `openid`, `profile`,
+`email`, `address`, `phone`, and `offline_access` do not count. The server
+refuses to start without one, and refuses every token whose `scope` or `scp`
+claim grants none of them. A token may name a URI-form scope by its last path
+segment, as Entra does: `<ARTIFACT_SERVER_ORIGIN>/mcp/access` is granted as
+`access`.
+
+`ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM` changes the claim that binds a person on
+browser login and on `/mcp` from `sub`. It must name a stable identifier that
+the issuer never reassigns, such as `oid` or `uid`. The server refuses to start
+with a claim that people can change or that can pass to someone else: `email`,
+`upn`, `preferred_username`, `unique_name`, `name`, `given_name`,
+`family_name`, `middle_name`, `nickname`, `login`, `username`, or
+`phone_number`.
+
 On first use, the token or the issuer's userinfo response must carry the
 person's `email` with `email_verified: true`. A person who already signed in
 through the browser is recognized by issuer and subject and needs neither.
@@ -118,9 +135,11 @@ represents Artifact Server:
    ARTIFACT_SERVER_OIDC_MCP_SCOPES=<ARTIFACT_SERVER_ORIGIN>/mcp/access
    ```
 
-   Entra v2.0 access tokens always name the client ID in `aud`. Its `sub` differs
-   for every app registration, while `oid` identifies the person across the
-   tenant, so a later move to another registration keeps every membership.
+   Entra v2.0 access tokens always name the client ID in `aud`, and record the
+   granted scope as `access` in `scp`. Its `sub` differs for every app
+   registration, while `oid` identifies the person across the tenant, so a later
+   move to another registration keeps every membership. Do not use `upn`,
+   `preferred_username`, or `email`: Entra lets them change and reassigns them.
    Choose the subject claim before the first login: changing it later creates
    new bindings.
 4. Entra offers no dynamic client registration. Give agents the client ID, and
@@ -138,6 +157,17 @@ Entra access tokens carry no `email` and no `email_verified`, and its userinfo
 endpoint accepts only Microsoft Graph tokens. A person is therefore recognized
 on `/mcp` after signing in through the browser once; a first contact through
 MCP alone is refused by the admission rules above.
+
+### Use Okta
+
+An Okta custom authorization server puts the person's login in the access
+token's `sub` and the stable user ID in `uid`, while the ID token's `sub` is
+that user ID. Add a `uid` claim with the value `user.id` to the ID token, and
+set `ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM=uid` so both paths bind the same
+person. Set `ARTIFACT_SERVER_OIDC_MCP_SCOPES` to the custom scope the agents
+must request; without `scopes_supported`, some clients send no `scope`, and
+Okta refuses such a request unless the authorization server has a default
+scope.
 
 ## Back up the installation
 
