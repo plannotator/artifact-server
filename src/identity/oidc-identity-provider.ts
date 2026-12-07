@@ -4,6 +4,7 @@ import {z} from "zod";
 
 import type {
   InteractiveAuthorization,
+  InteractiveAuthorizationRequest,
   InteractiveIdentityProvider,
 } from "../application/interactive-login.js";
 import {IdentityProviderFailure} from "../core/errors.js";
@@ -104,7 +105,10 @@ export class OidcIdentityProvider implements InteractiveIdentityProvider {
   }
 
   readonly start = Effect.fn("OidcIdentityProvider.start")(
-    function*(this: OidcIdentityProvider) {
+    function*(
+      this: OidcIdentityProvider,
+      request: InteractiveAuthorizationRequest,
+    ) {
       const discovery = yield* this.#discovery();
       const codeVerifier = randomBase64Url(codeVerifierByteLength);
       const codeChallenge = yield* Effect.tryPromise({
@@ -122,6 +126,11 @@ export class OidcIdentityProvider implements InteractiveIdentityProvider {
       authorizationUrl.searchParams.set("nonce", nonce);
       authorizationUrl.searchParams.set("code_challenge", codeChallenge);
       authorizationUrl.searchParams.set("code_challenge_method", "S256");
+      if (request.selectAccount) {
+        // OIDC Core 3.1.2.1: ask the provider to let the person pick an account
+        // instead of silently reusing its current session.
+        authorizationUrl.searchParams.set("prompt", "select_account");
+      }
       const authorization: InteractiveAuthorization = {
         authorizationUrl: authorizationUrl.toString(),
         codeVerifier,

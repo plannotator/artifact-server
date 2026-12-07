@@ -248,7 +248,7 @@ async function captureProviderLogs(
     scopes,
   });
   const authorization = await Effect.runPromise(
-    directProvider.start().pipe(Effect.provide(capturing)),
+    directProvider.start({selectAccount: false}).pipe(Effect.provide(capturing)),
   );
   const redirected = await fetch(authorization.authorizationUrl, {
     redirect: "manual",
