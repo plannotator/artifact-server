@@ -656,7 +656,18 @@ describe("installation identity and access", () => {
     expect(await sessionStatus(expiring.header)).toBe(401);
   });
 
-  test("a configured session lifetime sets the browser session and cookie expiry", async () => {
+  test("AUTH-033-B: a configured session lifetime sets the browser session and cookie expiry, and the default stays 12 hours", async () => {
+    const defaultToken = await issueLocalBrowserLogin(server, installation);
+    const defaultLogin = await fetch(
+      `${server.baseUrl}/auth/local?token=${defaultToken}`,
+      {redirect: "manual"},
+    );
+    expect(defaultLogin.status).toBe(303);
+    const defaultCookies = applicationCookies(defaultLogin.headers.getSetCookie());
+    expect(/Expires=([^;]+)/u.exec(defaultCookies.sessionAttributes)?.[1]).toBe(
+      new Date(clock.now().getTime() + 12 * 60 * 60 * 1_000).toUTCString(),
+    );
+
     await server.stop();
     const lifetime = 14 * 24 * 60 * 60 * 1_000;
     server = await startTestServer(installation, {

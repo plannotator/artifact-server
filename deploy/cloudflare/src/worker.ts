@@ -1,9 +1,14 @@
-import {Effect, Layer, ManagedRuntime, Redacted} from "effect";
+import {Effect, Layer, ManagedRuntime, Option, Redacted, Schema} from "effect";
 
 import type {ApplicationRuntime} from "../../../src/application/application-runtime.js";
 import {ExpiredStagingCleanupService} from
   "../../../src/application/expired-staging-cleanup.js";
-import {maximumSessionLifetimeHours} from "../../../src/core/session-lifetime.js";
+import {
+  maximumSessionLifetimeHours,
+  SessionLifetimeHours,
+  SessionLifetimeHoursFromString,
+  sessionLifetimeMillisecondsFromHours,
+} from "../../../src/core/session-lifetime.js";
 import {SystemClock, SystemIdGenerator} from "../../../src/core/system.js";
 import {
   browserLoginKinds,
@@ -144,6 +149,7 @@ async function createCloudflareRuntime(
   environment: WorkerEnvironment,
 ): Promise<CloudflareRuntime> {
   validateEnvironment(environment);
+  const sessionLifetime = sessionLifetimeMilliseconds(environment);
   await migrateD1(
     environment.ARTIFACT_SERVER_D1_DATABASE,
     environment.ARTIFACT_SERVER_INSTALLATION_ID,
@@ -189,7 +195,7 @@ async function createCloudflareRuntime(
     localBootstrapCredential: null,
     protectBootstrapAdministrator: false,
     repository,
-    sessionLifetimeMilliseconds: sessionLifetimeMilliseconds(environment),
+    sessionLifetimeMilliseconds: sessionLifetime,
     staging,
   };
   if (gitHistory.provider !== null) {
@@ -526,14 +532,25 @@ function requestLogSampleRate(environment: WorkerEnvironment): number {
     : defaultCompletedRequestLogSampleRate;
 }
 
+const decodeConfiguredSessionLifetimeHours = Schema.decodeUnknownOption(
+  Schema.Union([SessionLifetimeHours, SessionLifetimeHoursFromString]),
+);
+
 function sessionLifetimeMilliseconds(
   environment: WorkerEnvironment,
 ): number | undefined {
-  const hours = Number(environment.ARTIFACT_SERVER_SESSION_LIFETIME_HOURS);
-  return Number.isSafeInteger(hours) &&
-      hours >= 1 && hours <= maximumSessionLifetimeHours
-    ? hours * 60 * 60 * 1_000
-    : undefined;
+  const configured = environment.ARTIFACT_SERVER_SESSION_LIFETIME_HOURS;
+  if (configured === undefined) {
+    return undefined;
+  }
+  const hours = decodeConfiguredSessionLifetimeHours(configured);
+  if (Option.isNone(hours)) {
+    throw new Error(
+      "ARTIFACT_SERVER_SESSION_LIFETIME_HOURS must be an integer from 1 through " +
+        `${maximumSessionLifetimeHours}.`,
+    );
+  }
+  return sessionLifetimeMillisecondsFromHours(hours.value);
 }
 
 const readyComponent = {

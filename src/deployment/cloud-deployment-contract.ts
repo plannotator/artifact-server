@@ -3,7 +3,7 @@ import {getDomain} from "tldts";
 
 import {
   defaultSessionLifetimeHours,
-  maximumSessionLifetimeHours,
+  SessionLifetimeHours,
 } from "../core/session-lifetime.ts";
 import {findUnsafeCloudDeploymentValue} from
   "./cloud-deployment-secret-safety.ts";
@@ -133,9 +133,7 @@ const sharedInputFields = {
   resourceTags: resourceTags.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed({})),
   ),
-  sessionLifetimeHours: Schema.Int.check(
-    Schema.isBetween({minimum: 1, maximum: maximumSessionLifetimeHours}),
-  ).pipe(
+  sessionLifetimeHours: SessionLifetimeHours.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(defaultSessionLifetimeHours)),
   ),
   workosApiKeySecretRef: Schema.optionalKey(providerResourceIdentifier),

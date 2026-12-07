@@ -11,7 +11,10 @@ import {
   digestIdentitySecret,
   InstallationAccessService,
 } from "../application/installation-access.js";
-import {defaultSessionLifetimeHours} from "../core/session-lifetime.js";
+import {
+  defaultSessionLifetimeHours,
+  sessionLifetimeMillisecondsFromHours,
+} from "../core/session-lifetime.js";
 import {
   type InteractiveIdentityProvider,
   InteractiveLoginService,
@@ -885,7 +888,7 @@ export function createApplicationLayer(
       issue: () => randomBase64Url(32),
     },
     sessionLifetimeMilliseconds: adapters.sessionLifetimeMilliseconds ??
-      defaultSessionLifetimeHours * 60 * 60 * 1_000,
+      sessionLifetimeMillisecondsFromHours(defaultSessionLifetimeHours),
   });
   const authenticationLayer = Layer.effect(
     AuthenticationService,

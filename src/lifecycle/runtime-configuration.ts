@@ -8,6 +8,8 @@ import {getDomain} from "tldts";
 import {
   defaultSessionLifetimeHours,
   maximumSessionLifetimeHours,
+  SessionLifetimeHoursFromString,
+  sessionLifetimeMillisecondsFromHours,
 } from "../core/session-lifetime.js";
 import {managedApiKeyCredentialPattern} from
   "../core/installation-identity.js";
@@ -702,19 +704,16 @@ function parseSessionLifetime(
   environment: NodeJS.ProcessEnv,
 ): Effect.Effect<number, RuntimeConfigurationError> {
   const field = "ARTIFACT_SERVER_SESSION_LIFETIME_HOURS";
-  const hours = Number(
+  return Schema.decodeUnknownEffect(SessionLifetimeHoursFromString)(
     environment[field] ?? String(defaultSessionLifetimeHours),
+  ).pipe(
+    Effect.map(sessionLifetimeMillisecondsFromHours),
+    Effect.catch(() =>
+      invalidValue(
+        field,
+        `${field} must be an integer from 1 through ${maximumSessionLifetimeHours}.`,
+      )),
   );
-  if (
-    !Number.isSafeInteger(hours) ||
-    hours < 1 || hours > maximumSessionLifetimeHours
-  ) {
-    return invalidValue(
-      field,
-      `${field} must be an integer from 1 through ${maximumSessionLifetimeHours}.`,
-    );
-  }
-  return Effect.succeed(hours * 60 * 60 * 1_000);
 }
 
 function parsePostgresMaxConnections(
