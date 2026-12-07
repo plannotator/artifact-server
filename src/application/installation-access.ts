@@ -657,6 +657,24 @@ function makeInstallationAccessService(
     return yield* dependencies.repository.listMembers(dependencies.installationId);
   });
 
+  // Local-owner mode keeps its stable administrator: no other administrator
+  // may deactivate it or change its role.
+  const refuseProtectedBootstrapAdministrator = Effect.fn(
+    "InstallationAccessService.refuseProtectedBootstrapAdministrator",
+  )(function*(memberId: string, message: string) {
+    if (!dependencies.protectBootstrapAdministrator) return;
+    const [member, bootstrapAdministratorEmail] = yield* Effect.all([
+      dependencies.repository.findMember(
+        dependencies.installationId,
+        memberId,
+      ),
+      normalizeEmail(dependencies.bootstrapAdministratorEmail),
+    ]);
+    if (member?.email === bootstrapAdministratorEmail) {
+      yield* Effect.fail(new IdentityConflict({message}));
+    }
+  });
+
   const deactivateMember = Effect.fn(
     "InstallationAccessService.deactivateMember",
   )(function*(principal: Principal, memberId: string) {
@@ -666,20 +684,10 @@ function makeInstallationAccessService(
         message: "An administrator cannot deactivate their current member.",
       }));
     }
-    if (dependencies.protectBootstrapAdministrator) {
-      const [member, bootstrapAdministratorEmail] = yield* Effect.all([
-        dependencies.repository.findMember(
-          dependencies.installationId,
-          memberId,
-        ),
-        normalizeEmail(dependencies.bootstrapAdministratorEmail),
-      ]);
-      if (member?.email === bootstrapAdministratorEmail) {
-        return yield* Effect.fail(new IdentityConflict({
-          message: "The local-owner administrator cannot be deactivated.",
-        }));
-      }
-    }
+    yield* refuseProtectedBootstrapAdministrator(
+      memberId,
+      "The local-owner administrator cannot be deactivated.",
+    );
     const member = yield* dependencies.repository.deactivateMember(
       dependencies.installationId,
       memberId,
@@ -734,6 +742,10 @@ function makeInstallationAccessService(
         message: "An administrator cannot change their own role.",
       }));
     }
+    yield* refuseProtectedBootstrapAdministrator(
+      memberId,
+      "The local-owner administrator role cannot be changed.",
+    );
     const member = yield* dependencies.repository.updateMemberRole(
       dependencies.installationId,
       memberId,
