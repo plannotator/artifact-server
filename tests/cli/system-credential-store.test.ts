@@ -16,7 +16,7 @@ const credentialService = "artifactserver.com/cli";
 
 describe("operating-system CLI credential stores", () => {
   test.runIf(process.platform === "darwin")(
-    "CLI-001-F CLI-002-F: the macOS Keychain keeps exactly the written credential without a terminal prompt",
+    "the macOS Keychain keeps exactly the written credential without a terminal prompt",
     async () => {
       await withTemporaryKeychain(async (keychain) => {
         const store = createSystemCredentialStore({
@@ -53,7 +53,7 @@ describe("operating-system CLI credential stores", () => {
   );
 
   test.runIf(process.platform === "darwin")(
-    "CLI-002-F: the macOS Keychain refuses a credential too long for one security command instead of truncating it",
+    "the macOS Keychain refuses a credential too long for one security command instead of truncating it",
     async () => {
       await withTemporaryKeychain(async (keychain) => {
         const store = createSystemCredentialStore({
@@ -82,7 +82,7 @@ describe("operating-system CLI credential stores", () => {
     30_000,
   );
 
-  test("CLI-002-F: a credential store that does not keep the written secret fails the write", async () => {
+  test("a credential store that does not keep the written secret fails the write", async () => {
     const temporaryDirectory = await mkdtemp(
       path.join(tmpdir(), "artifact-server-credential-store-"),
     );

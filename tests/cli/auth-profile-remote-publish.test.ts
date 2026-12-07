@@ -419,7 +419,7 @@ describe("authenticated CLI profiles and remote publication", () => {
     }
   }, 30_000);
 
-  test("CLI-002-F: fails login without saving a profile when the credential store does not keep the API key", async () => {
+  test("fails login without saving a profile when the credential store does not keep the API key", async () => {
     const temporaryDirectory = await mkdtemp(
       path.join(tmpdir(), "artifact-server-cli-lossy-store-"),
     );
