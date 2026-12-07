@@ -50,6 +50,10 @@ const idTokenClaimsSchema = z.looseObject({
 /** Validated OpenID Connect discovery endpoints for one issuer. */
 interface OidcDiscovery {
   readonly authorizationEndpoint: string;
+  /**
+   * The issuer exactly as discovery published it. OIDC Core 3.1.3.7 requires
+   * `iss` to match this string exactly, so a published trailing slash stays.
+   */
   readonly issuer: string;
   readonly jwksUri: string;
   readonly tokenEndpoint: string;
@@ -273,7 +277,7 @@ const loadDiscovery = Effect.fn("OidcIdentityProvider.loadDiscovery")(
     }
     const discovery: OidcDiscovery = {
       authorizationEndpoint,
-      issuer,
+      issuer: document.data.issuer,
       jwksUri,
       tokenEndpoint,
     };
