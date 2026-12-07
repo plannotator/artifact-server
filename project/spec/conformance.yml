@@ -1710,6 +1710,20 @@ requirements:
     depends_on: [AUTH-001, AUTH-023, AUTH-025]
     evidence: []
 
+  - id: AUTH-033
+    kind: constraint
+    behavior: An operator can set the absolute browser session lifetime to a whole number of hours from 1 through 720; the lifetime defaults to 12 hours, sets both the stored session expiry and the session cookie Expires, and is never extended by use or replaced by an idle timeout.
+    owner: authorization
+    source: {file: decisions/0004-installation-identity-and-login.md, anchor: decision}
+    acceptance:
+      behavior: {id: AUTH-033-B, description: "Sign in with no configured lifetime and observe a 12-hour cookie Expires; restart with a configured lifetime and observe the cookie Expires at that lifetime, the session accepted just before it, and the session refused just after it."}
+      failure: {id: AUTH-033-F, description: "An out-of-range, fractional, negative, empty, or malformed lifetime refuses compact and external-storage startup, Cloudflare Worker runtime initialization, and shared cloud deployment input before any provider write."}
+    deployments: *external_storage
+    status: implementing
+    proof_gap: The local HTTP test proves the default and configured cookie Expires and session expiry, and the Node test proves compact start-compact and external-storage configuration refusal. The shared deployment-contract test refuses out-of-range and fractional input, the Cloudflare manifest test carries the value into the Worker environment, and a local Worker test refuses initialization with an out-of-range or malformed value. No deployment has recorded evidence of a configured lifetime reaching the session cookie, and no runtime test drives the Helm, Compose, AWS, or GCP wiring or a configured lifetime through a completed Worker login.
+    depends_on: [AUTH-010, AUTH-022, AUTH-025]
+    evidence: []
+
   - id: SEC-001
     kind: security
     behavior: Published websites are treated as untrusted arbitrary browser JavaScript.

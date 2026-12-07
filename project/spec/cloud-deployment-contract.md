@@ -76,7 +76,7 @@ but every package must expose these names and meanings.
 | `otlpEndpoint` | no | HTTPS OTLP collector address |
 | `requestLogSampleRate` | no | Number from 0 through 1; default `0.01` |
 | `resourceTags` | no | String map merged with required Artifact Server management tags |
-| `sessionLifetimeHours` | no | Integer from 1 through 720; default `12` |
+| `sessionLifetimeHours` | no | Absolute browser session lifetime in hours, never extended by use; integer from 1 through 720; default `12` |
 
 The package rejects an unpinned image, equal application and content domains,
 an invalid capacity range, a public deployment without a DNS zone, and a
