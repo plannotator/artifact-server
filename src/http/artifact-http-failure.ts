@@ -21,6 +21,7 @@ export function artifactServerFailureResponse(failure: ArtifactServerFailure) {
     case "AuthenticationRequired":
       return {code: errorCodes.authenticationRequired, message: failure.message, status: 401};
     case "IdentityAdmissionDenied":
+    case "InteractiveLoginDenied":
       return {code: errorCodes.identityAdmissionDenied, message: failure.message, status: 403};
     case "IdentityConflict":
       return {code: errorCodes.identityConflict, message: failure.message, status: 409};
