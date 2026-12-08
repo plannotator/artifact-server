@@ -40,6 +40,7 @@ export async function createOidcHostedAuthentication(
     audience: resource,
     issuer,
     jwksUri: authorizationServer.jwksUri,
+    tokenIssuer: authorizationServer.issuer,
     userInfoEndpoint: authorizationServer.userInfoEndpoint,
   };
   if (config.fetch !== undefined) {

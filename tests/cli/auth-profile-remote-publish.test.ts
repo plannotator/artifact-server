@@ -419,6 +419,55 @@ describe("authenticated CLI profiles and remote publication", () => {
     }
   }, 30_000);
 
+  test("fails login without saving a profile when the credential store does not keep the API key", async () => {
+    const temporaryDirectory = await mkdtemp(
+      path.join(tmpdir(), "artifact-server-cli-lossy-store-"),
+    );
+    const profileData = path.join(temporaryDirectory, "profiles");
+    const helperState = path.join(temporaryDirectory, "credential-helper.json");
+    const helper = path.join(temporaryDirectory, "credential-helper.mjs");
+    const serverData = path.join(temporaryDirectory, "server");
+    const environment = await credentialHelperEnvironment(
+      helper,
+      helperState,
+      false,
+    );
+    const port = await availablePort();
+    const server = startServer(serverData, port);
+    try {
+      await waitForReady(server, port);
+      const token = (await readFile(
+        path.join(serverData, "local-api-token"),
+        "utf8",
+      )).trim();
+      const login = await runCli(
+        [
+          "auth",
+          "login",
+          `http://127.0.0.1:${port}`,
+          "--api-key-stdin",
+          "--name",
+          "team",
+          "--profile-data",
+          profileData,
+        ],
+        environment,
+        `${token}\n`,
+      );
+
+      expect(login.exitCode).not.toBe(0);
+      expect(login.stdout).not.toContain("authenticated");
+      expect(login.stderr).toContain("did not keep the credential");
+      expect(`${login.stdout}${login.stderr}`).not.toContain(token);
+      await expect(readFile(path.join(profileData, "cli-profiles.json"), "utf8"))
+        .rejects.toMatchObject({code: "ENOENT"});
+      expect(JSON.parse(await readFile(helperState, "utf8"))).toStrictEqual({});
+    } finally {
+      await stopProcess(server);
+      await rm(temporaryDirectory, {force: true, recursive: true});
+    }
+  }, 30_000);
+
   test("completes browser PKCE, refresh, status, and revocation against real HTTP boundaries", async () => {
     const temporaryDirectory = await mkdtemp(
       path.join(tmpdir(), "artifact-server-cli-oauth-"),
@@ -683,6 +732,7 @@ async function stopProcess(child: ChildProcessWithoutNullStreams): Promise<void>
 async function credentialHelperEnvironment(
   helper: string,
   statePath: string,
+  keepsSecrets = true,
 ): Promise<NodeJS.ProcessEnv> {
   await writeFile(helper, `#!/usr/bin/env node
 import {existsSync, readFileSync, writeFileSync} from "node:fs";
@@ -697,7 +747,7 @@ if (operation === "read") {
   if (!(input.account in state)) process.exit(2);
   process.stdout.write(state[input.account]);
 } else if (operation === "write") {
-  state[input.account] = input.secret;
+  state[input.account] = ${keepsSecrets ? "input.secret" : "\"\""};
   writeFileSync(statePath, JSON.stringify(state));
 } else if (operation === "delete") {
   if (!(input.account in state)) process.exit(2);

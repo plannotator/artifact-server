@@ -125,7 +125,15 @@ import {
   decideByteRange,
   ifRangeAllowsPartialResponse,
 } from "./byte-range.js";
-import {permitsSpaEntryFallback} from "./spa-navigation.js";
+import {
+  selectAccountPrompt,
+  signInDeniedPageHeaders,
+  signInDeniedPageHtml,
+} from "./sign-in-denied-page.js";
+import {
+  isBrowserDocumentNavigation,
+  permitsSpaEntryFallback,
+} from "./spa-navigation.js";
 import {
   maximumCommentPageSize,
   maximumDeclaredFiles,
@@ -436,6 +444,7 @@ const localLoginQuerySchema = z.object({
   token: z.string().min(32).max(200),
 });
 const interactiveLoginQuerySchema = z.object({
+  prompt: z.literal(selectAccountPrompt).optional(),
   returnTo: z.string().max(1_024).default("/api/v1/session"),
 });
 const interactiveCallbackSchema = z.object({
@@ -744,6 +753,11 @@ export function createHttpApp(
       "static-asset",
     ));
 
+  // Both HTML shells link this icon. It is not content-hashed, so it is
+  // revalidated by ETag like the shells rather than cached as immutable.
+  app.on(["GET", "HEAD"], "/favicon.svg", (context) =>
+    serveWebAsset(context, dependencies, "/favicon.svg", "public-file"));
+
   app.on(
     ["GET", "HEAD"],
     "/review-frame",
@@ -986,7 +1000,11 @@ export function createHttpApp(
     const started = await runHttpApplicationEffect(
       context,
       dependencies,
-      InteractiveLoginService.use((login) => login.start(query.returnTo)),
+      InteractiveLoginService.use((login) =>
+        login.start(query.returnTo, {
+          selectAccount: query.prompt === selectAccountPrompt,
+        })
+      ),
     );
     setLoginHandshakeCookie(context, dependencies, started.handshake);
     context.header("Cache-Control", "private, no-store");
@@ -999,14 +1017,32 @@ export function createHttpApp(
       context,
       applicationCookieNames(dependencies).handshake,
     ) ?? null;
-    const completed = await runHttpApplicationEffect(
+    // Only a top-level browser navigation gets the account-switch page; API
+    // and MCP clients keep the JSON IDENTITY_ADMISSION_DENIED contract.
+    const browserNavigation = isBrowserDocumentNavigation(
+      context.req.raw.headers,
+    );
+    const outcome = await runHttpApplicationEffect(
       context,
       dependencies,
       InteractiveLoginService.use((login) =>
-        login.complete({...query, handshake})
+        login.complete({...query, handshake}).pipe(
+          Effect.map((signedIn) => ({kind: "signed-in", signedIn}) as const),
+          Effect.catchTag("InteractiveLoginDenied", (denied) =>
+            browserNavigation
+              ? Effect.succeed({denied, kind: "denied"} as const)
+              : Effect.fail(denied)),
+        )
       ),
     );
     clearLoginHandshakeCookie(context, dependencies);
+    if (outcome.kind === "denied") {
+      for (const [name, value] of Object.entries(signInDeniedPageHeaders)) {
+        context.header(name, value);
+      }
+      return context.body(signInDeniedPageHtml(outcome.denied), 403);
+    }
+    const completed = outcome.signedIn;
     setApplicationSessionCookies(context, dependencies, completed.issued);
     context.header("Cache-Control", "private, no-store");
     context.header("Referrer-Policy", "no-referrer");
@@ -4028,7 +4064,11 @@ function reviewFrameContentSecurityPolicy(contentDomain: string): string {
   ].join("; ");
 }
 
-type WebAssetKind = "application-shell" | "review-frame" | "static-asset";
+type WebAssetKind =
+  | "application-shell"
+  | "public-file"
+  | "review-frame"
+  | "static-asset";
 
 async function serveWebAsset(
   context: Context<HttpEnvironment>,
