@@ -12,6 +12,10 @@ import {
   InstallationAccessService,
 } from "../application/installation-access.js";
 import {
+  defaultSessionLifetimeHours,
+  sessionLifetimeMillisecondsFromHours,
+} from "../core/session-lifetime.js";
+import {
   type InteractiveIdentityProvider,
   InteractiveLoginService,
 } from "../application/interactive-login.js";
@@ -180,6 +184,8 @@ export interface ApplicationAdapters {
     GitHistoryMirrorStore &
     PublicLinkInventoryStore &
     StagedUploadRepository;
+  /** Absolute lifetime of a browser application session. */
+  readonly sessionLifetimeMilliseconds?: number | undefined;
   readonly staging: StagingStore;
   readonly stagingCleanupPolicy?: {
     readonly concurrency: number;
@@ -898,7 +904,8 @@ export function createApplicationLayer(
       digest: digestIdentitySecret,
       issue: () => randomBase64Url(32),
     },
-    sessionLifetimeMilliseconds: 12 * 60 * 60 * 1_000,
+    sessionLifetimeMilliseconds: adapters.sessionLifetimeMilliseconds ??
+      sessionLifetimeMillisecondsFromHours(defaultSessionLifetimeHours),
   });
   const authenticationLayer = Layer.effect(
     AuthenticationService,

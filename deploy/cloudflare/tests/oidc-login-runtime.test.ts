@@ -124,6 +124,51 @@ describe("Cloudflare Worker browser-login provider", () => {
     }
   }, 120_000);
 
+  it("fails runtime initialization when the session lifetime is out of range or malformed", async () => {
+    const validLogin = {
+      ARTIFACT_SERVER_OIDC_CLIENT_ID: clientId,
+      ARTIFACT_SERVER_OIDC_ISSUER: issuerOrigin,
+    };
+    const accepted = await mkdtemp(join(tmpdir(), "artifact-server-session-"));
+    const acceptedWorker = await startWorker(accepted, {
+      ...validLogin,
+      ARTIFACT_SERVER_SESSION_LIFETIME_HOURS: "720",
+    });
+    try {
+      const started = await acceptedWorker.fetch(`${origin}/auth/login`, {
+        redirect: "manual",
+      });
+      expect(started.status).toBe(302);
+    } finally {
+      await acceptedWorker.stop();
+      await rm(accepted, {force: true, recursive: true});
+    }
+
+    await expectSessionLifetimeRefused("721");
+    await expectSessionLifetimeRefused("12h");
+
+    async function expectSessionLifetimeRefused(hours: string): Promise<void> {
+      const directory = await mkdtemp(
+        join(tmpdir(), "artifact-server-session-invalid-"),
+      );
+      const worker = await startWorker(directory, {
+        ...validLogin,
+        ARTIFACT_SERVER_SESSION_LIFETIME_HOURS: hours,
+      });
+      try {
+        const started = await worker.fetch(`${origin}/auth/login`, {
+          redirect: "manual",
+        });
+        expect(started.status).toBe(503);
+        expect(notReadySchema.parse(await started.json()).error)
+          .toBe("artifact_server_not_ready");
+      } finally {
+        await worker.stop();
+        await rm(directory, {force: true, recursive: true});
+      }
+    }
+  }, 180_000);
+
   it("fails private-team runtime initialization when no provider is configured", async () => {
     const directory = await mkdtemp(join(tmpdir(), "artifact-server-oidc-none-"));
     const worker = await startWorker(directory, {});
