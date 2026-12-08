@@ -126,7 +126,15 @@ import {
   decideByteRange,
   ifRangeAllowsPartialResponse,
 } from "./byte-range.js";
-import {permitsSpaEntryFallback} from "./spa-navigation.js";
+import {
+  selectAccountPrompt,
+  signInDeniedPageHeaders,
+  signInDeniedPageHtml,
+} from "./sign-in-denied-page.js";
+import {
+  isBrowserDocumentNavigation,
+  permitsSpaEntryFallback,
+} from "./spa-navigation.js";
 import {
   maximumCommentPageSize,
   maximumDeclaredFiles,
@@ -440,6 +448,7 @@ const localLoginQuerySchema = z.object({
   token: z.string().min(32).max(200),
 });
 const interactiveLoginQuerySchema = z.object({
+  prompt: z.literal(selectAccountPrompt).optional(),
   returnTo: z.string().max(1_024).default("/api/v1/session"),
 });
 const interactiveCallbackSchema = z.object({
@@ -508,6 +517,8 @@ export interface ApiOAuthResourceConfiguration {
 export interface McpOAuthResourceConfiguration {
   readonly authorizationServerMetadata: OAuthMetadata;
   readonly resource: string;
+  /** Scopes a client must request at the issuer to obtain an MCP token. */
+  readonly scopesSupported?: readonly string[];
 }
 
 /** Machine-readable result of one declared runtime dependency probe. */
@@ -609,12 +620,18 @@ export function createHttpApp(
     const resourceServerUrl = new URL(
       dependencies.mcpOAuthResource.resource,
     );
-    const metadataOptions = {
+    let metadataOptions: Parameters<
+      typeof buildOAuthProtectedResourceMetadata
+    >[0] = {
       oauthMetadata:
         dependencies.mcpOAuthResource.authorizationServerMetadata,
       resourceName: "Artifact Server MCP",
       resourceServerUrl,
     };
+    const scopesSupported = dependencies.mcpOAuthResource.scopesSupported;
+    if (scopesSupported !== undefined) {
+      metadataOptions = {...metadataOptions, scopesSupported: [...scopesSupported]};
+    }
     const protectedMetadata = {
       ...buildOAuthProtectedResourceMetadata(metadataOptions),
       bearer_methods_supported: ["header"],
@@ -748,6 +765,11 @@ export function createHttpApp(
       new URL(context.req.url).pathname,
       "static-asset",
     ));
+
+  // Both HTML shells link this icon. It is not content-hashed, so it is
+  // revalidated by ETag like the shells rather than cached as immutable.
+  app.on(["GET", "HEAD"], "/favicon.svg", (context) =>
+    serveWebAsset(context, dependencies, "/favicon.svg", "public-file"));
 
   app.on(
     ["GET", "HEAD"],
@@ -1009,7 +1031,11 @@ export function createHttpApp(
     const started = await runHttpApplicationEffect(
       context,
       dependencies,
-      InteractiveLoginService.use((login) => login.start(query.returnTo)),
+      InteractiveLoginService.use((login) =>
+        login.start(query.returnTo, {
+          selectAccount: query.prompt === selectAccountPrompt,
+        })
+      ),
     );
     setLoginHandshakeCookie(context, dependencies, started.handshake);
     context.header("Cache-Control", "private, no-store");
@@ -1022,14 +1048,32 @@ export function createHttpApp(
       context,
       applicationCookieNames(dependencies).handshake,
     ) ?? null;
-    const completed = await runHttpApplicationEffect(
+    // Only a top-level browser navigation gets the account-switch page; API
+    // and MCP clients keep the JSON IDENTITY_ADMISSION_DENIED contract.
+    const browserNavigation = isBrowserDocumentNavigation(
+      context.req.raw.headers,
+    );
+    const outcome = await runHttpApplicationEffect(
       context,
       dependencies,
       InteractiveLoginService.use((login) =>
-        login.complete({...query, handshake})
+        login.complete({...query, handshake}).pipe(
+          Effect.map((signedIn) => ({kind: "signed-in", signedIn}) as const),
+          Effect.catchTag("InteractiveLoginDenied", (denied) =>
+            browserNavigation
+              ? Effect.succeed({denied, kind: "denied"} as const)
+              : Effect.fail(denied)),
+        )
       ),
     );
     clearLoginHandshakeCookie(context, dependencies);
+    if (outcome.kind === "denied") {
+      for (const [name, value] of Object.entries(signInDeniedPageHeaders)) {
+        context.header(name, value);
+      }
+      return context.body(signInDeniedPageHtml(outcome.denied), 403);
+    }
+    const completed = outcome.signedIn;
     setApplicationSessionCookies(context, dependencies, completed.issued);
     context.header("Cache-Control", "private, no-store");
     context.header("Referrer-Policy", "no-referrer");
@@ -4060,7 +4104,11 @@ function reviewFrameContentSecurityPolicy(contentDomain: string): string {
   ].join("; ");
 }
 
-type WebAssetKind = "application-shell" | "review-frame" | "static-asset";
+type WebAssetKind =
+  | "application-shell"
+  | "public-file"
+  | "review-frame"
+  | "static-asset";
 
 async function serveWebAsset(
   context: Context<HttpEnvironment>,
