@@ -153,7 +153,10 @@ export function ApiKeysScreen() {
                   a future expiration.
                 </DialogDescription>
               </DialogHeader>
-              <div className="grid max-h-[60svh] gap-5 overflow-y-auto pr-1">
+              {/* The scroll area clips sideways too, so it pads both sides by 4 px and takes the same back as margin.
+                  A field's focus outline, which reaches 3 px outside it, stays inside the clip, and the fields keep
+                  the title's left edge. */}
+              <div className="-mx-1 grid max-h-[60svh] gap-5 overflow-y-auto px-1">
                 <div className="grid gap-2">
                   <Label htmlFor="api-key-name">Name</Label>
                   <Input
