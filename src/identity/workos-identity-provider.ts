@@ -3,10 +3,15 @@ import { Effect, Redacted } from "effect";
 
 import type {
   InteractiveAuthorization,
+  InteractiveAuthorizationRequest,
   InteractiveIdentityProvider,
 } from "../application/interactive-login.js";
 import { IdentityProviderFailure } from "../core/errors.js";
 import type { ExternalIdentity } from "../core/installation-identity.js";
+
+type UserManagementAuthorizationUrlOptions = Parameters<
+  WorkOS["userManagement"]["getAuthorizationUrlWithPKCE"]
+>[0];
 
 export interface WorkOsIdentityProviderConfig {
   readonly apiKey: Redacted.Redacted;
@@ -30,15 +35,24 @@ export class WorkOsIdentityProvider implements InteractiveIdentityProvider {
     });
   }
 
-  start(): Effect.Effect<InteractiveAuthorization, IdentityProviderFailure> {
+  start(
+    request: InteractiveAuthorizationRequest,
+  ): Effect.Effect<InteractiveAuthorization, IdentityProviderFailure> {
     return Effect.tryPromise({
       try: async () => {
+        const options: UserManagementAuthorizationUrlOptions = {
+          clientId: this.#clientId,
+          provider: "authkit",
+          redirectUri: this.#redirectUri,
+        };
+        if (request.selectAccount) {
+          // AuthKit documents no `prompt` values; its documented way to stop
+          // reusing the current session is `max_age=0`, which forces the
+          // person to authenticate again and so to choose the account.
+          options.maxAge = 0;
+        }
         const authorization = await this.#workos.userManagement
-          .getAuthorizationUrlWithPKCE({
-            clientId: this.#clientId,
-            provider: "authkit",
-            redirectUri: this.#redirectUri,
-          });
+          .getAuthorizationUrlWithPKCE(options);
         return {
           authorizationUrl: authorization.url,
           codeVerifier: authorization.codeVerifier,
