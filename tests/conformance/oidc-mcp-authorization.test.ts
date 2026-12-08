@@ -115,6 +115,45 @@ describe("generic OIDC MCP authorization", () => {
     })).rejects.toThrow("registration endpoint");
   });
 
+  test("an issuer published with a trailing slash verifies tokens that name it exactly", async () => {
+    // Authentik publishes its per-provider issuer with a trailing slash and
+    // signs `iss` with that exact string (OIDC Core 3.1.3.7, RFC 8414 3.3).
+    const publishedIssuer = `${issuer}/`;
+    const discoveryFetch: typeof globalThis.fetch = (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return url.endsWith("/.well-known/openid-configuration")
+        ? Promise.resolve(documentResponse({
+          ...discoveryDocument(issuer),
+          issuer: publishedIssuer,
+        }))
+        : fetch(input, init);
+    };
+    const hosted = await createOidcHostedAuthentication({
+      applicationOrigin: new URL(resource).origin,
+      clientId: "artifact-server",
+      clientSecret: null,
+      fetch: discoveryFetch,
+      issuer: publishedIssuer,
+      scopes: "openid email profile",
+    });
+    expect(hosted.mcpOAuthResource.authorizationServerMetadata.issuer)
+      .toBe(publishedIssuer);
+    const verifier = hosted.externalMcpOAuthVerifier;
+    await expect(
+      verifiedSubject(verifier, await issueToken({issuer: publishedIssuer})),
+    ).resolves.toBe(subject);
+    // The comparison stays exact: the same issuer without its slash is refused.
+    await expect(verifiedSubject(verifier, await issueToken({issuer})))
+      .rejects.toThrow("The OIDC access token is invalid");
+    // A published issuer that names a different issuer is refused outright.
+    expect(() => new OidcMcpBearerVerifier({
+      audience: resource,
+      issuer,
+      jwksUri: `${issuer}/protocol/openid-connect/certs`,
+      tokenIssuer: "https://attacker.example/",
+    })).toThrow("must name the configured issuer");
+  });
+
   test("MCP-013-B: an end-user token authenticates once and keeps its own membership", async () => {
     expect.hasAssertions();
     const protectedMetadata = await fetch(
