@@ -4,6 +4,9 @@ import path from "node:path";
 import {Context, Effect, Redacted, Schema} from "effect";
 
 const maximumHelperOutputBytes = 1_000_000;
+// `security -i` reads each command into a fixed 4 KiB line buffer and runs any
+// overflow as a separate command, so a longer command must never be sent.
+const maximumKeychainCommandBytes = 4_000;
 const missingExitCode = 2;
 
 /** Expected failure while reading or changing a user credential store. */
@@ -42,6 +45,8 @@ export class CliCredentialStore extends Context.Service<
 
 export interface SystemCredentialStoreOptions {
   readonly environment?: NodeJS.ProcessEnv;
+  /** Absolute path of a macOS keychain file; defaults to the user's default keychain. */
+  readonly macOsKeychain?: string;
   readonly platform?: NodeJS.Platform;
 }
 
@@ -57,16 +62,18 @@ export function createSystemCredentialStore(
         "ARTIFACT_SERVER_CREDENTIAL_HELPER must be an absolute executable path.",
       );
     }
-    return helperStore(helper, environment);
+    return verifiedWrites(helperStore(helper, environment));
   }
 
   switch (options.platform ?? process.platform) {
     case "darwin":
-      return macOsCredentialStore(environment);
+      return verifiedWrites(
+        macOsCredentialStore(environment, options.macOsKeychain),
+      );
     case "linux":
-      return linuxCredentialStore(environment);
+      return verifiedWrites(linuxCredentialStore(environment));
     case "win32":
-      return windowsCredentialStore(environment);
+      return verifiedWrites(windowsCredentialStore(environment));
     default:
       return unavailableStore(
         "This operating system has no supported Artifact Server credential-store adapter.",
@@ -75,6 +82,48 @@ export function createSystemCredentialStore(
 }
 
 const credentialService = "artifactserver.com/cli";
+
+/**
+ * Read every written secret back, so a store that keeps an empty, truncated,
+ * or different value fails the write instead of reporting success.
+ */
+function verifiedWrites(
+  store: CliCredentialStoreOperations,
+): CliCredentialStoreOperations {
+  return {
+    delete: store.delete,
+    read: store.read,
+    write: Effect.fnUntraced(function*(
+      account: string,
+      secret: Redacted.Redacted,
+    ): Effect.fn.Return<void, CliCredentialStoreError> {
+      if (Redacted.value(secret).length === 0) {
+        return yield* new CliCredentialStoreError({
+          message: "The operating-system credential store cannot save an empty credential.",
+          operation: "write",
+          reason: "operation_failed",
+        });
+      }
+      yield* store.write(account, secret);
+      const stored = yield* store.read(account).pipe(
+        Effect.catchTag("CliCredentialStoreError", () =>
+          Effect.fail(unverifiedWrite())),
+      );
+      return Redacted.value(stored) === Redacted.value(secret)
+        ? undefined
+        : yield* unverifiedWrite();
+    }),
+  };
+}
+
+function unverifiedWrite(): CliCredentialStoreError {
+  return new CliCredentialStoreError({
+    message:
+      "The operating-system credential store did not keep the credential that was written.",
+    operation: "write",
+    reason: "operation_failed",
+  });
+}
 
 function helperStore(
   executable: string,
@@ -126,7 +175,9 @@ function credentialHelperInput(
 
 function macOsCredentialStore(
   environment: NodeJS.ProcessEnv,
+  keychain: string | undefined,
 ): CliCredentialStoreOperations {
+  const keychainArguments = keychain === undefined ? [] : [keychain];
   return {
     delete: (account) => runCredentialProcess({
       arguments: [
@@ -135,6 +186,7 @@ function macOsCredentialStore(
         account,
         "-s",
         credentialService,
+        ...keychainArguments,
       ],
       environment,
       executable: "/usr/bin/security",
@@ -156,6 +208,7 @@ function macOsCredentialStore(
         "-s",
         credentialService,
         "-w",
+        ...keychainArguments,
       ],
       environment,
       executable: "/usr/bin/security",
@@ -167,22 +220,62 @@ function macOsCredentialStore(
         label: "artifact-server-cli-profile",
       })),
     ),
-    write: (account, secret) => runCredentialProcess({
-      arguments: [
-        "add-generic-password",
-        "-a",
-        account,
-        "-s",
-        credentialService,
-        "-U",
-        "-w",
-      ],
-      environment,
-      executable: "/usr/bin/security",
-      input: `${Redacted.value(secret)}\n`,
-      operation: "write",
-    }).pipe(Effect.asVoid),
+    // `add-generic-password -w` with no value prompts on the terminal and,
+    // without one, saves an empty password and exits 0. Send the complete
+    // command to `security -i` on standard input instead, so the secret is
+    // never prompted for and never appears in process arguments.
+    write: (account, secret) =>
+      macOsAddPasswordCommand(account, secret, keychain).pipe(
+        Effect.flatMap((command) => runCredentialProcess({
+          arguments: ["-i"],
+          environment,
+          executable: "/usr/bin/security",
+          input: command,
+          operation: "write",
+        })),
+        Effect.asVoid,
+      ),
   };
+}
+
+function macOsAddPasswordCommand(
+  account: string,
+  secret: Redacted.Redacted,
+  keychain: string | undefined,
+): Effect.Effect<string, CliCredentialStoreError> {
+  const words = [
+    "add-generic-password",
+    "-a",
+    account,
+    "-s",
+    credentialService,
+    "-U",
+    "-w",
+    Redacted.value(secret),
+    ...(keychain === undefined ? [] : [keychain]),
+  ];
+  if (words.some((word) => /\p{Cc}/u.test(word))) {
+    return Effect.fail(new CliCredentialStoreError({
+      message:
+        "The macOS Keychain cannot save a credential that contains control characters.",
+      operation: "write",
+      reason: "operation_failed",
+    }));
+  }
+  const command = `${words.map(keychainCommandWord).join(" ")}\n`;
+  if (Buffer.byteLength(command, "utf8") > maximumKeychainCommandBytes) {
+    return Effect.fail(new CliCredentialStoreError({
+      message: "The credential is too large for the macOS Keychain command-line tool.",
+      operation: "write",
+      reason: "operation_failed",
+    }));
+  }
+  return Effect.succeed(command);
+}
+
+/** Quote one word for the `security -i` command parser. */
+function keychainCommandWord(word: string): string {
+  return `"${word.replaceAll("\\", "\\\\").replaceAll("\"", "\\\"")}"`;
 }
 
 function linuxCredentialStore(

@@ -62,6 +62,24 @@ describe("Cloudflare Worker browser-login provider", () => {
       expect(location.searchParams.get("code_challenge")).toBeTruthy();
       expect(location.searchParams.get("state")).toBeTruthy();
       expect(location.searchParams.get("nonce")).toBeTruthy();
+      // The normal path never forces account selection at the provider.
+      expect(location.searchParams.has("prompt")).toBe(false);
+
+      // The refused-sign-in page's account switch reaches the issuer as
+      // OIDC prompt=select_account with a fresh state.
+      const switched = await worker.fetch(
+        `${origin}/auth/login?prompt=select_account&returnTo=%2Fprojects`,
+        {redirect: "manual"},
+      );
+      expect(switched.status).toBe(302);
+      const switchedLocation = new URL(switched.headers.get("location") ?? "");
+      expect(switchedLocation.searchParams.get("prompt")).toBe("select_account");
+      expect(switchedLocation.searchParams.get("state"))
+        .not.toBe(location.searchParams.get("state"));
+      const unsupported = await worker.fetch(`${origin}/auth/login?prompt=none`, {
+        redirect: "manual",
+      });
+      expect(unsupported.status).toBe(422);
     } finally {
       await worker.stop();
       await rm(directory, {force: true, recursive: true});
