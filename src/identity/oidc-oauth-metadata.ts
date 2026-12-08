@@ -25,6 +25,11 @@ const discoveryDocumentSchema = z.looseObject({
 
 /** Authorization-server contract one OIDC issuer offers to MCP clients. */
 export interface OidcAuthorizationServer {
+  /**
+   * The issuer exactly as discovery published it, trailing slash included.
+   * Tokens and RFC 8414 clients compare this string exactly.
+   */
+  readonly issuer: string;
   readonly jwksUri: string;
   readonly metadata: OAuthMetadata;
   readonly userInfoEndpoint: string | null;
@@ -105,7 +110,7 @@ export async function loadOidcAuthorizationServer(
   let metadata: OAuthMetadata = {
     ...document,
     authorization_endpoint: authorizationEndpoint,
-    issuer: exactIssuer,
+    issuer: document.issuer,
     jwks_uri: jwksUri,
     token_endpoint: tokenEndpoint,
   };
@@ -115,7 +120,7 @@ export async function loadOidcAuthorizationServer(
   if (revocationEndpoint !== null) {
     metadata = {...metadata, revocation_endpoint: revocationEndpoint};
   }
-  return {jwksUri, metadata, userInfoEndpoint};
+  return {issuer: document.issuer, jwksUri, metadata, userInfoEndpoint};
 }
 
 function optionalEndpoint(

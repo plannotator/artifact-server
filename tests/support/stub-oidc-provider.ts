@@ -28,6 +28,7 @@ const authorizeQuerySchema = z.object({
   code_challenge: z.string().min(1),
   code_challenge_method: z.literal("S256"),
   nonce: z.string().min(1),
+  prompt: z.string().min(1).optional(),
   redirect_uri: z.string().min(1),
   response_type: z.literal("code"),
   scope: z.string().min(1),
@@ -47,6 +48,8 @@ export interface StubAuthorizationRequest {
   readonly clientId: string;
   readonly codeChallenge: string;
   readonly nonce: string;
+  /** The OIDC `prompt` the relying party sent, or null when it sent none. */
+  readonly prompt: string | null;
   readonly redirectUri: string;
   readonly scope: string;
   readonly state: string;
@@ -256,6 +259,7 @@ export async function startStubOidcProvider(
         clientId: query.data.client_id,
         codeChallenge: query.data.code_challenge,
         nonce: query.data.nonce,
+        prompt: query.data.prompt ?? null,
         redirectUri: query.data.redirect_uri,
         scope: query.data.scope,
         state: query.data.state,
@@ -389,6 +393,16 @@ export async function startStubOidcLogin(
 ): Promise<StubOidcAuthorization> {
   const loginUrl = new URL("/auth/login", baseUrl);
   if (returnTo !== null) loginUrl.searchParams.set("returnTo", returnTo);
+  return followStubOidcLogin(loginUrl);
+}
+
+/**
+ * Follow an exact `/auth/login` URL, such as a link a server-rendered page
+ * offers, to the stub provider and return the callback the browser visits next.
+ */
+export async function followStubOidcLogin(
+  loginUrl: URL,
+): Promise<StubOidcAuthorization> {
   const loginResponse = await fetch(loginUrl, {redirect: "manual"});
   const authorizationUrl = redirectTarget(loginResponse, "/auth/login");
   const authorizationResponse = await fetch(authorizationUrl, {
