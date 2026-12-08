@@ -753,6 +753,11 @@ export function createHttpApp(
       "static-asset",
     ));
 
+  // Both HTML shells link this icon. It is not content-hashed, so it is
+  // revalidated by ETag like the shells rather than cached as immutable.
+  app.on(["GET", "HEAD"], "/favicon.svg", (context) =>
+    serveWebAsset(context, dependencies, "/favicon.svg", "public-file"));
+
   app.on(
     ["GET", "HEAD"],
     "/review-frame",
@@ -4059,7 +4064,11 @@ function reviewFrameContentSecurityPolicy(contentDomain: string): string {
   ].join("; ");
 }
 
-type WebAssetKind = "application-shell" | "review-frame" | "static-asset";
+type WebAssetKind =
+  | "application-shell"
+  | "public-file"
+  | "review-frame"
+  | "static-asset";
 
 async function serveWebAsset(
   context: Context<HttpEnvironment>,
