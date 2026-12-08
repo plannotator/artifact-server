@@ -1,11 +1,11 @@
 import { Context, Effect, Layer } from "effect";
 
 import {
+  InteractiveLoginDenied,
   InteractiveLoginUnavailable,
   LoginAttemptRejected,
 } from "../core/errors.js";
 import type {
-  IdentityAdmissionDenied,
   IdentityConflict,
   IdentityProviderFailure,
   IdentityRepositoryFailure,
@@ -29,6 +29,15 @@ export interface InteractiveAuthorization {
   readonly state: string;
 }
 
+/** What the person asked the provider to do with an existing provider session. */
+export interface InteractiveAuthorizationRequest {
+  /**
+   * Ask the provider to let the person choose or re-enter an account instead
+   * of silently reusing the provider session already in this browser.
+   */
+  readonly selectAccount: boolean;
+}
+
 /** External browser-login provider isolated from Artifact Server policy. */
 export interface InteractiveIdentityProvider {
   readonly complete: (
@@ -37,7 +46,9 @@ export interface InteractiveIdentityProvider {
     nonce: string | null,
   ) => Effect.Effect<ExternalIdentity, IdentityProviderFailure>;
   readonly name: string;
-  readonly start: () => Effect.Effect<InteractiveAuthorization, IdentityProviderFailure>;
+  readonly start: (
+    request: InteractiveAuthorizationRequest,
+  ) => Effect.Effect<InteractiveAuthorization, IdentityProviderFailure>;
 }
 
 export interface LoginAttemptRepository {
@@ -76,15 +87,16 @@ interface InteractiveLoginOperations {
     command: CompleteInteractiveLoginCommand,
   ) => Effect.Effect<
     {readonly issued: IssuedApplicationSession; readonly returnTo: string},
-    | IdentityAdmissionDenied
     | IdentityConflict
     | IdentityProviderFailure
     | IdentityRepositoryFailure
+    | InteractiveLoginDenied
     | InteractiveLoginUnavailable
     | LoginAttemptRejected
   >;
   readonly start: (
     returnTo: string,
+    request: InteractiveAuthorizationRequest,
   ) => Effect.Effect<
     StartedInteractiveLogin,
     IdentityProviderFailure | IdentityRepositoryFailure | InteractiveLoginUnavailable
@@ -112,10 +124,10 @@ function makeInteractiveLoginService(
   installationAccess: InstallationAccessOperations,
 ): InteractiveLoginOperations {
   const start = Effect.fn("InteractiveLoginService.start")(
-    function*(returnTo: string) {
+    function*(returnTo: string, request: InteractiveAuthorizationRequest) {
       const provider = dependencies.provider;
       if (provider === null) return yield* unavailable();
-      const authorization = yield* provider.start();
+      const authorization = yield* provider.start(request);
       const now = dependencies.clock.now();
       yield* dependencies.repository.create({
         codeVerifier: authorization.codeVerifier,
@@ -159,7 +171,18 @@ function makeInteractiveLoginService(
         attempt.codeVerifier,
         attempt.nonce,
       );
-      const issued = yield* installationAccess.completeExternalIdentity(identity);
+      const issued = yield* installationAccess
+        .completeExternalIdentity(identity)
+        .pipe(
+          // Admission already failed closed; carry only what the provider just
+          // told this browser so the callback can name the account it used.
+          Effect.catchTag("IdentityAdmissionDenied", (denied) =>
+            Effect.fail(new InteractiveLoginDenied({
+              message: denied.message,
+              providerEmail: identity.email,
+              returnTo: attempt.returnTo,
+            }))),
+        );
       return {issued, returnTo: attempt.returnTo};
     },
   );
