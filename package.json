@@ -27,7 +27,8 @@
       "fast-uri": "3.1.6",
       "qs": "6.16.0",
       "gaxios>uuid": "11.1.1",
-      "katex@<0.18.2": "0.18.2"
+      "katex@<0.18.2": "0.18.2",
+      "vite@<8.2.4": "8.2.4"
     },
     "patchedDependencies": {
       "undici@7.29.0": "patches/undici@7.29.0.patch"
