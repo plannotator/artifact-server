@@ -1,0 +1,46 @@
+{
+  "recorded_at": "2026-12-07T23:40:00.000Z",
+  "tested_code_commit": "31889aac0b6fa447656cd3f266d536d9051d73cc",
+  "node_version": "24.15.0",
+  "implementation": "Fragment-only link clicks set window.location.href to the document's own about:srcdoc URL with the new fragment, so the browser performs a same-document fragment navigation instead of resolving against the injected content-host base.",
+  "focused_browser": {
+    "status": "passed",
+    "browser": "chromium",
+    "tests": 3,
+    "evidence": "project/evidence/html-fragment-navigation-browser.json"
+  },
+  "regression_controls": [
+    {
+      "status": "expected_failure_observed",
+      "baseline_commit": "5af28ac3e52228e7f1781270ead712148fb583cc",
+      "evidence": "project/evidence/html-fragment-navigation-regression.json"
+    },
+    {
+      "status": "expected_failure_observed",
+      "baseline": "manual scrollIntoView handler from 2221199eec973b2938352b3e995cdca6d127381e",
+      "observed": "CMT-022-B CMT-022-F failed at the first hashchange assertion; no hashchange fired"
+    }
+  ],
+  "passed_checks": [
+    "pnpm build",
+    "pnpm lint",
+    "pnpm typecheck",
+    "pnpm conformance:validate",
+    "pnpm conformance:tests",
+    "Playwright: review-fragment-anchors, review-sandbox, review-wave-three, frontend-mvp, linked-artifacts (20 tests)"
+  ],
+  "unchanged": [
+    "review frame Content-Security-Policy",
+    "iframe sandbox flags",
+    "stored artifact bytes"
+  ],
+  "canonical_gate": {
+    "command": "pnpm verify:iteration",
+    "status": "not_run"
+  },
+  "proof_gaps": [
+    "Firefox and WebKit evidence through the Review application",
+    "team deployment evidence",
+    "successful complete pnpm verify:iteration run"
+  ]
+}

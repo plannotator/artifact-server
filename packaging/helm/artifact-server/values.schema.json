@@ -65,6 +65,7 @@
         "postgresPoolSize",
         "requestLogSampleRate",
         "readinessWithdrawalMilliseconds",
+        "sessionLifetimeHours",
         "shutdownDeadlineMilliseconds",
         "s3"
       ],
@@ -77,6 +78,7 @@
         "postgresPoolSize": {"type": "integer", "minimum": 1, "maximum": 100},
         "requestLogSampleRate": {"type": "number", "minimum": 0, "maximum": 1},
         "readinessWithdrawalMilliseconds": {"type": "integer", "minimum": 0, "maximum": 60000},
+        "sessionLifetimeHours": {"type": "integer", "minimum": 1, "maximum": 720},
         "shutdownDeadlineMilliseconds": {"type": "integer", "minimum": 1, "maximum": 300000},
         "s3": {
           "type": "object",
@@ -126,13 +128,16 @@
     "identity": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["workosClientId", "workosIssuer", "oidcClientId", "oidcIssuer", "oidcScopes"],
+      "required": ["workosClientId", "workosIssuer", "oidcClientId", "oidcIssuer", "oidcScopes", "oidcSubjectClaim", "oidcMcpAudience", "oidcMcpScopes"],
       "properties": {
         "workosClientId": {"type": "string"},
         "workosIssuer": {"type": "string"},
         "oidcClientId": {"type": "string"},
         "oidcIssuer": {"type": "string"},
-        "oidcScopes": {"type": "string"}
+        "oidcScopes": {"type": "string"},
+        "oidcSubjectClaim": {"type": "string"},
+        "oidcMcpAudience": {"type": "string"},
+        "oidcMcpScopes": {"type": "string"}
       }
     },
     "serviceAccount": {

@@ -3,6 +3,14 @@
  * HTML entry file.
  */
 export function permitsSpaEntryFallback(headers: Headers): boolean {
+  return isBrowserDocumentNavigation(headers);
+}
+
+/**
+ * Decide whether a request is a top-level browser navigation that expects an
+ * HTML document rather than an API or MCP client expecting JSON.
+ */
+export function isBrowserDocumentNavigation(headers: Headers): boolean {
   if (!acceptsHtml(headers.get("accept"))) return false;
   const destination = headers.get("sec-fetch-dest");
   if (destination !== null && destination.toLowerCase() !== "document") {

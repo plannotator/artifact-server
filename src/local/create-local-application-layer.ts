@@ -12,6 +12,10 @@ import {
   InstallationAccessService,
 } from "../application/installation-access.js";
 import {
+  defaultSessionLifetimeHours,
+  sessionLifetimeMillisecondsFromHours,
+} from "../core/session-lifetime.js";
+import {
   type InteractiveIdentityProvider,
   InteractiveLoginService,
 } from "../application/interactive-login.js";
@@ -127,6 +131,7 @@ import type {
 import type {IdentityRepository} from "../core/identity-ports.js";
 import type { ManifestEntry } from "../core/model.js";
 import {randomBase64Url} from "../core/random.js";
+import {uploadGrantPrefix} from "../core/upload-grant.js";
 import { FileVerificationError } from "../storage/verified-file.js";
 import {defaultStagingCleanupPolicy} from
   "../lifecycle/staging-cleanup.js";
@@ -179,6 +184,8 @@ export interface ApplicationAdapters {
     GitHistoryMirrorStore &
     PublicLinkInventoryStore &
     StagedUploadRepository;
+  /** Absolute lifetime of a browser application session. */
+  readonly sessionLifetimeMilliseconds?: number | undefined;
   readonly staging: StagingStore;
   readonly stagingCleanupPolicy?: {
     readonly concurrency: number;
@@ -282,6 +289,17 @@ export function createApplicationLayer(
   const stagedDependencies: StagedUploadDependencies = {
     clock,
     ids: adapters.ids,
+    secrets: {
+      digest: (token) =>
+        createHash("sha256").update(Redacted.value(token)).digest("hex"),
+      issue: () => {
+        const token = `${uploadGrantPrefix}${randomBase64Url(32)}`;
+        return {
+          digest: createHash("sha256").update(token).digest("hex"),
+          token: Redacted.make(token, {label: "upload-grant"}),
+        };
+      },
+    },
     staging: {
       open: (uploadId, storageToken) =>
         Effect.tryPromise({
@@ -327,6 +345,11 @@ export function createApplicationLayer(
               principalId,
             ),
           catch: (cause) => repositoryFailure("findStagedUpload", cause),
+        }),
+      findStagedUploadGrant: (uploadId) =>
+        Effect.tryPromise({
+          try: () => adapters.repository.findStagedUploadGrant(uploadId),
+          catch: (cause) => repositoryFailure("findStagedUploadGrant", cause),
         }),
       listExpiredStagedUploads: (expiredBefore, limit) =>
         Effect.tryPromise({
@@ -910,7 +933,8 @@ export function createApplicationLayer(
       digest: digestIdentitySecret,
       issue: () => randomBase64Url(32),
     },
-    sessionLifetimeMilliseconds: 12 * 60 * 60 * 1_000,
+    sessionLifetimeMilliseconds: adapters.sessionLifetimeMilliseconds ??
+      sessionLifetimeMillisecondsFromHours(defaultSessionLifetimeHours),
   });
   const authenticationLayer = Layer.effect(
     AuthenticationService,

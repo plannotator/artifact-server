@@ -511,7 +511,7 @@ requirements:
     source: {file: artifact-server-product-spec.html, anchor: architecture}
     acceptance:
       behavior: {id: PUB-001-B, description: "Create an upload and verify its principal, installation, unique staging location, and expiration."}
-      failure: {id: PUB-001-F, description: "Another principal or installation cannot read, append, commit, or renew the staged upload."}
+      failure: {id: PUB-001-F, description: "Another principal or installation cannot read, append, commit, or renew the staged upload; only a holder of that upload's grant may append its declared files (PUB-014)."}
     deployments: *all
     status: behavior_verified
     depends_on: [AUTH-008]
@@ -749,6 +749,19 @@ requirements:
         run: project/evidence/browser.json
         recorded_at: "2026-08-25T17:52:50.473Z"
 
+  - id: PUB-014
+    kind: behavior
+    behavior: An MCP upload plan carries a short-lived upload grant that authorizes only that upload's file uploads, so a client without an Artifact Server API key can publish through MCP.
+    owner: publishing
+    source: {file: decisions/0031-upload-grants-for-mcp-uploads.md, anchor: decision}
+    acceptance:
+      behavior: {id: PUB-014-B, description: "An MCP client whose credential /api/ refuses uploads every planned file with the returned grant, in parallel, and commits through MCP; the grant never appears in logs."}
+      failure: {id: PUB-014-F, description: "The grant is refused on another upload, another route including MCP, another method, a changed path, the wrong project, and when altered; after commit and after expiry it is refused with the upload's own error; after its project is archived it is refused with PROJECT_ARCHIVED before any byte is read, as an API key is; the MCP credential itself is still refused on /api/."}
+    deployments: *all
+    status: implementing
+    proof_gap: PUB-014-B and PUB-014-F run against the local SQLite server; Postgres and D1 runtime tests cover grant storage and a D1 publish through MCP. No deployment-specific evidence is recorded.
+    depends_on: [PUB-001, PUB-002, MCP-013]
+    evidence: []
   - id: CLI-001
     kind: security
     behavior: The Artifact Server CLI keeps profiles by exact server origin and account; remote interactive login uses browser authorization and operating-system credential storage, local mode uses private user-only state without visible secrets, and CI uses scoped service credentials from its secret manager.
@@ -1710,6 +1723,20 @@ requirements:
     depends_on: [AUTH-001, AUTH-023, AUTH-025]
     evidence: []
 
+  - id: AUTH-029
+    kind: constraint
+    behavior: A generic OIDC installation may bind people by a configured stable subject claim on browser login and MCP alike, require one configured MCP audience instead of <origin>/mcp together with a granted MCP scope, and advertise the scopes MCP clients must request; an issuer that omits code_challenge_methods_supported is accepted while one that lists methods without S256 is refused.
+    owner: authorization
+    source: {file: decisions/0029-oidc-provider-claim-mapping.md, anchor: decision}
+    acceptance:
+      behavior: {id: AUTH-029-B, description: "Against an issuer shaped like Microsoft Entra ID, the protected-resource metadata advertises the configured scopes, browser login binds the configured claim, a changed sub keeps one membership, and an email-less access token naming the configured audience reaches MCP as the same member."}
+      failure: {id: AUTH-029-F, description: "A missing or blank subject claim fails browser login and MCP without members or sessions; tokens naming <origin>/mcp beside a configured audience, ID tokens sharing that audience, and tokens granting no configured MCP scope are refused; a discovery document listing PKCE methods without S256 is refused; partial or malformed claim, audience, and scope configuration, a mutable subject claim such as email or upn, and an audience override without an MCP scope fail startup."}
+    deployments: [local, single_server, kubernetes, aws, gcp]
+    status: implementing
+    proof_gap: Local conformance tests drive a stub issuer shaped like Entra, and a manual run proved Claude Code browser approval against a real Entra tenant. Deployment-specific evidence and an automated real-Entra run are not recorded.
+    depends_on: [AUTH-019, AUTH-021, MCP-013]
+    evidence: []
+
   - id: AUTH-030
     kind: behavior
     behavior: Installation administration can reactivate a deactivated member, restoring sign-in eligibility while sessions and API keys revoked by the deactivation stay revoked.
@@ -1763,6 +1790,34 @@ requirements:
         result: pass
         run: project/evidence/local-foundation.json
         recorded_at: "2026-12-07T23:41:15.942Z"
+
+  - id: AUTH-033
+    kind: constraint
+    behavior: An operator can set the absolute browser session lifetime to a whole number of hours from 1 through 720; the lifetime defaults to 12 hours, sets both the stored session expiry and the session cookie Expires, and is never extended by use or replaced by an idle timeout.
+    owner: authorization
+    source: {file: decisions/0004-installation-identity-and-login.md, anchor: decision}
+    acceptance:
+      behavior: {id: AUTH-033-B, description: "Sign in with no configured lifetime and observe a 12-hour cookie Expires; restart with a configured lifetime and observe the cookie Expires at that lifetime, the session accepted just before it, and the session refused just after it."}
+      failure: {id: AUTH-033-F, description: "An out-of-range, fractional, negative, empty, or malformed lifetime refuses compact and external-storage startup, Cloudflare Worker runtime initialization, and shared cloud deployment input before any provider write."}
+    deployments: *external_storage
+    status: implementing
+    proof_gap: The local HTTP test proves the default and configured cookie Expires and session expiry, and the Node test proves compact start-compact and external-storage configuration refusal. The shared deployment-contract test refuses out-of-range and fractional input, the Cloudflare manifest test carries the value into the Worker environment, and a local Worker test refuses initialization with an out-of-range or malformed value. No deployment has recorded evidence of a configured lifetime reaching the session cookie, and no runtime test drives the Helm, Compose, AWS, or GCP wiring or a configured lifetime through a completed Worker login.
+    depends_on: [AUTH-010, AUTH-022, AUTH-025]
+    evidence: []
+
+  - id: AUTH-034
+    kind: behavior
+    behavior: A browser whose identity-provider sign-in resolves to a person this installation does not admit sees an application page that names the account the provider returned and offers a fresh sign-in that asks the provider to let the person choose another account; API and MCP clients keep the IDENTITY_ADMISSION_DENIED JSON error, and the normal sign-in path does not force account selection.
+    owner: authorization
+    source: {file: oidc-interactive-login-spec.md, anchor: refused-browser-sign-in}
+    acceptance:
+      behavior: {id: AUTH-034-B, description: "Sign in through a real stub OIDC provider as an unadmitted person, receive a 403 HTML page naming the provider email with a same-origin different-account link, follow it to a new authorization request carrying prompt=select_account with fresh state and nonce, and complete sign-in as an admitted person back to the original return path."}
+      failure: {id: AUTH-034-F, description: "An email or returnTo carrying HTML is escaped and never executes; JSON, header-less, and non-navigation script clients keep the exact JSON error without the email; unsupported prompt values are refused before any provider redirect; no member, binding, or session is created for the refused person."}
+    deployments: *all
+    status: implementing
+    proof_gap: The Node conformance test proves the refusal page, the account switch, the JSON contract, and fail-closed admission against a real stub OIDC provider; the Cloudflare Worker test proves only that the shared HTTP application forwards prompt=select_account to a generic OIDC issuer. WorkOS AuthKit has no documented select_account prompt, so its account switch sends the documented max_age=0 instead, proved only at the authorization-URL level. No deployment evidence run is recorded yet.
+    depends_on: [AUTH-019, AUTH-020]
+    evidence: []
 
   - id: SEC-001
     kind: security
@@ -2018,7 +2073,7 @@ requirements:
 
   - id: MCP-013
     kind: behavior
-    behavior: Local mode connects through artifactserver connect and a stdio bridge without browser OAuth or a human-visible secret; self-hosted mode uses browser OAuth when compatible authorization is configured and otherwise uses administration-issued scoped API keys. A generic OIDC issuer is compatible authorization when it signs verifiable access-token JWTs, binds the exact <origin>/mcp audience, and offers a client registration path its clients can use; the installation registers that client and never runs an authorization server of its own.
+    behavior: Local mode connects through artifactserver connect and a stdio bridge without browser OAuth or a human-visible secret; self-hosted mode uses browser OAuth when compatible authorization is configured and otherwise uses administration-issued scoped API keys. A generic OIDC issuer is compatible authorization when it signs verifiable access-token JWTs, binds the exact <origin>/mcp audience or the one audience the installation configures, and offers a client registration path its clients can use; the installation registers that client and never runs an authorization server of its own.
     owner: mcp
     source: {file: artifact-server-product-spec.html, anchor: mcp}
     acceptance:
@@ -2609,6 +2664,25 @@ requirements:
         result: pass
         run: project/evidence/browser.json
         recorded_at: "2026-09-03T16:09:11.243Z"
+
+  - id: CMT-022
+    kind: behavior
+    behavior: Ordinary same-frame fragment-only links in HTML Review previews perform a real same-document fragment navigation of the rendered document, with native scrolling, `:target`, and `hashchange`, without navigating to the injected resource base or weakening sandbox isolation.
+    owner: artifact-comments
+    source: {file: artifact-comments-spec.md, anchor: html-fragment-navigation}
+    acceptance:
+      behavior: {id: CMT-022-B, description: "In Interact mode, activate nested, encoded, legacy named, keyboard, and hash-route fragment links and observe the target scrolled into view with `:target` applied, a `hashchange` event per changed fragment, and the document URL kept at about:srcdoc; repeating the current fragment scrolls again without a hashchange, and empty and top fragments return to the document start with no navigation request."}
+      failure: {id: CMT-022-F, description: "Missing and malformed fragment targets change only the fragment, with no scroll, document navigation, or script error; authored element and document cancellation retains control without a hashchange; and an Annotate mode link click opens the comment composer without a fragment navigation or weakening the opaque-origin sandbox."}
+    deployments: *all
+    status: behavior_verified
+    proof_gap: Local Chromium production-build evidence proves native fragment navigation, `:target`, `hashchange`, cancellation, annotation ownership, and retained sandbox isolation. Equivalent Firefox, WebKit, and team-deployment evidence remains unrecorded.
+    depends_on: [CMT-014, CMT-018]
+    evidence:
+      - deployment: local
+        tests: [CMT-022-B, CMT-022-F]
+        result: pass
+        run: project/evidence/html-fragment-navigation-browser.json
+        recorded_at: "2026-12-07T23:37:54.642Z"
 
   - id: ADM-001
     kind: behavior

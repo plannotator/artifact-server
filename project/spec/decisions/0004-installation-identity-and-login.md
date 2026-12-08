@@ -37,6 +37,10 @@ Every active member may read and manage artifacts in the installation's
 projects. Service principals act only through explicit capabilities.
 
 Browser sessions are opaque random credentials stored only as SHA-256 digests.
+Each session has an absolute lifetime fixed when it is issued. Using the session
+does not extend it, and there is no separate idle timeout. The lifetime is 12
+hours unless the operator configures a whole number of hours from 1 through 720;
+an out-of-range or malformed value stops the runtime from starting.
 The application session cookie is host-only, HttpOnly, Secure outside loopback,
 and SameSite=Lax. Browser mutations also require a matching CSRF token, an exact
 application origin, and same-origin Fetch Metadata. Published-content hosts do

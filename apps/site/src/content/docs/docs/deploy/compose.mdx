@@ -67,7 +67,10 @@ ARTIFACT_SERVER_CONTENT_DOMAIN=content.example.net
 ARTIFACT_SERVER_READINESS_WITHDRAWAL_MS=1000
 ARTIFACT_SERVER_SHUTDOWN_DEADLINE_MS=10000
 ARTIFACT_SERVER_REQUEST_LOG_SAMPLE_RATE=0.01
+ARTIFACT_SERVER_SESSION_LIFETIME_HOURS=12
 ```
+
+`ARTIFACT_SERVER_SESSION_LIFETIME_HOURS` sets how long a browser session lasts, as an integer from 1 through 720. The session is absolute. It ends at that time even while the person is active, because use does not extend it and there is no idle timeout. Signing out ends it sooner. A value outside that range stops the server from starting.
 
 The application origin and content domain must have different registrable domains. This rule keeps untrusted artifact content outside the trusted application origin.
 
