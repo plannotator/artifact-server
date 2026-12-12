@@ -2569,63 +2569,6 @@ export function createHttpApp(
     }, 201);
   });
 
-/**
- * One short link per artifact: `/review/<artifact id>`, in exactly that form.
- * A public artifact redirects to its immutable content; the trailing-slash,
- * nested and malformed forms, and every id the caller cannot see, get the same
- * 404 the legacy artifact route answers with, so no response can reveal whether
- * an id is unknown, unpublished or private.
- */
-const shortLinkPathPattern = /^\/review\/(art_[^/]*)(\/.*)?$/iu;
-const shortLinkArtifactIdPattern = /^art_[0-9a-f-]{36}$/iu;
-
-function artifactMissingResponse(context: Context): Response {
-  const response = context.json(
-    {error: {code: "ARTIFACT_NOT_FOUND", message: "Artifact not found."}},
-    404,
-  );
-  // A negative answer must not outlive a later publish in a shared cache.
-  response.headers.set("Cache-Control", "no-store");
-  return response;
-}
-
-async function resolvePublicShortLink(
-  context: Context,
-  dependencies: HttpAppDependencies,
-): Promise<Response | null> {
-  const match = shortLinkPathPattern.exec(context.req.path);
-  if (match === null) return null;
-  const [, artifactId, suffix] = match;
-  if (artifactId === undefined) return null;
-  if (suffix !== undefined) return artifactMissingResponse(context);
-  if (!shortLinkArtifactIdPattern.test(artifactId)) {
-    return artifactMissingResponse(context);
-  }
-  const outcome = await runHttpApplicationEffect(
-    context,
-    dependencies,
-    ContentAccessService.use((contentAccess) =>
-      contentAccess.resolvePublicArtifact(artifactId).pipe(
-        Effect.match({
-          onFailure: (failure) => ({failure, kind: "unavailable" as const}),
-          onSuccess: (current) => ({current, kind: "public" as const}),
-        }),
-      )
-    ),
-  );
-  if (outcome.kind !== "public") return artifactMissingResponse(context);
-  const redirect = context.redirect(
-    versionBrowserUrl(
-      responseApplicationUrl(context, dependencies),
-      dependencies.contentDomain,
-      outcome.current.version.contentToken,
-    ),
-    302,
-  );
-  // A revoked or unpublished link must not survive in a browser or proxy cache.
-  redirect.headers.set("Cache-Control", "no-store");
-  return redirect;
-}
   app.get("/artifacts/:artifactId", async (context) => {
     const current = await runHttpApplicationEffect(
       context,
@@ -2713,6 +2656,64 @@ async function resolvePublicShortLink(
   });
 
   return app;
+}
+
+/**
+ * One short link per artifact: `/review/<artifact id>`, in exactly that form.
+ * A public artifact redirects to its immutable content; the trailing-slash,
+ * nested and malformed forms, and every id the caller cannot see, get the same
+ * 404 the legacy artifact route answers with, so no response can reveal whether
+ * an id is unknown, unpublished or private.
+ */
+const shortLinkPathPattern = /^\/review\/(art_[^/]*)(\/.*)?$/iu;
+const shortLinkArtifactIdPattern = /^art_[0-9a-f-]{36}$/iu;
+
+function artifactMissingResponse(context: Context): Response {
+  const response = context.json(
+    {error: {code: "ARTIFACT_NOT_FOUND", message: "Artifact not found."}},
+    404,
+  );
+  // A negative answer must not outlive a later publish in a shared cache.
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
+
+async function resolvePublicShortLink(
+  context: Context,
+  dependencies: HttpAppDependencies,
+): Promise<Response | null> {
+  const match = shortLinkPathPattern.exec(context.req.path);
+  if (match === null) return null;
+  const [, artifactId, suffix] = match;
+  if (artifactId === undefined) return null;
+  if (suffix !== undefined) return artifactMissingResponse(context);
+  if (!shortLinkArtifactIdPattern.test(artifactId)) {
+    return artifactMissingResponse(context);
+  }
+  const outcome = await runHttpApplicationEffect(
+    context,
+    dependencies,
+    ContentAccessService.use((contentAccess) =>
+      contentAccess.resolvePublicArtifact(artifactId).pipe(
+        Effect.match({
+          onFailure: (failure) => ({failure, kind: "unavailable" as const}),
+          onSuccess: (current) => ({current, kind: "public" as const}),
+        }),
+      )
+    ),
+  );
+  if (outcome.kind !== "public") return artifactMissingResponse(context);
+  const redirect = context.redirect(
+    versionBrowserUrl(
+      responseApplicationUrl(context, dependencies),
+      dependencies.contentDomain,
+      outcome.current.version.contentToken,
+    ),
+    302,
+  );
+  // A revoked or unpublished link must not survive in a browser or proxy cache.
+  redirect.headers.set("Cache-Control", "no-store");
+  return redirect;
 }
 
 function apiBearerChallenge(

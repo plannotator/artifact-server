@@ -138,30 +138,38 @@ describe("ROE-1315 public short link on the review path", () => {
 
   test("trailing slash, double slash and nested paths never serve the shell", async () => {
     const unknownBody = await expectMissing(shortLink(`art_${randomUUID()}`));
-    for (const artifactId of [published.artifact.id, `art_${randomUUID()}`]) {
-      for (const suffix of ["/", "//", "/extra", "/extra/deeper"]) {
-        expect(await expectMissing(shortLink(artifactId, suffix))).toBe(unknownBody);
-      }
-    }
+    const hostile = [published.artifact.id, `art_${randomUUID()}`].flatMap(
+      (artifactId) => ["/", "//", "/extra", "/extra/deeper"].map((suffix) =>
+        shortLink(artifactId, suffix)
+      ),
+    );
+    const answers = await Promise.all(hostile.map((url) => expectMissing(url)));
+    expect(answers).toEqual(hostile.map(() => unknownBody));
   });
 
   test("malformed ids are a 404, not a 200 shell", async () => {
-    for (const path of [
+    const unknownBody = await expectMissing(shortLink(`art_${randomUUID()}`));
+    const paths = [
       `/review/art_notauuid`,
       `/review/art_`,
       `/review/art_zzz/`,
       // Encoded dots survive URL normalisation, so this reaches the resolver.
       `/review/art_${randomUUID()}%2e%2e%2fx`,
-    ]) {
-      await expectMissing(new URL(path, server.baseUrl));
-    }
+    ];
+    const answers = await Promise.all(
+      paths.map((path) => expectMissing(new URL(path, server.baseUrl))),
+    );
+    expect(answers).toEqual(paths.map(() => unknownBody));
   });
 
   test("review SPA routes and unauthenticated API stay unchanged", async () => {
-    for (const route of ["/review", "/review/", "/review/settings", "/review/settings/projects"]) {
-      const response = await fetch(new URL(route, server.baseUrl), {redirect: "manual"});
-      expect(response.status).toBe(200);
-    }
+    const routes = ["/review", "/review/", "/review/settings", "/review/settings/projects"];
+    const shells = await Promise.all(
+      routes.map((route) =>
+        fetch(new URL(route, server.baseUrl), {redirect: "manual"})
+      ),
+    );
+    expect(shells.map((response) => response.status)).toEqual(routes.map(() => 200));
     const api = await fetch(
       new URL(`/api/v1/artifacts/art_${randomUUID()}`, server.baseUrl),
       {redirect: "manual"},
