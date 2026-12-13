@@ -1819,6 +1819,24 @@ requirements:
     depends_on: [AUTH-019, AUTH-020]
     evidence: []
 
+  - id: AUTH-035
+    kind: security
+    behavior: A member signed in through an interactive browser session can list the managed API keys issued to them and rotate one of their own active keys with the same rotation semantics administrators get; they never see or rotate service keys or other members' keys, cannot issue or revoke keys, and no API key or other bearer credential can rotate or list keys as that member.
+    owner: authorization
+    source: {file: single-application-administration-spec.md, anchor: api-keys}
+    acceptance:
+      behavior: {id: AUTH-035-B, description: "A member's browser session lists exactly their own keys and rotates one; the replacement keeps the name, owner, capabilities, expiry, and original authorizer with rotatedFromId set, the old secret stops at once, the new secret works, and an administrator still lists every key and rotates any active key."}
+      failure: {id: AUTH-035-F, description: "A member gets 404 for another member's key, a service key, and an unknown key, 409 for their own revoked or expired key, and 403 for issue and revoke; the member's own API key, a direct-human OAuth or OIDC bearer, a service key, and the installation token cannot list or rotate the member's keys; a member deactivated by another replica behind a warm session cache is refused, and same-process deactivation ends the session."}
+    deployments: *all
+    status: behavior_verified
+    depends_on: [AUTH-009, AUTH-030]
+    evidence:
+      - deployment: local
+        tests: [AUTH-035-B, AUTH-035-F]
+        result: pass
+        run: project/evidence/local-foundation.json
+        recorded_at: "2026-12-13T15:34:05.644Z"
+
   - id: SEC-001
     kind: security
     behavior: Published websites are treated as untrusted arbitrary browser JavaScript.
