@@ -37,6 +37,11 @@ export function ReviewSettings({
     || principal.capabilities.includes("project:manage");
   const administrator = directHuman
     && principal.membershipRole === "administrator";
+  // Members rotate their own keys only from a browser session; the server
+  // refuses the same request from any API key or bearer token.
+  const ownApiKeys = directHuman
+    && !administrator
+    && session.authenticationMethod === "session";
   const reviewHref = readReturnToReview();
 
   return (
@@ -94,12 +99,16 @@ export function ReviewSettings({
               <SettingsLink active={route.kind === "publicLinks"} href="/review/settings/public-links">Public links</SettingsLink>
             </>
           ) : null}
+          {ownApiKeys ? (
+            <SettingsLink active={route.kind === "apiKeys"} href="/review/settings/api-keys">API keys</SettingsLink>
+          ) : null}
         </nav>
         <main className="as-settings__content" id="main-content">
           <SettingsContent
             administrator={administrator}
             canManageProjects={canManageProjects}
             onProjectsChanged={onProjectsChanged}
+            ownApiKeys={ownApiKeys}
             projects={projects}
             route={route}
             session={session}
@@ -115,6 +124,7 @@ function SettingsContent({
   administrator,
   canManageProjects,
   onProjectsChanged,
+  ownApiKeys,
   projects,
   route,
   session,
@@ -123,6 +133,7 @@ function SettingsContent({
   readonly administrator: boolean;
   readonly canManageProjects: boolean;
   readonly onProjectsChanged: () => Promise<readonly Project[]>;
+  readonly ownApiKeys: boolean;
   readonly projects: readonly Project[];
   readonly route: SettingsRoute;
   readonly session: Session;
@@ -165,12 +176,15 @@ function SettingsContent({
   }
   if (route.kind === "mcp") return <McpScreen administrator={administrator} />;
   if (route.kind === "webmcp") return <WebmcpScreen />;
+  if (route.kind === "apiKeys" && ownApiKeys) {
+    return <ApiKeysScreen administrator={false} />;
+  }
   if (!administrator) return <AdministratorPermissionRequired />;
   switch (route.kind) {
     case "members":
       return <MembersScreen viewerId={viewerId} />;
     case "apiKeys":
-      return <ApiKeysScreen />;
+      return <ApiKeysScreen administrator />;
     case "publicLinks":
       return <PublicLinksScreen />;
   }

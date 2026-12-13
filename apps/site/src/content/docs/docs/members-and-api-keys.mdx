@@ -3,7 +3,7 @@ title: Members, roles, and API keys
 description: Change a member's role, and issue, rotate, or revoke the API keys that scripts and agents use.
 ---
 
-An installation administrator manages people and keys in **Settings**. Open Settings from the Review header. The **Members** and **API keys** pages are under **Administration**.
+An installation administrator manages people and keys in **Settings**. Open Settings from the Review header. The **Members** and **API keys** pages are under **Administration**. Members also see an **API keys** page that lists only their own keys.
 
 ## Roles
 
@@ -11,7 +11,7 @@ Each admitted person has one role:
 
 | Role | What the person can do |
 | --- | --- |
-| **Member** | Publish, review, and comment on artifacts. Manage projects. Connect agents. |
+| **Member** | Publish, review, and comment on artifacts. Manage projects. Connect agents. Rotate their own API keys. |
 | **Administrator** | Everything a member can do. Also admit and deactivate members, change roles, manage API keys, and make public links private. |
 
 There is one member group for each installation. There is no role for each project.
@@ -57,6 +57,8 @@ The capabilities are:
 ## Rotate an API key
 
 Rotate a key when it is old, when it may be exposed, or when a person who had it leaves.
+
+An administrator can rotate any key. A member can rotate the keys that they own. A member sees only their own keys on the **API keys** page, and cannot issue or revoke keys. A member must rotate from a browser sign-in: an API key cannot rotate itself, so a leaked key cannot lock its owner out.
 
 1. Open **Settings → API keys**.
 2. Find the key's card and select **Rotate**.

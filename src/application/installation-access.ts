@@ -33,8 +33,10 @@ import {
 } from "../core/installation-identity.js";
 import {
   isHumanAdministrator,
+  isInteractiveSessionPrincipal,
   membershipRoles,
   principalCapabilities,
+  principalCredentials,
   principalKinds,
   type MembershipRole,
   type Principal,
@@ -579,7 +581,10 @@ function makeInstallationAccessService(
     const authenticated: AuthenticatedApplicationSession = {
       csrfDigest: session.csrfDigest,
       expiresAt: session.expiresAt,
-      principal: humanPrincipal(session.member),
+      principal: {
+        ...humanPrincipal(session.member),
+        credential: principalCredentials.applicationSession,
+      },
     };
     sessionCache?.set(
       cacheKey(tokenDigest),
@@ -802,11 +807,46 @@ function makeInstallationAccessService(
     return {apiKey, token};
   });
 
+  // A member manages only their own keys, and only from an interactive
+  // browser session: a key authenticating as its owner must never be able to
+  // replace itself and lock the owner out. The session may come from a warm
+  // cache, so membership is re-read here; a member deactivated on another
+  // replica is refused even before that cache entry expires.
+  const requireApiKeySelfService = Effect.fn(
+    "InstallationAccessService.requireApiKeySelfService",
+  )(function*(principal: Principal) {
+    if (
+      principal.installationId !== dependencies.installationId ||
+      !isInteractiveSessionPrincipal(principal)
+    ) {
+      return yield* Effect.fail(new AuthorizationDenied({
+        message:
+          "An administrator, or a member signed in through the browser, is required to manage API keys.",
+      }));
+    }
+    const member = yield* dependencies.repository.findMember(
+      dependencies.installationId,
+      principal.id,
+    );
+    if (member?.status !== memberStatuses.active) {
+      return yield* Effect.fail(new AuthorizationDenied({
+        message: "An active Artifact Server member is required.",
+      }));
+    }
+    return member;
+  });
+
   const listApiKeys = Effect.fn(
     "InstallationAccessService.listApiKeys",
   )(function*(principal: Principal) {
-    yield* requireAdministrator(principal, dependencies.installationId);
-    return yield* dependencies.repository.listApiKeys(dependencies.installationId);
+    if (isAdministratorOf(principal, dependencies.installationId)) {
+      return yield* dependencies.repository.listApiKeys(dependencies.installationId);
+    }
+    const member = yield* requireApiKeySelfService(principal);
+    const apiKeys = yield* dependencies.repository.listApiKeys(
+      dependencies.installationId,
+    );
+    return apiKeys.filter((apiKey) => isOwnedByMember(apiKey, member.id));
   });
 
   const revokeApiKey = Effect.fn(
@@ -827,13 +867,20 @@ function makeInstallationAccessService(
   const rotateApiKey = Effect.fn(
     "InstallationAccessService.rotateApiKey",
   )(function*(principal: Principal, keyId: string) {
-    yield* requireAdministrator(principal, dependencies.installationId);
+    const ownerId = isAdministratorOf(principal, dependencies.installationId)
+      ? null
+      : (yield* requireApiKeySelfService(principal)).id;
     const now = dependencies.clock.now();
     const previous = yield* dependencies.repository.findApiKey(
       dependencies.installationId,
       keyId,
     );
-    if (previous === null) {
+    // A member's listing never shows another principal's key, so rotation
+    // answers for that key exactly as for one that does not exist.
+    if (
+      previous === null ||
+      (ownerId !== null && !isOwnedByMember(previous, ownerId))
+    ) {
       return yield* Effect.fail(new IdentityNotFound({
         message: "The API key does not exist.",
       }));
@@ -912,12 +959,24 @@ function humanPrincipal(member: InstallationMember): Principal {
   };
 }
 
+function isAdministratorOf(
+  principal: Principal,
+  installationId: string,
+): boolean {
+  return principal.installationId === installationId &&
+    isHumanAdministrator(principal);
+}
+
+function isOwnedByMember(apiKey: ManagedApiKey, memberId: string): boolean {
+  return apiKey.principalKind === principalKinds.human &&
+    apiKey.principalId === memberId;
+}
+
 function requireAdministrator(
   principal: Principal,
   installationId: string,
 ): Effect.Effect<void, AuthorizationDenied> {
-  return principal.installationId === installationId &&
-      isHumanAdministrator(principal)
+  return isAdministratorOf(principal, installationId)
     ? Effect.void
     : Effect.fail(new AuthorizationDenied({
       message: "An Artifact Server administrator is required.",
