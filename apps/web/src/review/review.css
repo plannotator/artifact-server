@@ -4099,6 +4099,10 @@ select:focus-visible {
     flex: 1 1 auto;
   }
 
+  [data-keyboard="note"] .as-comments > [data-new-thread-composer] {
+    max-height: 100%;
+  }
+
   [data-keyboard] .as-comments :is(.as-comments__tools, .as-comments__agents, .as-comments__send-all),
   [data-keyboard="reply"] .as-comments > [data-new-thread-composer] {
     display: none;
@@ -4113,6 +4117,10 @@ select:focus-visible {
 
   .as-comments:has(.as-comment-composer:is(:focus-within, :active)) .as-comments__conversation {
     flex: 1 1 auto;
+  }
+
+  .as-comments > [data-new-thread-composer]:is(:focus-within, :active) {
+    max-height: 100%;
   }
 }
 

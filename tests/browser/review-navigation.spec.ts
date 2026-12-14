@@ -219,6 +219,18 @@ test("DRF-001-B CMT-015-F: Back closes a phone discussion without losing the rep
     await expect(sheet).toBeHidden();
     await expect(page.getByRole("button", {name: /Comments 1 open/u})).toBeFocused();
     await expect.poll(offset).toBe(before);
+
+    // A whole-version note shares this space but has its own draft and controls.
+    await page.getByRole("button", {name: /Comments 1 open/u}).tap();
+    await sheet.getByRole("button", {name: "Add a comment"}).tap();
+    const note = sheet.getByRole("textbox", {name: "Add a comment"});
+    await note.fill("Also check the tide table");
+    await page.setViewportSize({width: 740, height: 320});
+    await expect(sheet.getByRole("button", {name: "Discard", exact: true})).toBeInViewport({ratio: 1});
+    await expect(note).toBeInViewport({ratio: 1});
+    await expect(sheet.getByRole("button", {name: "Post comment"})).toBeInViewport({ratio: 1});
+    await sheet.getByRole("button", {name: "Minimize"}).tap();
+    await expect(sheet.getByRole("button", {name: "Resume draft"})).toBeVisible();
   } finally {
     await stopBrowserFixture(fixture);
   }
