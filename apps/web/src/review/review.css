@@ -1,4 +1,5 @@
 @import "../theme-tokens.css";
+@import "./review-share.css";
 @import "@fontsource/atkinson-hyperlegible-next/latin-400.css";
 @import "@fontsource/atkinson-hyperlegible-next/latin-500.css";
 @import "@fontsource/atkinson-hyperlegible-next/latin-600.css";
@@ -1754,261 +1755,6 @@ select:focus-visible {
   }
 }
 
-.as-share-positioner {
-  isolation: isolate;
-  z-index: 50;
-}
-
-.as-share-backdrop {
-  background: rgb(0 0 0 / 12%);
-  inset: 0;
-  position: fixed;
-  transition: opacity 140ms ease;
-  z-index: 49;
-}
-
-.as-share-backdrop[data-starting-style],
-.as-share-backdrop[data-ending-style] {
-  opacity: 0;
-}
-
-.as-share-popover {
-  background: var(--as-surface);
-  border: 1px solid var(--as-border);
-  box-shadow:
-    0 1.75rem 5rem rgb(0 0 0 / 52%),
-    0 0.35rem 1.2rem rgb(0 0 0 / 24%);
-  color: var(--as-text);
-  max-height: min(45rem, calc(100dvh - 1.5rem));
-  outline: none;
-  overflow: auto;
-  transform-origin: var(--transform-origin);
-  transition:
-    opacity 140ms ease,
-    transform 160ms cubic-bezier(0.19, 1, 0.22, 1);
-  width: min(35rem, calc(100vw - 1rem));
-}
-
-.as-share-popover[data-starting-style],
-.as-share-popover[data-ending-style] {
-  opacity: 0;
-  transform: translateY(-0.25rem) scale(0.985);
-}
-
-.as-share-popover__header {
-  align-items: center;
-  border-bottom: 1px solid var(--as-border);
-  display: flex;
-  gap: 0.5rem;
-  min-height: 3.5rem;
-  padding: 0.6rem 0.65rem 0.6rem 0.9rem;
-}
-
-.as-share-popover__header > div {
-  flex: 1;
-  min-width: 0;
-}
-
-.as-share-popover__header--artifact {
-  gap: 0.7rem;
-  padding-left: 0.9rem;
-}
-
-.as-share-popover__header h2 {
-  font-size: 0.88rem;
-  font-weight: 600;
-  margin: 0;
-}
-
-.as-share-popover__header p {
-  color: var(--as-subtle);
-  font-size: 0.72rem;
-  margin: 0.18rem 0 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.as-share-overview,
-.as-share-access-editor {
-  padding: 0.85rem 0.9rem;
-}
-
-.as-share-destination__icon {
-  align-items: center;
-  background: var(--as-surface-raised);
-  border: 1px solid var(--as-border);
-  display: inline-flex;
-  height: 2rem;
-  justify-content: center;
-  width: 2rem;
-}
-
-.as-share-destination__icon svg,
-.as-share-access-summary > svg {
-  height: 0.95rem;
-  width: 0.95rem;
-}
-
-.as-share-link {
-  margin-top: 0;
-}
-
-.as-share-link h3,
-.as-share-agent h3 {
-  color: color-mix(in oklab, var(--as-subtle) 80%, var(--as-text));
-  font-size: 0.65rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  margin: 0;
-  text-transform: uppercase;
-}
-
-.as-share-link > div {
-  display: grid;
-  gap: 0.45rem;
-  grid-template-columns: minmax(0, 1fr) auto;
-  margin-top: 0.4rem;
-}
-
-.as-share-link code {
-  background: color-mix(in oklab, var(--as-surface-raised) 60%, transparent);
-  border: 1px solid var(--as-border);
-  color: var(--as-subtle);
-  font-family: "Atkinson Hyperlegible Mono", monospace;
-  font-size: 0.68rem;
-  min-width: 0;
-  overflow: hidden;
-  padding: 0.62rem 0.7rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.as-share-access-summary {
-  align-items: center;
-  color: var(--as-subtle);
-  display: grid;
-  gap: 0.55rem;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  margin-top: 0.5rem;
-  min-height: 2.6rem;
-}
-
-.as-share-access-summary p {
-  font-size: 0.72rem;
-  line-height: 1.45;
-  margin: 0;
-}
-
-.as-share-access-summary .as-button,
-.as-share-access-editor__actions .as-button {
-  font-size: 0.72rem;
-  min-height: 1.85rem;
-}
-
-.as-share-secondary {
-  border-top: 1px solid var(--as-border);
-  margin-top: 0.7rem;
-  padding-top: 0.75rem;
-}
-
-.as-share-secondary > h3 {
-  color: color-mix(in oklab, var(--as-muted) 82%, var(--as-text));
-  font-size: 0.65rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  margin: 0 0 0.35rem;
-  text-transform: uppercase;
-}
-
-.as-share-secondary__row {
-  align-items: center;
-  display: grid;
-  gap: 0.55rem;
-  grid-template-columns: 5.25rem minmax(0, 1fr) auto;
-  min-height: 2.5rem;
-}
-
-.as-share-secondary__row > span {
-  display: grid;
-  gap: 0.1rem;
-}
-
-.as-share-secondary__row strong {
-  font-size: 0.72rem;
-  font-weight: 600;
-}
-
-.as-share-secondary__row small {
-  color: color-mix(in oklab, var(--as-muted) 82%, var(--as-text));
-  font-size: 0.6rem;
-  line-height: 1.25;
-}
-
-.as-share-secondary__row code {
-  color: var(--as-subtle);
-  font-family: "Atkinson Hyperlegible Mono", monospace;
-  font-size: 0.65rem;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.as-share-secondary__row .as-icon-button {
-  height: 1.8rem;
-  min-height: 1.8rem;
-  min-width: 1.8rem;
-  width: 1.8rem;
-}
-
-.as-share-agent {
-  border-top: 1px solid var(--as-border);
-  margin-top: 0.7rem;
-  padding-top: 0.8rem;
-}
-
-.as-share-agent > p {
-  color: var(--as-subtle);
-  font-size: 0.72rem;
-  line-height: 1.45;
-  margin: 0.3rem 0 0;
-}
-
-.as-share-agent__prompt {
-  align-items: center;
-  background: var(--as-surface-raised);
-  border: 1px solid var(--as-border);
-  color: var(--as-text);
-  cursor: pointer;
-  display: inline-grid;
-  font-size: 0.74rem;
-  font-weight: 600;
-  gap: 0.55rem;
-  grid-template-columns: auto auto auto;
-  min-height: 2.25rem;
-  padding: 0.4rem 0.65rem;
-}
-
-.as-share-agent__actions {
-  align-items: stretch;
-  display: flex;
-  gap: 0.45rem;
-  margin-top: 0.55rem;
-}
-
-.as-share-agent__prompt:disabled,
-.as-share-agent__setup:disabled {
-  cursor: not-allowed;
-  opacity: 0.48;
-}
-
-.as-share-agent__prompt > svg,
-.as-share-agent__setup > svg {
-  height: 0.8rem;
-  width: 0.8rem;
-}
-
 .as-agent-logos {
   align-items: center;
   display: inline-flex;
@@ -2043,31 +1789,6 @@ select:focus-visible {
   display: block;
 }
 
-.as-share-agent__setup {
-  align-items: center;
-  background: var(--as-surface-raised);
-  border: 1px solid var(--as-border);
-  color: var(--as-text);
-  cursor: pointer;
-  display: flex;
-  font-size: 0.72rem;
-  font-weight: 600;
-  gap: 0.2rem;
-  justify-content: center;
-  min-height: 2.25rem;
-  padding: 0.4rem 0.65rem;
-  white-space: nowrap;
-}
-
-:root[data-review-theme="dawn"] .as-share-backdrop {
-  background: rgb(0 0 0 / 7%);
-}
-
-:root[data-review-theme="dawn"] .as-share-popover {
-  box-shadow:
-    0 1.75rem 5rem rgb(0 0 0 / 20%),
-    0 0.35rem 1.2rem rgb(0 0 0 / 10%);
-}
 
 :root[data-review-theme="dawn"] .as-catalog-filter-popover {
   box-shadow:
@@ -2081,214 +1802,38 @@ select:focus-visible {
     0 0.2rem 0.8rem rgb(0 0 0 / 8%);
 }
 
-.as-share-agent-setup {
-  padding: 0.85rem 0.9rem;
-}
-
-.as-share-agent-setup > p {
-  color: var(--as-subtle);
-  font-size: 0.74rem;
-  line-height: 1.45;
-  margin: 0 0 0.15rem;
-}
-
-.as-share-agent-setup > section {
-  border-top: 1px solid var(--as-border);
-  padding: 0.75rem 0;
-}
-
-.as-share-agent-setup > section:last-of-type {
-  padding-bottom: 0;
-}
-
-.as-share-agent-setup section > header {
-  align-items: baseline;
-  display: flex;
-  gap: 0.65rem;
-  justify-content: space-between;
-}
-
-.as-share-agent-setup section > header strong {
-  font-size: 0.8rem;
-  font-weight: 600;
-}
-
-.as-share-agent-setup section > header span {
-  color: var(--as-iris);
-  font-family: "Atkinson Hyperlegible Mono", monospace;
-  font-size: 0.64rem;
-}
-
-.as-share-agent-setup section > p {
-  color: var(--as-subtle);
-  font-size: 0.71rem;
-  line-height: 1.45;
-  margin: 0.3rem 0 0;
-}
-
-.as-share-agent-value {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 2rem;
-  margin-top: 0.55rem;
-}
-
-.as-share-agent-value code {
-  background: color-mix(in oklab, var(--as-surface-raised) 60%, transparent);
-  border: 1px solid var(--as-border);
-  color: var(--as-text);
-  font-family: "Atkinson Hyperlegible Mono", monospace;
-  font-size: 0.68rem;
-  min-width: 0;
-  overflow: hidden;
-  padding: 0.55rem 0.65rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.as-share-agent-value button {
+.as-copy {
   align-items: center;
-  background: var(--as-surface-raised);
+  display: grid;
+  gap: 0.375rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.as-copy[data-multiline="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.as-copy :is(input, textarea) {
+  background: var(--as-rail);
   border: 1px solid var(--as-border);
-  border-left: 0;
-  color: var(--as-text);
-  cursor: pointer;
-  display: flex;
-  justify-content: center;
-  padding: 0;
+  border-radius: 0.5rem;
+  color: var(--as-subtle);
+  font: 0.8125rem/1.45 "Atkinson Hyperlegible Mono", monospace;
+  min-height: 2.25rem;
+  padding: 0.45rem 0.625rem;
+  resize: vertical;
+  width: 100%;
 }
 
-.as-share-agent-value button svg {
-  height: 0.85rem;
-  width: 0.85rem;
+.as-copy .as-button--primary {
+  min-width: 9.25rem;
 }
 
-.as-share-message {
-  border: 1px solid var(--as-border);
-  font-size: 0.72rem;
-  line-height: 1.45;
-  margin: 0.5rem 0 0;
-  padding: 0.55rem 0.65rem;
-}
-
-.as-share-message[data-tone="error"] {
-  border-color: color-mix(in oklab, var(--as-love) 55%, var(--as-border));
+.as-copy .as-copy__error {
   color: var(--as-love);
-}
-
-.as-share-message[data-tone="notice"] {
-  background: var(--as-iris-soft);
-  border-color: color-mix(in oklab, var(--as-iris) 45%, var(--as-border));
-}
-
-.as-share-popover__footer {
-  background: color-mix(in oklab, var(--as-surface-raised) 34%, transparent);
-  border-top: 1px solid var(--as-border);
-  color: var(--as-subtle);
-  font-size: 0.68rem;
-  padding: 0.65rem 0.9rem;
-}
-
-.as-share-access-editor > p:first-child {
-  color: var(--as-subtle);
-  font-size: 0.74rem;
-  line-height: 1.45;
-  margin: 0 0 0.65rem;
-}
-
-.as-share-access-editor fieldset {
-  border: 0;
-  display: grid;
-  gap: 0.5rem;
-  margin: 0;
-  padding: 0;
-}
-
-.as-share-access-option {
-  align-items: flex-start;
-  border: 1px solid var(--as-border);
-  cursor: pointer;
-  display: grid;
-  gap: 0.65rem;
-  grid-template-columns: auto minmax(0, 1fr);
-  min-height: 3.6rem;
-  padding: 0.7rem;
-}
-
-.as-share-access-option[data-checked="true"] {
-  background: var(--as-iris-soft);
-  border-color: color-mix(in oklab, var(--as-iris) 62%, var(--as-border));
-}
-
-.as-share-access-option:has(input:focus-visible) {
-  outline: 1px solid var(--as-iris);
-  outline-offset: 2px;
-}
-
-.as-share-access-option input {
-  height: 1rem;
-  opacity: 0;
-  position: absolute;
-  width: 1rem;
-}
-
-.as-share-access-option__indicator {
-  border: 1px solid var(--as-subtle);
-  border-radius: 50%;
-  height: 0.9rem;
-  margin-top: 0.12rem;
-  pointer-events: none;
-  position: relative;
-  width: 0.9rem;
-}
-
-.as-share-access-option[data-checked="true"] .as-share-access-option__indicator::after {
-  background: var(--as-iris);
-  border-radius: 50%;
-  content: "";
-  inset: 0.2rem;
-  position: absolute;
-}
-
-.as-share-access-option strong,
-.as-share-access-option small {
-  display: block;
-}
-
-.as-share-access-option strong {
-  font-size: 0.8rem;
-  font-weight: 600;
-}
-
-.as-share-access-option small {
-  color: var(--as-subtle);
-  font-size: 0.7rem;
-  line-height: 1.4;
-  margin-top: 0.18rem;
-}
-
-.as-share-network-note,
-.as-share-access-warning {
-  font-size: 0.72rem;
-  line-height: 1.45;
-  margin: 0.65rem 0 0;
-  padding: 0.6rem 0.7rem;
-}
-
-.as-share-network-note {
-  background: color-mix(in oklab, var(--as-surface-raised) 52%, transparent);
-  color: var(--as-subtle);
-}
-
-.as-share-access-warning {
-  border: 1px solid color-mix(in oklab, var(--as-gold) 50%, var(--as-border));
-  color: var(--as-text);
-}
-
-.as-share-access-editor__actions {
-  display: flex;
-  gap: 0.45rem;
-  justify-content: flex-end;
-  margin-top: 0.8rem;
+  font-size: 0.8125rem;
+  grid-column: 1 / -1;
+  margin: 0.25rem 0;
 }
 
 .as-preview-panel__body {
@@ -3969,15 +3514,6 @@ select:focus-visible {
     border-color: var(--as-subtle);
   }
 
-  .as-share-agent__prompt:hover:not(:disabled),
-  .as-share-agent-value button:hover {
-    border-color: var(--as-subtle);
-  }
-
-  .as-share-agent__setup:hover:not(:disabled) {
-    color: var(--as-text);
-  }
-
   .as-version-list button:hover strong {
     color: var(--as-iris);
   }
@@ -4452,25 +3988,6 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
     padding-inline: 0.55rem;
   }
 
-}
-
-@media (max-width: 560px) {
-  .as-share-link > div {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .as-share-link .as-button {
-    justify-self: stretch;
-  }
-
-  .as-share-access-summary {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-
-  .as-share-access-summary .as-button {
-    grid-column: 2;
-    justify-self: start;
-  }
 }
 
 /* Keep the published page clear of controls on narrow screens. The comments

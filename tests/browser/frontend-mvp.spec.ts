@@ -1116,15 +1116,15 @@ test.describe("Artifact Server frontend MVP", () => {
       await headerShare.click();
       const share = fixture.page.locator(".as-share-popover[data-open]");
       await expect(share.getByRole("heading", {name: "Share fixture"})).toBeVisible();
-      await expect(share.getByText("Exact version · Version 1", {exact: true})).toBeVisible();
-      await expect(share.getByText(exactReviewLink.toString(), {exact: true})).toBeVisible();
-      await expect(share.getByText(published.body.links.artifact, {exact: true})).toBeVisible();
+      await expect(share.getByRole("heading", {name: "Review version 1"})).toBeVisible();
+      await expect(share.getByRole("textbox", {name: "Review link"})).toHaveValue(exactReviewLink.toString());
+      await expect(share.getByRole("textbox", {name: "latest link"})).toHaveValue(published.body.links.artifact);
       await expect(share.getByText(
-        "People with access to this Artifact Server can review this exact version.",
+        "Opens the discussion for people with server access.",
         {exact: true},
       )).toBeVisible();
-      await expect(share.getByText(published.body.links.version, {exact: true})).toBeVisible();
-      await expect(share.getByText("Moves when a new version is published", {exact: true}))
+      await expect(share.getByRole("textbox", {name: "raw link"})).toHaveValue(published.body.links.version);
+      await expect(share.getByText("Follows the current release, now v2 · index.html", {exact: true}))
         .toBeVisible();
       const shareAccessibility = await new AxeBuilder({page: fixture.page})
         .exclude(".as-artifact-frame")
@@ -1150,6 +1150,7 @@ test.describe("Artifact Server frontend MVP", () => {
         );
       }
 
+      await share.getByRole("button", {name: "Review with an agent"}).click();
       await expect(share.getByRole("img", {
         name: "Claude, Codex, Cursor, GitHub Copilot, Pi, and OpenCode",
       })).toBeVisible();
@@ -1169,8 +1170,7 @@ test.describe("Artifact Server frontend MVP", () => {
         expect(agentPrompt).toContain("artifactserver connect");
       }
 
-      await share.getByRole("button", {name: "Connect MCP"}).click();
-      await expect(share.getByRole("heading", {name: "Connect MCP"})).toBeVisible();
+      await expect(share.getByRole("heading", {name: "Review with an agent"})).toBeVisible();
       await expect(share.getByText("On this computer", {exact: true})).toBeVisible();
       await expect(share.getByText("Team or remote server", {exact: true})).toBeVisible();
       await expect(share.getByText("Without MCP", {exact: true})).toBeVisible();
@@ -1185,9 +1185,9 @@ test.describe("Artifact Server frontend MVP", () => {
       await share.getByRole("button", {name: "Manage access"}).click();
       await expect(share.getByRole("heading", {name: "Artifact access"})).toBeVisible();
       await share.getByRole("radio", {name: /Public link/u}).check();
-      await share.getByRole("button", {name: "Save"}).click();
+      await share.getByRole("button", {name: "Save access for v2"}).click();
       await expect(share.getByText(
-        /The latest raw artifact is public/u,
+        /Anyone with the link can open the current release/u,
       )).toBeVisible();
       const accessRow = fixture.page.locator(".as-inspector-row").filter({hasText: "access"});
       await expect(accessRow.getByText("public", {exact: true})).toBeVisible();
@@ -1204,8 +1204,9 @@ test.describe("Artifact Server frontend MVP", () => {
       );
       await focusShare.click();
       await expect(share.getByRole("heading", {name: "Share fixture"})).toBeVisible();
-      await expect(share.getByText(exactReviewLink.toString(), {exact: true})).toBeVisible();
-      await expect(share.getByText(latest.body.links.version, {exact: true})).toHaveCount(0);
+      await expect(share.getByRole("textbox", {name: "Review link"})).toHaveValue(exactReviewLink.toString());
+      await expect(share.getByRole("textbox", {name: "raw link"})).toHaveValue(published.body.links.version);
+      await expect(share.getByRole("textbox", {name: "raw link"})).not.toHaveValue(latest.body.links.version);
       await share.getByRole("button", {name: "Close Share"}).click();
       await exitFullScreen.click();
     } finally {

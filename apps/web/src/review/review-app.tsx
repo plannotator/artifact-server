@@ -82,7 +82,8 @@ import {ReviewProjectPicker} from "./review-project-picker.tsx";
 import {isSettingsPath} from "./review-routes.ts";
 import {ReviewSettings} from "./review-settings.tsx";
 import {ReviewPanelEdge} from "./review-panel-edge.tsx";
-import {AgentLogos, ReviewShareControl} from "./review-share.tsx";
+import {ReviewShareControl} from "./review-share.tsx";
+import {AgentLogos} from "./review-share-agent.tsx";
 import {useSelectionEditor} from "./review-selection.tsx";
 import {useReviewResizablePanel} from "./use-review-resizable-panel.ts";
 import {useWebmcp, type WebmcpBindings} from "./webmcp.tsx";
@@ -867,10 +868,17 @@ function ArtifactReview({
     };
   }, [projectId, selectedArtifactId]);
 
+  const activeArtifact = useRef(selectedArtifactId);
+  useEffect(() => {
+    activeArtifact.current = selectedArtifactId;
+    return () => { activeArtifact.current = null; };
+  }, [selectedArtifactId]);
+
   const refreshLinkedDetails = useCallback(async (): Promise<void> => {
     if (selectedArtifactId === null || projectId === "") return;
     try {
-      setDetails(await api.artifact(projectId, selectedArtifactId));
+      const latest = await api.artifact(projectId, selectedArtifactId);
+      if (activeArtifact.current === selectedArtifactId) setDetails(latest);
     } catch {
       // Ambient freshness never replaces the last readable artifact state.
     }
@@ -884,6 +892,7 @@ function ArtifactReview({
   useEffect(() => {
     if (
       details === null
+      || details.artifact.id !== selectedArtifactId
       || selectedArtifactId === null
       || selectedVersionId === null
     ) {
@@ -894,6 +903,8 @@ function ArtifactReview({
       setSelectedVersion(details.current);
       return undefined;
     }
+    // Metadata changes never invalidate immutable bytes, focus or scroll.
+    if (selectedVersion?.version.id === selectedVersionId) return undefined;
     let current = true;
     setSelectedVersion(null);
     void (async () => {
@@ -914,7 +925,7 @@ function ArtifactReview({
     return () => {
       current = false;
     };
-  }, [details, projectId, selectedArtifactId, selectedVersionId]);
+  }, [details, projectId, selectedArtifactId, selectedVersionId, selectedVersion?.version.id]);
 
   useEffect(() => {
     const href = reviewHref({
@@ -987,13 +998,14 @@ function ArtifactReview({
     session.principal.kind === "human"
     && session.principal.authorizedByPrincipalId === null
   ) || session.principal.capabilities.includes("project:manage");
-  const canManageArtifacts = selectedProject?.archivedAt === null && (
+  const canManageAccess = (
     (
       session.principal.kind === "human"
       && session.principal.authorizedByPrincipalId === null
     )
     || session.principal.capabilities.includes("artifact:manage:any")
   );
+  const canManageArtifacts = selectedProject?.archivedAt === null && canManageAccess;
   const canDeleteAnyComment = (
     session.principal.kind === "human"
     && session.principal.authorizedByPrincipalId === null
@@ -1056,6 +1068,27 @@ function ArtifactReview({
       ? {...item, artifact}
       : item));
   };
+  const refreshRelease = async (): Promise<void> => {
+    if (selectedArtifactId === null) return;
+    const [latest, history] = await Promise.all([
+      api.artifact(projectId, selectedArtifactId),
+      api.versions(projectId, selectedArtifactId),
+    ]);
+    if (activeArtifact.current !== selectedArtifactId) return;
+    setDetails(latest);
+    setVersions(history);
+    updateArtifact(latest.artifact);
+  };
+  const share = {
+    canManageAccess,
+    details: details?.artifact.id === selectedArtifactId ? details : null,
+    initialMode: modeOverride,
+    onArtifactChanged: updateArtifact,
+    onRefresh: refreshRelease,
+    selectedPath,
+    selectedVersion: selectedVersion?.version.id === selectedVersionId ? selectedVersion : null,
+    supportsMode: previewKind === "html" || previewKind === "markdown",
+  };
   const makeVersionCurrent = async (
     versionId: string,
     expectedCurrentVersionId: string,
@@ -1071,23 +1104,12 @@ function ArtifactReview({
         crypto.randomUUID(),
       );
       updateArtifact(restored.artifact);
-      const [loadedDetails, loadedVersions] = await Promise.all([
-        api.artifact(details.artifact.projectId, details.artifact.id),
-        api.versions(details.artifact.projectId, details.artifact.id),
-      ]);
-      setDetails(loadedDetails);
-      setVersions(loadedVersions);
+      await refreshRelease();
       return true;
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409) {
         try {
-          const [loadedDetails, loadedVersions] = await Promise.all([
-            api.artifact(details.artifact.projectId, details.artifact.id),
-            api.versions(details.artifact.projectId, details.artifact.id),
-          ]);
-          setDetails(loadedDetails);
-          setVersions(loadedVersions);
-          updateArtifact(loadedDetails.artifact);
+          await refreshRelease();
         } catch {
           // Keep the original conflict visible when refreshing pointer state fails.
         }
@@ -1741,11 +1763,8 @@ function ArtifactReview({
                     <span className="as-focus-controls__count">{openCommentCount}</span>
                   </button>
                   <ReviewShareControl
-                    details={details}
-                    key={`focus-share-${details?.artifact.id ?? "empty"}`}
-                    onArtifactChanged={updateArtifact}
-                    selectedPath={selectedPath}
-                    selectedVersion={selectedVersion}
+                    {...share}
+                    key={`focus-share-${selectedVersionId}-${selectedPath}`}
                     triggerClassName="as-button as-focus-controls__button as-focus-controls__share"
                   />
                   <ReviewDownloadControl
@@ -1948,11 +1967,8 @@ function ArtifactReview({
                 </div>
               ) : null}
               <ReviewShareControl
-                details={details}
-                key={`header-share-${details?.artifact.id ?? "empty"}`}
-                onArtifactChanged={updateArtifact}
-                selectedPath={selectedPath}
-                selectedVersion={selectedVersion}
+                {...share}
+                key={`header-share-${selectedVersionId}-${selectedPath}`}
                 triggerClassName="as-button as-button--primary"
               />
               <IconButton
