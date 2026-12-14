@@ -76,20 +76,20 @@ export function AgentReview({
       ) : null}
       <CopyField
         action="Copy review prompt"
+        format="prompt"
         label="Review prompt"
-        multiline
         primary
         value={buildAgentReviewPrompt(details, selectedVersion, reviewLink, path)}
       />
       <section>
         <h3>On this computer</h3>
         <p>Run this in a terminal to connect your local agent and check the connection.</p>
-        <CopyField label="local connection command" value="artifactserver connect" />
+        <CopyField format="code" label="local connection command" value="artifactserver connect" />
       </section>
       <section>
         <h3>Team or remote server</h3>
         <p>Add this MCP address to your agent. Sign in through the browser or use a scoped key if prompted.</p>
-        <CopyField label="MCP server address" value={`${origin}/mcp`} />
+        <CopyField format="code" label="MCP server address" value={`${origin}/mcp`} />
       </section>
       <section>
         <h3>Without MCP</h3>

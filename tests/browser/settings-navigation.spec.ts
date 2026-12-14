@@ -213,3 +213,38 @@ test("ADM-001-B ADM-006-F: Review works without Settings assets and a reload rec
     await stopBrowserFixture(fixture);
   }
 });
+
+test("ADM-006-B ADM-006-F: narrow connection instructions stay readable and copy exactly with a manual fallback", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser, {hasTouch: true});
+  const {context, page, server} = fixture;
+  try {
+    await page.setViewportSize({width: 320, height: 640});
+    await context.grantPermissions([], {origin: server.baseUrl});
+    await page.goto(`${server.baseUrl}/review/settings/mcp`);
+    const install = "npx skills add plannotator/artifact-server";
+    const address = `${server.baseUrl}/mcp`;
+    const values = ["artifactserver connect", address, "artifactserver doctor", install];
+    await Promise.all(values.map(async (value) => {
+      const command = page.getByText(value, {exact: true});
+      await expect(command).toBeVisible();
+      expect(await command.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    }));
+    const copy = page.getByRole("button", {name: "Copy skill installation command"});
+    await copy.press("Enter");
+    const warning = page.getByRole("alert").filter({hasText: "Clipboard unavailable"});
+    await expect(warning).toBeInViewport({ratio: 1});
+    await expect(copy).toBeFocused();
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(install);
+
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], {origin: server.baseUrl});
+    await copy.tap();
+    await expect(page.getByRole("button", {name: "Copied skill installation command"})).toBeVisible();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(install);
+    await expect(warning).toHaveCount(0);
+    await page.getByRole("button", {name: "Copy MCP server address"}).press("Enter");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(address);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  } finally {
+    await stopBrowserFixture(fixture);
+  }
+});

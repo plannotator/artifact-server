@@ -1908,11 +1908,11 @@ select:focus-visible {
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
-.as-copy[data-multiline="true"] {
+.as-copy[data-format="prompt"] {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.as-copy :is(input, textarea) {
+.as-copy :is(input, textarea, code) {
   background: var(--as-rail);
   border: 1px solid var(--as-border);
   border-radius: 0.5rem;
@@ -1922,6 +1922,28 @@ select:focus-visible {
   padding: 0.45rem 0.625rem;
   resize: vertical;
   width: 100%;
+}
+
+.as-copy code {
+  color: var(--as-text);
+  overflow-wrap: anywhere;
+  user-select: all;
+  white-space: pre-wrap;
+}
+
+.as-copy[data-format="code"] .as-button {
+  min-height: 2.25rem;
+  min-width: 5.5rem;
+}
+
+@media (max-width: 30rem) {
+  .as-copy[data-format="code"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .as-copy[data-format="code"] .as-button {
+    min-height: 2.75rem;
+  }
 }
 
 .as-copy .as-button--primary {

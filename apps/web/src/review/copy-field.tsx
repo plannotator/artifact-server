@@ -6,7 +6,7 @@ interface CopyFieldProps {
   readonly label: string;
   readonly value: string;
   readonly action?: string;
-  readonly multiline?: boolean;
+  readonly format?: "line" | "prompt" | "code";
   readonly primary?: boolean;
 }
 
@@ -15,7 +15,7 @@ export function CopyField(props: CopyFieldProps) {
   return <CopyValue key={props.value} {...props} />;
 }
 
-function CopyValue({label, value, action, multiline = false, primary = false}: CopyFieldProps) {
+function CopyValue({label, value, action, format = "line", primary = false}: CopyFieldProps) {
   const [state, setState] = useState<"ready" | "copying" | "copied" | "blocked">("ready");
   const id = useId();
   const container = useRef<HTMLDivElement>(null);
@@ -27,15 +27,20 @@ function CopyValue({label, value, action, multiline = false, primary = false}: C
   }, [state]);
 
   const copy = async (): Promise<void> => {
+    if (state === "copying") return;
     setState("copying");
     try {
       await navigator.clipboard.writeText(value);
       setState("copied");
     } catch {
       setState("blocked");
-      const field = container.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea");
-      field?.focus();
-      field?.select();
+      const field = container.current?.querySelector("input, textarea, code");
+      if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+        field.focus();
+        field.select();
+      } else if (field instanceof HTMLElement) {
+        window.getSelection()?.selectAllChildren(field);
+      }
     }
   };
 
@@ -47,25 +52,31 @@ function CopyValue({label, value, action, multiline = false, primary = false}: C
     spellCheck: false,
     value,
   };
-  const button = action ?? `Copy ${label}`;
-  const success = multiline ? "Prompt copied" : "Copied";
+  const verb = format === "code" && copied ? "Copied" : "Copy";
+  const button = action ?? `${verb} ${label}`;
+  const success = format === "prompt" ? "Prompt copied" : "Copied";
+  const text = format === "code" ? "Copy" : action;
+  const buttonClass = primary ? "as-button as-button--primary"
+    : format === "code" ? "as-button as-button--secondary" : "as-icon-button";
   return (
-    <div className="as-copy" data-multiline={multiline} ref={container}>
-      {multiline ? (
+    <div className="as-copy" data-format={format} ref={container}>
+      {format === "code" ? (
+        <code>{value}</code>
+      ) : format === "prompt" ? (
         <textarea {...attributes} onFocus={(event) => event.currentTarget.select()} rows={6} />
       ) : (
         <input {...attributes} onFocus={(event) => event.currentTarget.select()} type="text" />
       )}
       <button
+        aria-disabled={state === "copying" || undefined}
         aria-label={action === undefined ? button : undefined}
-        className={primary ? "as-button as-button--primary" : "as-icon-button"}
-        disabled={state === "copying"}
+        className={buttonClass}
         onClick={() => void copy()}
         title={copied ? success : button}
         type="button"
       >
         <HugeiconsIcon aria-hidden="true" icon={copied ? Tick02Icon : Copy01Icon} size={16} strokeWidth={1.8} />
-        {action === undefined ? null : copied ? success : button}
+        {text === undefined ? null : copied ? success : text}
       </button>
       <span className="as-visually-hidden" role="status">{copied ? `${label} copied` : null}</span>
       {state === "blocked" ? (
