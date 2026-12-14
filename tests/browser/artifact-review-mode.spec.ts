@@ -25,7 +25,7 @@ test.describe("Artifact review mode", () => {
     {defaultMode: undefined, linkMode: null, expected: "annotate"},
   ] as const) {
     const primary = scenario.defaultMode === "annotate" && scenario.linkMode === "interact";
-    test(`${primary ? "PRV-006-B PRV-006-F: " : ""}artifact review mode: ${scenario.defaultMode ?? "legacy"} default with ${scenario.linkMode ?? "no"} override starts ${scenario.expected}`, async ({browser}) => {
+    test(`${primary ? "PRV-006-B: " : ""}artifact review mode: ${scenario.defaultMode ?? "legacy"} default with ${scenario.linkMode ?? "no"} override starts ${scenario.expected}`, async ({browser}) => {
       const fixture = await startBrowserFixture(browser);
       try {
         const input: PublishNewInput = {
@@ -56,11 +56,6 @@ test.describe("Artifact review mode", () => {
           await preview.getByRole("link", {name: "Follow link"}).click();
           await expect(preview.locator("#link-result")).toHaveText("followed");
           await expect(review.locator('[data-comment-popover="true"]')).toBeHidden();
-          if (primary) {
-            url.searchParams.set("mode", "invalid");
-            await fixture.page.goto(url.href);
-            await expect(fixture.page.getByRole("button", {name: /^Annotate mode/u})).toBeVisible();
-          }
         } else {
           await expect(preview.locator("#count")).toHaveText("waiting");
           await expect(review.locator('[data-comment-popover="true"]')).toBeVisible();
@@ -99,7 +94,7 @@ test.describe("Artifact review mode", () => {
     }
   });
 
-  test("artifact review mode: Escape and toggles survive version selection and refreshed artifact details", async ({browser}) => {
+  test("PRV-006-F: artifact review mode: an invalid link mode falls back, and Escape and toggles survive version selection and refreshed artifact details without changing the sandbox", async ({browser}) => {
     const fixture = await startBrowserFixture(browser);
     try {
       const first = await publishNew(fixture.server, fixture.installation, {
@@ -114,10 +109,16 @@ test.describe("Artifact review mode", () => {
         idempotencyKey: "review-mode-refresh-second",
       });
       await localLogin(fixture);
-      await fixture.page.goto(normalReviewUrl(first.body.links.review).href);
+      const invalid = normalReviewUrl(first.body.links.review);
+      invalid.searchParams.set("mode", "invalid");
+      await fixture.page.goto(invalid.href);
       await expect(fixture.page.getByRole("button", {name: /^Annotate mode/u})).toBeVisible();
+      await expect.poll(() => new URL(fixture.page.url()).searchParams.has("mode")).toBe(false);
+      const preview = fixture.page.frameLocator(".as-artifact-frame").locator("iframe");
+      await expect(preview).toHaveAttribute("sandbox", "allow-scripts");
       await fixture.page.keyboard.press("Escape");
       await expect(fixture.page.getByRole("button", {name: /^Interact mode/u})).toBeVisible();
+      await expect(preview).toHaveAttribute("sandbox", "allow-scripts");
       await fixture.page.getByRole("tab", {name: /Versions/u}).click();
       const firstRow = fixture.page.locator(".as-version-list li").filter({hasText: "Version 1"});
       await firstRow.getByRole("button", {name: "Make current"}).click();
