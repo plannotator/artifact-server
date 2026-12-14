@@ -514,6 +514,7 @@ const versionContentRowSchema = z.object({
   disposition: dispositionSchema,
   isCurrent: z.union([z.literal(0), z.literal(1)]).transform((value) => value === 1),
   mediaType: z.string(),
+  ownerPrincipalId: z.string().nullable(),
   path: z.string(),
   projectId: z.string(),
   sha256: z.string(),
@@ -2626,6 +2627,7 @@ export function createD1ArtifactRepository(
     findVersionContent: async (contentToken, requestedPath, fallback) => {
       const row = await database.prepare(`
         SELECT ${accessSettingSql("a")} AS accessSetting, a.id AS artifactId,
+          a.owner_principal_id AS ownerPrincipalId,
           a.project_id AS projectId, v.content_token AS contentToken,
           v.id AS versionId, e.path, e.size, e.media_type AS mediaType,
           e.sha256, e.disposition,
@@ -2667,6 +2669,7 @@ export function createD1ArtifactRepository(
         contentToken: parsed.contentToken,
         entry,
         isCurrent: parsed.isCurrent,
+        ownerPrincipalId: parsed.ownerPrincipalId,
         projectId: parsed.projectId,
         versionId: parsed.versionId,
       };

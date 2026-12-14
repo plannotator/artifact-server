@@ -6,9 +6,8 @@ import {
   Redacted,
 } from "effect";
 
-import {requireArtifactVisible} from "../core/artifact-visibility.js";
 import {
-  ArtifactNotFound,
+  type ArtifactNotFound,
   type ArtifactRepositoryFailure,
   type AuthorizationDenied,
   ContentBootstrapRejected,
@@ -20,7 +19,6 @@ import {
   accessSettings,
   type ContentBootstrapRecord,
   type ContentSessionRecord,
-  type ArtifactVersion,
   type PublishedVersion,
   type VersionContent,
 } from "../core/model.js";
@@ -38,6 +36,7 @@ import {
   type ProjectManagementFailure,
   ProjectManagementService,
 } from "./project-management.js";
+import {ArtifactVisibilityService} from "./artifact-visibility.js";
 
 const bootstrapLifetimeMilliseconds = 2 * 60 * 1_000;
 const contentSessionLifetimeMilliseconds = 15 * 60 * 1_000;
@@ -61,7 +60,11 @@ export interface ContentSecretProvider {
   readonly issue: () => IssuedContentSecret;
 }
 
-/** Repository capabilities required by content access policy. */
+/**
+ * Repository capabilities required by content access policy. Artifact and
+ * version reads come from {@link ArtifactVisibilityService}; the content-token
+ * lookups here are authorized against the session holder on every read.
+ */
 export interface ContentAccessRepository {
   readonly createContentBootstrap: (
     command: CreateContentBootstrap,
@@ -81,15 +84,6 @@ export interface ContentAccessRepository {
     tokenDigest: string,
     requestTime: string,
   ) => Effect.Effect<ContentSessionRecord | null, ArtifactRepositoryFailure>;
-  readonly findCurrentVersion: (
-    projectId: string | null,
-    artifactId: string,
-  ) => Effect.Effect<PublishedVersion | null, ArtifactRepositoryFailure>;
-  readonly findVersionRecord: (
-    projectId: string,
-    artifactId: string,
-    versionId: string,
-  ) => Effect.Effect<ArtifactVersion | null, ArtifactRepositoryFailure>;
   readonly findVersionContent: (
     contentToken: string,
     path: string,
@@ -209,14 +203,20 @@ export class ContentAccessService extends Context.Service<
   ): Layer.Layer<
     ContentAccessService,
     never,
-    AuthorizationService | ProjectManagementService
+    ArtifactVisibilityService | AuthorizationService | ProjectManagementService
   > =>
     Layer.effect(
       ContentAccessService,
       Effect.gen(function*() {
         const authorization = yield* AuthorizationService;
         const projects = yield* ProjectManagementService;
-        return makeContentAccessService(dependencies, authorization, projects);
+        const visibility = yield* ArtifactVisibilityService;
+        return makeContentAccessService(
+          dependencies,
+          authorization,
+          projects,
+          visibility,
+        );
       }),
     );
 }
@@ -225,6 +225,7 @@ function makeContentAccessService(
   dependencies: ContentAccessDependencies,
   authorization: AuthorizationOperations,
   projects: ProjectManagementService["Service"],
+  visibility: ArtifactVisibilityService["Service"],
 ): ContentAccessOperations {
   const resolveAuthorizedTarget = Effect.fn(
     "ContentAccessService.resolveAuthorizedTarget",
@@ -238,25 +239,19 @@ function makeContentAccessService(
         principal: command.principal,
         projectId: command.projectId,
       });
-    const current = yield* dependencies.repository.findCurrentVersion(
+    const current = yield* visibility.requireCurrentVersion(
+      command.principal,
       project.id,
       command.artifactId,
     );
-    if (current === null) {
-      return yield* Effect.fail(
-        new ArtifactNotFound({message: "The artifact does not exist."}),
-      );
-    }
-    yield* requireArtifactVisible(command.principal, current.artifact);
     yield* authorization.requireContentSession(
       command.principal,
       current.artifact,
     );
     const target = command.target.kind === "current"
       ? current.version
-      : (yield* dependencies.repository.findVersionRecord(
-        project.id,
-        current.artifact.id,
+      : (yield* visibility.findVersionOf(
+        current.artifact,
         command.target.versionId,
       ))?.version;
     if (target === undefined) {
@@ -381,7 +376,10 @@ function makeContentAccessService(
       command.contentToken,
       now,
     );
-    return session === null ? yield* sessionRequired() : content;
+    if (session === null) return yield* sessionRequired();
+    // A session outlives the request that issued it; re-check the holder.
+    yield* visibility.requireContentHolder(session.principalId, content);
+    return content;
   });
 
   const authorizePreviewContent = Effect.fn(
@@ -404,27 +402,13 @@ function makeContentAccessService(
       || content.artifactId !== lease.artifactId
       || content.versionId !== lease.versionId
     ) return yield* sessionRequired();
+    yield* visibility.requireContentHolder(lease.principalId, content);
     yield* Effect.annotateCurrentSpan({"artifact.project.id": content.projectId});
     return content;
   });
 
-  const resolvePublicArtifact = Effect.fn(
-    "ContentAccessService.resolvePublicArtifact",
-  )(function*(artifactId: string) {
-    const current = yield* dependencies.repository.findCurrentVersion(null, artifactId);
-    if (current === null) {
-      return yield* Effect.fail(
-        new ArtifactNotFound({message: "The artifact does not exist."}),
-      );
-    }
-    yield* Effect.annotateCurrentSpan({
-      "artifact.project.id": current.artifact.projectId,
-    });
-    if (current.artifact.accessSetting !== accessSettings.publicLink) {
-      return yield* sessionRequired();
-    }
-    return current;
-  });
+  const resolvePublicArtifact = (artifactId: string) =>
+    visibility.requirePublicArtifact(artifactId);
 
   return ContentAccessService.of({
     authorizePreviewContent,

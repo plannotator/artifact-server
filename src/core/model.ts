@@ -213,6 +213,8 @@ export interface VersionContent {
   readonly contentToken: string;
   readonly entry: ManifestEntry;
   readonly isCurrent: boolean;
+  /** The artifact's owner, so a restricted read can be checked per request. */
+  readonly ownerPrincipalId: string | null;
   readonly projectId: string;
   readonly versionId: string;
 }

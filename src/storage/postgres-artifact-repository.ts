@@ -288,6 +288,7 @@ const versionContentRowSchema = z.object({
   disposition: dispositionSchema,
   isCurrent: z.boolean(),
   mediaType: z.string(),
+  ownerPrincipalId: z.string().nullable(),
   path: z.string(),
   projectId: z.string(),
   sha256: z.string(),
@@ -1961,7 +1962,7 @@ export class PostgresArtifactRepository implements
       const sql = yield* SqlClient;
       const rows = yield* sql.unsafe<object>(
         `SELECT ${accessSettingSql("a", "postgres")} AS "accessSetting", a.id AS "artifactId",
-          a.project_id AS "projectId",
+          a.owner_principal_id AS "ownerPrincipalId", a.project_id AS "projectId",
           v.content_token AS "contentToken", v.id AS "versionId",
           e.path, e.size, e.media_type AS "mediaType", e.sha256,
           e.disposition, v.id = a.current_version_id AS "isCurrent"
@@ -1998,6 +1999,7 @@ export class PostgresArtifactRepository implements
           size: parsed.size,
         },
         isCurrent: parsed.isCurrent,
+        ownerPrincipalId: parsed.ownerPrincipalId,
         projectId: parsed.projectId,
         versionId: parsed.versionId,
       };

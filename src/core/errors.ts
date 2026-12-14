@@ -392,6 +392,7 @@ export class ArtifactRepositoryFailure extends Schema.TaggedError<ArtifactReposi
       "findAgentDispatch",
       "findArtifact",
       "findArtifactForAdministration",
+      "findArtifactViewer",
       "findGitHistoryRepository",
       "findVersionRecord",
       "findCommentThread",

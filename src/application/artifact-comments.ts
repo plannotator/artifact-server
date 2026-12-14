@@ -14,9 +14,12 @@ import {
   type ProjectManagementFailure,
   ProjectManagementService,
 } from "./project-management.js";
-import {requireArtifactVisible} from "../core/artifact-visibility.js";
 import {
-  ArtifactNotFound,
+  ArtifactVisibilityService,
+  type VisibleArtifact,
+} from "./artifact-visibility.js";
+import {
+  type ArtifactNotFound,
   type ArtifactRepositoryFailure,
   AuthorizationDenied,
   CommentNotFound,
@@ -37,7 +40,6 @@ import {
 import {
   commentThreadStates,
   dispatchedThreadFilters,
-  type ArtifactRecord,
   type ArtifactVersion,
   type CommentAuthor,
   type CommentClearScope,
@@ -178,25 +180,17 @@ export interface ArtifactCommentRepository {
   readonly deleteThread: (
     command: DeleteCommentThread,
   ) => Effect.Effect<CommentThreadDeletion, CommentRepositoryFailure>;
-  readonly findArtifact: (
-    projectId: string,
-    artifactId: string,
-  ) => Effect.Effect<ArtifactRecord | null, CommentRepositoryFailure>;
-  readonly findVersionRecord: (
-    projectId: string,
-    artifactId: string,
-    versionId: string,
-  ) => Effect.Effect<ArtifactVersion | null, CommentRepositoryFailure>;
+  /** Threads are read only for an artifact that passed the visibility gate. */
   readonly findThread: (
-    projectId: string,
-    artifactId: string,
+    artifact: VisibleArtifact,
     threadId: string,
   ) => Effect.Effect<CommentThreadRecord | null, CommentRepositoryFailure>;
   readonly listReplies: (
     threadId: string,
   ) => Effect.Effect<readonly CommentReplyRecord[], CommentRepositoryFailure>;
   readonly listThreads: (
-    command: ListCommentThreads,
+    artifact: VisibleArtifact,
+    command: Omit<ListCommentThreads, "artifactId" | "projectId">,
   ) => Effect.Effect<CommentThreadPage, CommentRepositoryFailure>;
   readonly updateReply: (
     command: UpdateCommentReply,
@@ -276,7 +270,10 @@ export class ArtifactCommentService extends Context.Service<
   ): Layer.Layer<
     ArtifactCommentService,
     never,
-    AuthorizationService | LinkedArtifactService | ProjectManagementService
+    | ArtifactVisibilityService
+    | AuthorizationService
+    | LinkedArtifactService
+    | ProjectManagementService
   > =>
     Layer.effect(
       ArtifactCommentService,
@@ -284,11 +281,13 @@ export class ArtifactCommentService extends Context.Service<
         const authorization = yield* AuthorizationService;
         const projects = yield* ProjectManagementService;
         const linked = yield* LinkedArtifactService;
+        const visibility = yield* ArtifactVisibilityService;
         return makeArtifactCommentService(
           dependencies,
           authorization,
           projects,
           linked,
+          visibility,
         );
       }),
     );
@@ -299,6 +298,7 @@ function makeArtifactCommentService(
   authorization: AuthorizationOperations,
   projects: ProjectManagementService["Service"],
   linked: LinkedArtifactService["Service"],
+  visibility: ArtifactVisibilityService["Service"],
 ): ArtifactCommentOperations {
   const resolveProjectForRead = Effect.fn(
     "ArtifactCommentService.resolveProjectForRead",
@@ -314,36 +314,19 @@ function makeArtifactCommentService(
     return yield* projects.resolveActiveProject({principal, projectId});
   });
 
-  const requireArtifact = Effect.fn("ArtifactCommentService.requireArtifact")(
-    function*(
-      principal: Principal,
-      projectId: string,
-      artifactId: string,
-    ): Effect.fn.Return<ArtifactRecord, CommentRepositoryFailure> {
-      const artifact = yield* dependencies.repository.findArtifact(
-        projectId,
-        artifactId,
-      );
-      if (artifact === null) {
-        return yield* new ArtifactNotFound({message: "The artifact does not exist."});
-      }
-      // Comments follow the artifact: a restricted one hides its threads too.
-      yield* requireArtifactVisible(principal, artifact);
-      return artifact;
-    },
-  );
+  // Comments follow the artifact: a restricted one hides its threads too.
+  const requireArtifact = (
+    principal: Principal,
+    projectId: string,
+    artifactId: string,
+  ) => visibility.requireArtifact(principal, projectId, artifactId);
 
   const requireVersion = Effect.fn("ArtifactCommentService.requireVersion")(
     function*(
-      projectId: string,
-      artifactId: string,
+      artifact: VisibleArtifact,
       versionId: string,
     ): Effect.fn.Return<ArtifactVersion, CommentRepositoryFailure> {
-      const version = yield* dependencies.repository.findVersionRecord(
-        projectId,
-        artifactId,
-        versionId,
-      );
+      const version = yield* visibility.findVersionOf(artifact, versionId);
       if (version !== null) return version;
       return yield* new VersionNotFound({
         message: "The saved version does not exist on this artifact.",
@@ -353,13 +336,11 @@ function makeArtifactCommentService(
 
   const requireThread = Effect.fn("ArtifactCommentService.requireThread")(
     function*(
-      projectId: string,
-      artifactId: string,
+      artifact: VisibleArtifact,
       threadId: string,
     ): Effect.fn.Return<CommentThreadRecord, CommentRepositoryFailure> {
       const thread = yield* dependencies.repository.findThread(
-        projectId,
-        artifactId,
+        artifact,
         threadId,
       );
       if (thread !== null) return thread;
@@ -524,11 +505,7 @@ function makeArtifactCommentService(
       );
       yield* authorization.requireCommentWrite(command.principal);
       const artifact = yield* requireArtifact(command.principal, project.id, command.artifactId);
-      const requestedVersion = yield* requireVersion(
-        project.id,
-        artifact.id,
-        command.versionId,
-      );
+      const requestedVersion = yield* requireVersion(artifact, command.versionId);
       const body = yield* requireBody(command.body);
       yield* requireAnchor(command);
       yield* requireVersionPath(
@@ -544,10 +521,9 @@ function makeArtifactCommentService(
       // caller-controlled fields are validated first so a rejected comment
       // cannot leave behind a capture version as a side effect.
       const captured = yield* linked.captureForComment({
-        artifactId: artifact.id,
+        artifact,
         idempotencyKey: command.idempotencyKey,
         principal: command.principal,
-        projectId: project.id,
       });
       const versionId = captured?.versionId ?? requestedVersion.version.id;
       const createdAt = DateTime.formatIso(yield* dependencies.clock.now);
@@ -577,14 +553,12 @@ function makeArtifactCommentService(
       );
       yield* authorization.requireCommentRead(command.principal);
       const artifact = yield* requireArtifact(command.principal, project.id, command.artifactId);
-      return yield* dependencies.repository.listThreads({
-        artifactId: artifact.id,
+      return yield* dependencies.repository.listThreads(artifact, {
         cursor: command.cursor,
         // The default hides dispatched threads: this is what keeps a send
         // consumptive on every existing surface without a client change.
         dispatched: command.dispatched ?? dispatchedThreadFilters.exclude,
         limit,
-        projectId: project.id,
         since,
         state: command.state,
         versionId: command.versionId,
@@ -601,8 +575,7 @@ function makeArtifactCommentService(
       yield* authorization.requireCommentRead(command.principal);
       const artifact = yield* requireArtifact(command.principal, project.id, command.artifactId);
       const thread = yield* requireThread(
-        project.id,
-        artifact.id,
+        artifact,
         command.threadId,
       );
       const replies = yield* dependencies.repository.listReplies(thread.id);
@@ -619,8 +592,7 @@ function makeArtifactCommentService(
       yield* authorization.requireCommentWrite(command.principal);
       const artifact = yield* requireArtifact(command.principal, project.id, command.artifactId);
       const thread = yield* requireThread(
-        project.id,
-        artifact.id,
+        artifact,
         command.threadId,
       );
       if (
@@ -666,8 +638,7 @@ function makeArtifactCommentService(
       yield* requireCommentDeletionAuthority(command.principal);
       const artifact = yield* requireArtifact(command.principal, project.id, command.artifactId);
       const thread = yield* requireThread(
-        project.id,
-        artifact.id,
+        artifact,
         command.threadId,
       );
       yield* requireCommentRemoval(command.principal, thread.author);
@@ -694,7 +665,7 @@ function makeArtifactCommentService(
       yield* authorization.requireDispatchSend(command.principal);
       const artifact = yield* requireArtifact(command.principal, project.id, command.artifactId);
       if (command.versionId !== null) {
-        yield* requireVersion(project.id, artifact.id, command.versionId);
+        yield* requireVersion(artifact, command.versionId);
       }
       const clearedAt = DateTime.formatIso(yield* dependencies.clock.now);
       return yield* dependencies.repository.clearThreads({
@@ -718,8 +689,7 @@ function makeArtifactCommentService(
       yield* authorization.requireCommentWrite(command.principal);
       const artifact = yield* requireArtifact(command.principal, project.id, command.artifactId);
       const thread = yield* requireThread(
-        project.id,
-        artifact.id,
+        artifact,
         command.threadId,
       );
       const body = yield* requireBody(command.body);
@@ -747,8 +717,7 @@ function makeArtifactCommentService(
       yield* authorization.requireCommentWrite(command.principal);
       const artifact = yield* requireArtifact(command.principal, project.id, command.artifactId);
       const thread = yield* requireThread(
-        project.id,
-        artifact.id,
+        artifact,
         command.threadId,
       );
       const reply = yield* requireReply(thread.id, command.replyId);
@@ -777,8 +746,7 @@ function makeArtifactCommentService(
       yield* requireCommentDeletionAuthority(command.principal);
       const artifact = yield* requireArtifact(command.principal, project.id, command.artifactId);
       const thread = yield* requireThread(
-        project.id,
-        artifact.id,
+        artifact,
         command.threadId,
       );
       const reply = yield* requireReply(thread.id, command.replyId);
