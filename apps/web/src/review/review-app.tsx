@@ -18,7 +18,6 @@ import {
   Cancel01Icon,
   Comment01Icon,
   Cursor01Icon,
-  Download04Icon,
   Edit02Icon,
   ExternalLinkIcon,
   File01Icon,
@@ -64,7 +63,6 @@ import {
 } from "@/api/client";
 import {
   actionLabel,
-  formatBytes,
   formatTimestamp,
   sourceDriftDescription,
   sourceFreshnessLabel,
@@ -82,6 +80,7 @@ import {ReviewProjectPicker} from "./review-project-picker.tsx";
 import {isSettingsPath} from "./review-routes.ts";
 import {ReviewSettings} from "./review-settings.tsx";
 import {ReviewPanelEdge} from "./review-panel-edge.tsx";
+import {FilesInspector, reviewDownload, ReviewDownloadControl} from "./review-files.tsx";
 import {ReviewShareControl} from "./review-share.tsx";
 import {AgentLogos} from "./review-share-agent.tsx";
 import {useSelectionEditor} from "./review-selection.tsx";
@@ -127,6 +126,9 @@ function reviewShortcutBlocked(event: KeyboardEvent): boolean {
     "input",
     "textarea",
     "select",
+    "audio",
+    "video",
+    ".as-image-viewport",
     "[contenteditable]:not([contenteditable='false'])",
     "[role='dialog']",
     "[role='listbox']",
@@ -150,11 +152,6 @@ function reviewShortcutBlocked(event: KeyboardEvent): boolean {
 interface VersionListItem {
   readonly links: {readonly review: string; readonly version: string};
   readonly version: Version;
-}
-
-interface ReviewDownload {
-  readonly href: string;
-  readonly title: string;
 }
 
 interface ReviewLocation {
@@ -962,6 +959,11 @@ function ArtifactReview({
   const openRawArtifact = async (): Promise<void> => {
     if (selectedArtifactId === null || selectedVersionId === null) return;
     const popup = window.open("about:blank", "_blank");
+    if (popup === null) {
+      setDetailError(new Error("Your browser blocked the new tab. Allow pop-ups for this server and try Open raw artifact again."));
+      return;
+    }
+    popup.opener = null;
     setOpening(true);
     setDetailError(null);
     try {
@@ -970,14 +972,10 @@ function ArtifactReview({
         selectedArtifactId,
         selectedVersionId,
       );
-      if (popup === null) {
-        window.location.assign(issued.bootstrapUrl);
-      } else {
-        popup.opener = null;
-        popup.location.replace(issued.bootstrapUrl);
-      }
+      popup.location.replace(issued.bootstrapUrl);
     } catch (caught) {
-      popup?.close();
+      popup.close();
+      if (activeArtifact.current !== selectedArtifactId) return;
       setDetailError(
         caught instanceof Error ? caught : new Error("Artifact opening failed."),
       );
@@ -1015,11 +1013,7 @@ function ArtifactReview({
   // Markdown Source shows the original text, which has no annotation surface.
   const annotationPaused = previewKind === "markdown" && markdownSourceView;
   const canToggleMode = (previewKind === "html" || previewKind === "markdown") && canComment;
-  const download = reviewDownload(
-    projectId,
-    selectedArtifactId,
-    selectedVersion,
-  );
+  const download = reviewDownload(selectedVersion);
   const selectArtifact = useCallback((artifactId: string, versionId?: string): void => {
     if (phoneScreen.matches) setCatalogOpen(false);
     setDetailError(null);
@@ -1038,6 +1032,7 @@ function ArtifactReview({
     setProjectId(nextProjectId);
   };
   const selectManifestPath = (path: string): void => {
+    if (path === activePath) return;
     window.history.pushState(null, "", reviewHref({
       artifactId: selectedArtifactId,
       mode: modeOverride,
@@ -1314,6 +1309,12 @@ function ArtifactReview({
     selectedIndex,
     selectedVersionId,
   ]);
+  const viewFiles = (): void => {
+    if (focusMode) exitFocusMode();
+    if (phoneScreen.matches) setCatalogOpen(false);
+    setInspectorTab("files");
+    setInspectorOpen(true);
+  };
   const closeFocusComments = useCallback((): void => {
     openedForSelection.current = false;
     setFocusCommentsOpen(false);
@@ -1789,6 +1790,16 @@ function ArtifactReview({
                               Switch to {htmlAnnotateModeActive ? "Interact" : "Annotate"}
                             </button>
                           ) : null}
+                          <button
+                            disabled={selectedVersion === null}
+                            onClick={() => {
+                              setFocusOptionsOpen(false);
+                              viewFiles();
+                            }}
+                            type="button"
+                          >
+                            View files
+                          </button>
                           <ReviewDownloadControl className="as-focus-options__download" download={download} />
                           <button
                             onClick={() => {
@@ -2020,6 +2031,7 @@ function ArtifactReview({
                 markdownSourceView={markdownSourceView}
                 onMarkdownSourceViewChange={setMarkdownSourceView}
                 onSelectPath={selectManifestPath}
+                onViewFiles={viewFiles}
                 onAnnotateModeChange={changeHtmlAnnotateMode}
                 onSelectAnnotation={(threadId) => {
                   comments.selectThread(threadId);
@@ -2064,12 +2076,9 @@ function ArtifactReview({
             <button
               className="as-preview-path"
               disabled={selectedVersion === null}
-              onClick={() => {
-                if (phoneScreen.matches) setCatalogOpen(false);
-                setInspectorTab("files");
-                setInspectorOpen(true);
-              }}
-              title={selectedVersion === null ? "No version selected" : `${selectedVersion.manifest.entries.length} files · ${selectedVersion.version.routingMode.toUpperCase()}`}
+              aria-label={activePath === null ? "View files" : `View files · ${activePath}`}
+              onClick={viewFiles}
+              title={activePath ?? "No version selected"}
               type="button"
             >
               <HugeiconsIcon aria-hidden="true" icon={File01Icon} size={15} strokeWidth={1.8} />
@@ -2121,6 +2130,7 @@ function ArtifactReview({
               <IconButton
                 disabled={selectedVersionId === null || opening}
                 label={opening ? "Opening raw artifact" : "Open raw artifact"}
+                title={`Open ${selectedVersion?.manifest.entryPath ?? "the entry file"} in a new tab without Review controls`}
                 onClick={() => void openRawArtifact()}
               >
                 <HugeiconsIcon aria-hidden="true" icon={ExternalLinkIcon} strokeWidth={1.8} />
@@ -2194,7 +2204,14 @@ function ArtifactReview({
               />
             ) : inspectorTab === "files" ? (
               <FilesInspector
-                onSelect={selectManifestPath}
+                key={selectedVersion.version.id}
+                onSelect={(path) => {
+                  selectManifestPath(path);
+                  if (window.matchMedia("(max-width: 1180px)").matches) {
+                    setInspectorOpen(false);
+                    previewPanelRef.current?.focus({preventScroll: true});
+                  }
+                }}
                 selectedPath={selectedPath ?? selectedVersion.manifest.entryPath}
                 version={selectedVersion}
               />
@@ -2235,60 +2252,6 @@ function ArtifactReview({
       </main>
     </div>
     </Tooltip.Provider>
-  );
-}
-
-function reviewDownload(
-  projectId: string,
-  artifactId: string | null,
-  version: ArtifactVersion | null,
-): ReviewDownload | null {
-  if (artifactId === null || version === null) return null;
-  const entries = version.manifest.entries;
-  const onlyEntry = entries.length === 1 ? entries[0] : undefined;
-  if (onlyEntry !== undefined) {
-    return {
-      href: api.versionFileUrl(
-        projectId,
-        artifactId,
-        version.version.id,
-        onlyEntry.path,
-      ),
-      title: `Download ${onlyEntry.path}`,
-    };
-  }
-  return {
-    href: api.versionArchiveUrl(projectId, artifactId, version.version.id),
-    title: `Download ${entries.length} files as a ZIP`,
-  };
-}
-
-function ReviewDownloadControl({
-  className,
-  download,
-}: {
-  readonly className: string;
-  readonly download: ReviewDownload | null;
-}) {
-  if (download === null) {
-    return (
-      <button aria-label="Download" className={className} disabled type="button">
-        <HugeiconsIcon aria-hidden="true" icon={Download04Icon} strokeWidth={1.8} />
-        <span className="as-button__label">Download</span>
-      </button>
-    );
-  }
-  return (
-    <a
-      aria-label="Download"
-      className={className}
-      download
-      href={download.href}
-      title={download.title}
-    >
-      <HugeiconsIcon aria-hidden="true" icon={Download04Icon} strokeWidth={1.8} />
-      <span className="as-button__label">Download</span>
-    </a>
   );
 }
 
@@ -2456,42 +2419,6 @@ function TagsInspector({
         <span className="as-tag" key={tag}>{tag}</span>
       ))}
     </InspectorSection>
-  );
-}
-
-function FilesInspector({
-  onSelect,
-  selectedPath,
-  version,
-}: {
-  readonly onSelect: (path: string) => void;
-  readonly selectedPath: string;
-  readonly version: ArtifactVersion;
-}) {
-  return (
-    <div className="as-inspector-stack">
-      <InspectorSection count={version.manifest.entries.length} title="Manifest">
-        <ol className="as-file-list">
-          {version.manifest.entries.map((entry) => (
-            <li key={entry.path}>
-              <button
-                aria-current={selectedPath === entry.path ? "true" : undefined}
-                data-selected={selectedPath === entry.path}
-                onClick={() => onSelect(entry.path)}
-                type="button"
-              >
-                <span className="as-file-list__icon"><HugeiconsIcon icon={File01Icon} strokeWidth={1.8} /></span>
-                <span className="as-file-list__identity">
-                  <code>{entry.path}</code>
-                  <small>{entry.mediaType}</small>
-                </span>
-                <span className="as-file-list__size">{formatBytes(entry.size)}</span>
-              </button>
-            </li>
-          ))}
-        </ol>
-      </InspectorSection>
-    </div>
   );
 }
 

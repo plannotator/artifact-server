@@ -34,6 +34,8 @@ export interface PreviewEntry {
 
 export interface PreviewActions {
   readonly downloadUrl: string | null;
+  readonly entryPath: string;
+  readonly onViewFiles: () => void;
   readonly onOpenRawArtifact: () => void;
   readonly opening: boolean;
 }
@@ -298,32 +300,42 @@ export function TerminalPreviewState({
 }) {
   return (
     <div className="as-preview-state as-preview-state--terminal" data-tone="error" role="alert">
-      <span aria-hidden="true" className="as-preview-state__mark" />
       <h3>{title}</h3>
       <p>{description}</p>
       <dl className="as-preview-state__details">
         <div><dt>Path</dt><dd><code>{path}</code></dd></div>
-        <div><dt>Type</dt><dd><code>{mediaType}</code></dd></div>
+        {size === null ? null : <div><dt>Type</dt><dd><code>{mediaType}</code></dd></div>}
         {size === null ? null : (
           <div><dt>Size</dt><dd>{formatBytes(size)}</dd></div>
         )}
       </dl>
       <div className="as-preview-state__actions">
         {onRetry === undefined ? null : (
-          <button className="as-button" onClick={onRetry} type="button">Retry preview</button>
+          <button className="as-button as-button--primary" onClick={onRetry} type="button">Retry preview</button>
+        )}
+        {actions.downloadUrl === null ? (
+          <button className="as-button as-button--primary" onClick={actions.onViewFiles} type="button">View files</button>
+        ) : (
+          <a
+            className={onRetry === undefined ? "as-button as-button--primary" : "as-button as-button--secondary"}
+            download
+            href={actions.downloadUrl}
+          >
+            Download file
+          </a>
         )}
         <button
-          className="as-button as-button--primary"
+          aria-description={`Opens the entry file ${actions.entryPath} in a new tab without Review controls`}
+          className="as-button"
           disabled={actions.opening}
           onClick={actions.onOpenRawArtifact}
+          title="Open the entry file in a new tab"
           type="button"
         >
           <HugeiconsIcon aria-hidden="true" icon={ExternalLinkIcon} strokeWidth={1.8} />
           {actions.opening ? "Opening…" : "Open raw artifact"}
+          {actions.entryPath === path ? null : <span>({actions.entryPath})</span>}
         </button>
-        {actions.downloadUrl === null ? null : (
-          <a className="as-button" download href={actions.downloadUrl}>Download file</a>
-        )}
       </div>
     </div>
   );

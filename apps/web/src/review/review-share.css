@@ -40,13 +40,12 @@
   overscroll-behavior: contain;
   scroll-padding-top: 4rem;
   transform-origin: var(--transform-origin);
-  transition: opacity 130ms ease-out, transform 150ms cubic-bezier(.2,.7,.2,1);
+  transition: transform 150ms cubic-bezier(.2,.7,.2,1);
   width: min(25.5rem, calc(100vw - 1rem));
 }
 
 .as-share-popover[data-starting-style],
 .as-share-popover[data-ending-style] {
-  opacity: 0;
   transform: translateY(-0.2rem) scale(0.988);
 }
 

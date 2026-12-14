@@ -68,7 +68,7 @@ test.describe("Native Markdown review", () => {
       await expect(fixture.page.getByRole("tab", {name: "Source", exact: true})).toBeFocused();
       await expect(fixture.page.getByRole("tab", {name: "Source", exact: true})).toHaveAttribute("aria-selected", "true");
       expect(await fixture.page.locator(".as-markdown-source code").textContent()).toBe(richSource);
-      const download = fixture.page.getByRole("link", {name: "Download", exact: true});
+      const download = fixture.page.getByRole("link", {name: "Download file", exact: true});
       const href = await download.getAttribute("href");
       expect(href).toContain(first.version.id);
       if (href === null) throw new Error("Markdown download is unavailable.");

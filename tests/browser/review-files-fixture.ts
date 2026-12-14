@@ -1,7 +1,7 @@
 import {expect} from "@playwright/test";
 
 import {
-  commitStagedUpload, createStagedUpload, uploadEveryStagedFile,
+  commitStagedUpload, createStagedUpload, uploadStagedFile,
   type PublishResponse, type TestSiteFile,
 } from "../support/publishing.js";
 import type {BrowserFixture} from "./browser-fixture.js";
@@ -20,8 +20,18 @@ export async function publishFiles(
 ): Promise<PublishResponse> {
   const {installation, server} = fixture;
   const {body} = await createStagedUpload(server, installation, options.entry ?? "index.html", files);
-  const uploaded = await uploadEveryStagedFile(installation, body, files);
-  expect(uploaded.every((response) => response.ok)).toBe(true);
+  const bytes = new Map(files.map((file) => [file.path, file.bytes]));
+  const concurrency = 8;
+  const upload = async (index: number): Promise<void> => {
+    const planned = body.files[index];
+    if (planned === undefined) return;
+    const content = bytes.get(planned.path);
+    if (content === undefined) throw new Error(`Unexpected file ${planned.path}`);
+    const result = await uploadStagedFile(installation, planned, content);
+    expect(result.ok).toBe(true);
+    await upload(index + concurrency);
+  };
+  await Promise.all(Array.from({length: concurrency}, (_, index) => upload(index)));
   const result = await commitStagedUpload(installation, body, crypto.randomUUID(),
     options.previous === undefined ? {
       accessSetting: options.access ?? "account_required",

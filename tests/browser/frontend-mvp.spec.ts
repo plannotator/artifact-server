@@ -860,7 +860,7 @@ test.describe("Artifact Server frontend MVP", () => {
 
       const standardDownload = fixture.page.getByRole("link", {
         exact: true,
-        name: "Download",
+        name: "Download version",
       });
       await expect(standardDownload).toBeVisible();
       await expect(standardDownload).toHaveAttribute(
@@ -889,7 +889,7 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect(focusComments).toBeHidden();
       const focusDownload = focusControls.getByRole("link", {
         exact: true,
-        name: "Download",
+        name: "Download version",
       });
       await expect(focusDownload).toHaveAttribute(
         "title",
@@ -1295,7 +1295,7 @@ test.describe("Artifact Server frontend MVP", () => {
         .toBeVisible();
       await expect(brokenFallback.getByText("image/png", {exact: true})).toBeVisible();
       await expect(fixture.page.getByRole("button", {name: "Retry preview"})).toBeVisible();
-      await expect(fixture.page.getByRole("link", {name: "Download file"})).toBeVisible();
+      await expect(brokenFallback.getByRole("link", {name: "Download file"})).toBeVisible();
 
       await fixture.page.locator(".as-file-list button")
         .filter({hasText: "bundle/archive.zip"}).click();

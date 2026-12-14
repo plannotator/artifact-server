@@ -66,7 +66,7 @@ test("CMT-015-B CMT-015-F CMT-021-B PUB-013-B: touch links leave every viewer ac
     await bar.getByRole("button", {name: "More"}).tap();
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("link", {name: "Download"}).tap(),
+      page.getByRole("link", {name: "Download file"}).tap(),
     ]);
     expect(download.suggestedFilename()).toContain("index.html");
     await page.getByRole("button", {name: "Hide viewer controls"}).tap();
