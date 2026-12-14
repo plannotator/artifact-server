@@ -213,6 +213,7 @@ export function ReviewFrame(): React.ReactNode {
             anchor: anchor ?? undefined, label, text,
           })),
         ),
+        draftPositions: draft.targets.map(({draftPosition}) => draftPosition ?? null),
         keys: draft.targets.map(({key}) => key),
         label: draft.targets[0]?.label,
         serial: draft.serial,

@@ -270,8 +270,8 @@ test.describe("PRS-006 presence avatar", () => {
       expect(await browserStorage(page)).toEqual({
         indexedDatabaseNames: [],
         localStorageKeys: [
-          expect.stringMatching(/^dispatch-default:/u),
           "artifact-review-theme",
+          expect.stringMatching(/^dispatch-default:/u),
         ],
         sessionStorageKeys: ["artifact-review-return-url"],
       });
@@ -306,7 +306,16 @@ test("PRS-006-B PRS-006-F: a touch or keyboard user can inspect presence and clo
     await page.keyboard.press("Escape");
     await expect(panel).toBeHidden();
     await expect(avatar).toBeFocused();
+
+    // Start keyboard navigation on the preceding control. A touch can
+    // focus a button without moving WebKit's sequential navigation position.
+    const filter = page.getByRole("combobox", {name: "Comment filter"});
+    await filter.press("Tab");
+    await expect(avatar).toBeFocused();
+    await expect(panel).toBeVisible();
     await page.keyboard.press("Shift+Tab");
+    await expect(filter).toBeFocused();
+    await expect(panel).toBeHidden();
     await page.keyboard.press("Tab");
     await expect(avatar).toBeFocused();
     await expect(panel).toBeVisible();

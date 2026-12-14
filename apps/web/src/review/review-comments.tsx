@@ -31,7 +31,7 @@ import {reviewAnchorSchema} from "@/review-frame/protocol";
 
 import {ReviewReply} from "./review-reply.tsx";
 import {ReviewDraftComposer} from "./review-draft-composer.tsx";
-import {SelectionComposer, type SelectionEditor} from "./review-selection.tsx";
+import {SelectionComposer, selectionExcerpt, type SelectionEditor} from "./review-selection.tsx";
 import {useCommentViewport} from "./use-comment-viewport.ts";
 import type {ReviewCommentSession} from "./use-review-comments.ts";
 import {useSentComments} from "./use-sent-comments.ts";
@@ -420,7 +420,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
                         type="button"
                       >
                         {number === undefined ? null : <span className="as-comment-pin">{number}</span>}
-                        <span>{target.originalText || target.htmlAnchor?.text || target.htmlAnchor?.tagName || "Page selection"}</span>
+                        <span>{selectionExcerpt(target.originalText, target.htmlAnchor)}</span>
                         {target.htmlAdditionalTargets?.length
                           ? <small>+{target.htmlAdditionalTargets.length}</small> : null}
                       </button>

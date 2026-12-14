@@ -63,7 +63,8 @@ export async function browserStorage(page: Page): Promise<{
     indexedDatabaseNames: (await indexedDB.databases())
       .map((database) => database.name)
       .filter((name): name is string => name !== undefined),
-    localStorageKeys: Object.keys(localStorage),
+    // Browsers enumerate the same stored preferences in different orders.
+    localStorageKeys: Object.keys(localStorage).toSorted(),
     sessionStorageKeys: Object.keys(sessionStorage),
   }));
 }

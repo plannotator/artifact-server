@@ -62,8 +62,8 @@ export function useReviewShortcuts(onCommand: (command: Command) => void) {
   const [enabled, setEnabled] = useState(() => localStorage.getItem(storageKey) !== "off");
   const [open, setOpen] = useState(false);
   const origin = useRef<HTMLElement | null>(null);
-  const show = (): void => {
-    origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const show = (trigger: Element | null = document.activeElement): void => {
+    origin.current = trigger instanceof HTMLElement ? trigger : null;
     setOpen(true);
   };
   const handle = useEffectEvent((event: KeyboardEvent) => {

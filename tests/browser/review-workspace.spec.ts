@@ -32,9 +32,14 @@ test("CMT-015-B CMT-015-F CMT-021-B PUB-013-B: touch links leave every viewer ac
       await expect(targets).toHaveCount(5);
       await Promise.all((await targets.all()).map(async (target) => {
         await expect(target).toBeInViewport({ratio: 1});
-        const bounds = await target.boundingBox();
-        expect(bounds?.width).toBeGreaterThanOrEqual(44);
-        expect(bounds?.height).toBeGreaterThanOrEqual(44);
+        // Read the browser's own dimensions. Subtracting rounded screen
+        // coordinates can lose a fraction of a pixel at a fractional origin.
+        const bounds = await target.evaluate((button) => {
+          const rect = button.getBoundingClientRect();
+          return {width: rect.width, height: rect.height};
+        });
+        expect(bounds.width).toBeGreaterThanOrEqual(44);
+        expect(bounds.height).toBeGreaterThanOrEqual(44);
       }));
       const row = await bar.boundingBox();
       expect(row?.height).toBe(44);

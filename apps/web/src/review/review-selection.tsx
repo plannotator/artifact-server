@@ -12,6 +12,7 @@ import {
 } from "@/components/comments/comment-drafts";
 import {maximumCommentBodyCharacters} from "@/components/comments/comment-limits";
 
+import type {ReviewAnchor} from "@/review-frame/protocol";
 import type {ReviewCommentSession} from "./use-review-comments.ts";
 import type {PageSelection} from "./review-document-frame.tsx";
 
@@ -29,11 +30,13 @@ export interface SelectionEditor {
 
 // Re-selecting a heading a few pixels away should recover the same text. Never
 // store selectors, quoted document content, or paths in localStorage keys.
-async function targetIdentity({anchor, path}: PageSelection): Promise<string> {
+async function targetIdentity({anchor, draftPositions, path}: PageSelection): Promise<string> {
+  // Textless shapes can have the same description and no stable anchor.
+  // Distinguish those drafts without using a weak selector for saved pins.
   const targets = [
-    [anchor.htmlAnchor?.selector, anchor.originalText],
-    ...(anchor.htmlAdditionalTargets ?? []).map((target) => [target.anchor?.selector, target.text]),
-  ];
+    {anchor: anchor.htmlAnchor, text: anchor.originalText},
+    ...(anchor.htmlAdditionalTargets ?? []),
+  ].map((target, index) => [target.anchor?.selector ?? draftPositions?.[index], target.text]);
   const bytes = new TextEncoder().encode(JSON.stringify([path, targets]));
   const hash = await crypto.subtle.digest("SHA-256", bytes);
   return "selection-" + Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -101,6 +104,14 @@ export function useSelectionEditor(
   };
 }
 
+// For elements without text the viewer sends a description in brackets.
+// A literal quote with a text fingerprint must remain exactly as authored.
+export function selectionExcerpt(text: string, anchor: ReviewAnchor["htmlAnchor"] | undefined, label?: string): string {
+  const description = !anchor?.text && /^\[element: (.+)\]$/u.exec(text)?.[1];
+  if (description) return description === "container" ? "Selected area" : description;
+  return text.trim() || label || anchor?.text || anchor?.tagName || "Page selection";
+}
+
 export function SelectionComposer({
   draft,
   editor,
@@ -117,7 +128,7 @@ export function SelectionComposer({
   const [failed, setFailed] = useState(false);
   const [pending, setPending] = useState(false);
   const targets = [
-    {label: selection.label, text: anchor.originalText},
+    {anchor: anchor.htmlAnchor, label: selection.label, text: anchor.originalText},
     ...(anchor.htmlAdditionalTargets ?? []),
   ];
   const close = (): void => editor.close(draft);
@@ -146,7 +157,7 @@ export function SelectionComposer({
       <ul aria-label="Selected targets">
         {targets.map((target, index) => {
           const key = keys[index];
-          const excerpt = target.text.trim() || target.label || "Page selection";
+          const excerpt = selectionExcerpt(target.text, target.anchor, target.label);
           return (
             <li key={key ?? "text"}>
               {key === undefined

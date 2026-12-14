@@ -1318,7 +1318,7 @@ function ArtifactReview({
                 aria-keyshortcuts={shortcuts.enabled ? "?" : undefined}
                 aria-label="Keyboard shortcuts"
                 className="as-keyboard-shortcuts__trigger"
-                onClick={shortcuts.show}
+                onClick={(event) => shortcuts.show(event.currentTarget)}
                 title="Keyboard shortcuts"
                 type="button"
               >
@@ -1980,8 +1980,9 @@ function IconButton({
 }) {
   const enabled = useContext(SingleKeyShortcuts);
   const hint = enabled || keyShortcuts === undefined ? title : label;
+  const tooltip = useRef<Tooltip.Root.Actions>(null);
   return (
-    <Tooltip.Root>
+    <Tooltip.Root actionsRef={tooltip}>
       <Tooltip.Trigger
         aria-description={hint}
         aria-keyshortcuts={enabled ? keyShortcuts : undefined}
@@ -1992,7 +1993,16 @@ function IconButton({
         data-active={active}
         disabled={disabled}
         render={<button disabled={disabled} type="button" />}
-        onClick={onClick}
+        tabIndex={disabled ? undefined : 0}
+        onKeyDown={(event) => {
+          // Firefox can defer blur while Tab enters the document frame.
+          if (event.key === "Tab") tooltip.current?.close();
+        }}
+        onClick={(event) => {
+          // WebKit leaves the file focused on tap. Remember the drawer opener instead.
+          if (opens !== undefined) event.currentTarget.focus({preventScroll: true});
+          onClick();
+        }}
       >
         {children}
       </Tooltip.Trigger>

@@ -182,6 +182,7 @@ test("CMT-015-B: tapping a lower illustration leaves the target above its phone 
     const illustration = document.getByRole("img", {name: "Inlet"});
     const field = page.getByRole("textbox", {name: "Comment on selection"});
     await illustration.tap();
+    await expect(page.getByRole("list", {name: "Selected targets"})).toHaveText("Inlet");
     await field.fill("Increase contrast on the map.");
     await expect(illustration).toBeInViewport({ratio: 0.98});
     const bounds = await illustration.boundingBox();
@@ -192,12 +193,69 @@ test("CMT-015-B: tapping a lower illustration leaves the target above its phone 
     await expect(field).toBeHidden();
     await illustration.tap();
     await expect(field).toHaveValue("Increase contrast on the map.");
-    await page.getByRole("button", {name: "Add target"}).tap();
+    const addTarget = page.getByRole("button", {name: "Add target"});
+    // Account for Safari's bars on a short phone. Neither end of the
+    // draft should require scrolling before a second target is added.
+    await page.setViewportSize({width: 375, height: 564});
+    await expect(illustration).toBeInViewport({ratio: 0.98});
+    await expect(addTarget).toBeInViewport({ratio: 1});
+    await expect(page.getByRole("button", {name: "Post comment"})).toBeInViewport({ratio: 1});
+    await expect(page.getByRole("button", {name: "Discard"})).toBeInViewport({ratio: 1});
+    await addTarget.tap();
     await document.locator("#paragraph").tap();
     await expect(page.getByRole("list", {name: "Selected targets"}).getByRole("listitem")).toHaveCount(2);
     await expect(field).toHaveValue("Increase contrast on the map.");
+    await expect(addTarget).toBeInViewport({ratio: 1});
+    await expect(page.getByRole("button", {name: "Post comment"})).toBeInViewport({ratio: 1});
     await page.getByRole("button", {name: "Discard"}).tap();
     await expect(page.getByRole("complementary", {name: "Comments"})).toBeHidden();
+  } finally {
+    await stopBrowserFixture(fixture);
+  }
+});
+
+test("DRF-001-B DRF-001-F: separate drafts for textless parts of an illustration", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser, {hasTouch: true});
+  const {page} = fixture;
+  const content = `<!doctype html><html lang="en"><h1>Harbor</h1>
+    <svg viewBox="0 0 300 140" width="300" role="img" aria-label="Boat positions">
+      <circle cx="60" cy="60" r="42" fill="green"/>
+      <circle cx="200" cy="60" r="42" fill="teal"/>
+    </svg>
+  </html>`;
+  try {
+    const {body} = await publishNew(fixture.server, fixture.installation, {
+      accessSetting: "account_required", content, idempotencyKey: "selection-distinct-parts",
+    });
+    await page.goto(body.links.review);
+    const document = page.frameLocator(".as-artifact-frame").frameLocator("iframe");
+    const boats = document.locator("circle");
+    const field = page.getByRole("textbox", {name: "Comment on selection"});
+    await boats.first().tap();
+    await expect(page.getByRole("list", {name: "Selected targets"})).toHaveText("Boat positions");
+    await field.fill("Move the first boat north.");
+    await page.getByRole("button", {name: "Cancel"}).tap();
+    await boats.last().tap();
+    await expect(field).toHaveValue("");
+    await field.fill("The second boat needs a label.");
+    await page.getByRole("button", {name: "Cancel"}).tap();
+    page.on("dialog", (dialog) => void dialog.accept());
+    await page.reload();
+    await boats.first().tap();
+    await expect(field).toHaveValue("Move the first boat north.");
+    await page.getByRole("button", {name: "Discard"}).tap();
+    await boats.last().tap();
+    await expect(field).toHaveValue("The second boat needs a label.");
+    await page.getByRole("button", {name: "Post comment"}).tap();
+    const comments = page.getByRole("button", {name: "Comments 1 open"});
+    await expect(comments).toHaveAttribute("aria-expanded", "false");
+    await comments.tap();
+    await expect(page.getByRole("article").filter({hasText: "The second boat needs a label."})).toBeVisible();
+    const threads = await listThreadsOverApi(fixture, body.artifact.id);
+    expect(threads).toHaveLength(1);
+    // A private draft position must never be promoted into a pin or submitted as metadata.
+    expect(threads[0]?.anchor).toEqual({htmlAnchor: null, originalText: "[element: Boat positions]"});
+    await expect(page.getByRole("article").getByText("Boat positions", {exact: true})).toBeVisible();
   } finally {
     await stopBrowserFixture(fixture);
   }

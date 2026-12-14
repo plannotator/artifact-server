@@ -448,11 +448,16 @@ test("SND-001-B DSP-006-B: comment filters track held, canceled, failed and deli
     await expect(filter).toHaveValue("all");
     await expect(heading).toBeVisible();
     await expect(card).toHaveCount(0);
+    // These are separate native searches. Rapid presses form one prefix
+    // in WebKit and Firefox, independent of the page's simulated clock.
+    const nativeSearchInterval = 1_200;
     await filter.press("Tab");
+    await page.waitForTimeout(nativeSearchInterval);
     await filter.press("r");
     await expect(filter).toHaveValue("resolved");
     await heading.getByRole("button", {name: "Reopen"}).click();
     await expect(filter.locator("option")).toHaveText(["Open (1)", "All unsent (1)", "Resolved (0)", "Sent (1)"]);
+    await page.waitForTimeout(nativeSearchInterval);
     await filter.press("s");
     await expect(filter).toHaveValue("sent");
     await expect(card.getByText("Queued", {exact: true})).toBeVisible();

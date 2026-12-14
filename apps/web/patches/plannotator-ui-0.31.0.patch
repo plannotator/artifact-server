@@ -106,7 +106,33 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
    // Shift-click multi-select: additional elements joined to the SAME draft
    // comment while the composer is open. Each entry owns a pinned outline box.
    var pendingMultiTargets = []; // { key, el, anchor, label, text, box }
-@@ -640,7 +641,15 @@
+@@ -353,11 +354,17 @@
+   // marker buttons keep their own clicks. BOTH surface kinds start ARMED —
+   // Esc (or the header pen) drops to Interact.
+   var annotateModeActive = true;
++  // WebKit only synthesizes a click on ordinary text and images if an
++  // ancestor element listens for clicks. The document capture handler
++  // still owns the tap, so no gesture or duplicate click is synthesized here.
++  function enablePinpointTaps() {}
+   function updatePinpointCursor() {
+     if (!document.body) return;
+     if (annotateModeActive && currentInputMethod === 'pinpoint') {
++      document.body.addEventListener('click', enablePinpointTaps);
+       document.body.setAttribute('data-plannotator-pinpoint-cursor', '');
+     } else {
++      document.body.removeEventListener('click', enablePinpointTaps);
+       document.body.removeAttribute('data-plannotator-pinpoint-cursor');
+     }
+   }
+@@ -443,6 +450,7 @@
+       pinpoint: (extras && extras.pinpoint) || undefined,
+       targetKey: (extras && extras.targetKey) || undefined,
+       targetLabel: (extras && extras.targetLabel) || undefined,
++      draftPosition: (extras && extras.draftPosition) || undefined,
+       rect: { top: rect.top, left: rect.left, width: rect.width, height: rect.height }
+     });
+     renderAnnotationOverlay(); // draft selection highlight (overlay-projected)
+@@ -640,7 +648,15 @@
        }
      }
 
@@ -122,7 +148,23 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
        // Parent-initiated removal (chip X button), or the parent's echo of a
        // bridge-side removal. Idempotent: an already-removed key is a no-op,
        // which also resyncs the two sides after a forged removal message.
-@@ -1109,7 +1118,7 @@
+@@ -1091,6 +1107,15 @@
+   // aria-label -> role -> meaningful class tokens -> own short text ->
+   // "container". Known semantic tags keep their human names above.
+   function pinpointHoverLabel(el) {
++    // Describe the illustration when the tap lands on one of its shapes.
++    // An anonymous path or circle has no useful text of its own.
++    var graphic = el.ownerSVGElement;
++    if (graphic instanceof SVGSVGElement && !el.hasAttribute('aria-label')) {
++      var title = graphic.querySelector(':scope > title');
++      var name = graphic.getAttribute('aria-label') || (title && title.textContent);
++      return name && name.trim() ? truncateLabel(name.trim()) : 'Illustration';
++    }
++    if (el.tagName === 'IMG' && el.alt && el.alt.trim()) return truncateLabel(el.alt.trim());
+     var known = PINPOINT_LABELS[el.tagName];
+     if (known) return known;
+     var aria = el.getAttribute && el.getAttribute('aria-label');
+@@ -1109,7 +1134,7 @@
      if (!pinpointLabelEl) {
        pinpointLabelEl = document.createElement('div');
        pinpointLabelEl.setAttribute('data-plannotator-pinpoint-label', '');
@@ -131,7 +173,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
        overlayNodes.add(pinpointLabelEl);
      }
      // Paint order at equal z-index follows DOM order: the label must sit
-@@ -1233,7 +1242,7 @@
+@@ -1233,7 +1258,7 @@
        // modifiers held while focus/pointer live in the sandbox.
        schedulePointerRelay(e.clientX, e.clientY, e.shiftKey);
        // Shift-hover preview: outline what the next shift-click would toggle.
@@ -140,7 +182,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
        else hideMultiHoverBox();
      }
    });
-@@ -1268,8 +1277,21 @@
+@@ -1268,8 +1293,30 @@
        }
      });
    }
@@ -157,6 +199,15 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
 +      var graphic = draftElement.ownerSVGElement;
 +      var reveal = graphic && graphic.getBoundingClientRect().height <= window.innerHeight ? graphic : draftElement;
 +      reveal.scrollIntoView({ behavior: 'instant', block: 'nearest', inline: 'nearest' });
++      // WebKit can use the unscaled viewBox when scrolling an SVG. If the
++      // rendered image fits, reveal any part still behind the phone editor.
++      if (reveal instanceof SVGSVGElement) {
++        var bounds = reveal.getBoundingClientRect();
++        if (bounds.height <= window.innerHeight) {
++          var delta = Math.min(0, Math.floor(bounds.top)) || Math.max(0, Math.ceil(bounds.bottom - window.innerHeight));
++          if (delta) window.scrollBy({ top: delta, behavior: 'instant' });
++        }
++      }
 +    }
 +    dismissMarkerChoices();
 +    schedulePinpointReconcile();
@@ -164,7 +215,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
 
    // --- Annotation overlay: anchors are data, markers are projections ---
    // Committed annotations never write into the visited page's DOM. Durable
-@@ -1280,8 +1302,7 @@
+@@ -1280,8 +1327,7 @@
    // to the root element (outside <body>, outside page layout). Only marker
    // buttons accept pointer input; everything else is hit-transparent.
    var MARKER_EDGE_INSET = 29;      // full marker stays reachable at viewport edges
@@ -174,7 +225,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
    var MARKER_ASSOC_TOLERANCE = 16; // clamped point must stay this close to the visible target
    var MAX_HIGHLIGHT_RECTS = 48;    // highlight rects drawn per range target
    var MAX_SYNC_ANNOTATIONS = 512;  // parent-synced numbering entries
-@@ -1291,16 +1312,22 @@
+@@ -1291,16 +1337,22 @@
    var OVERLAY_CSS = [
      '.pn-layer { position: fixed; inset: 0; pointer-events: none; }',
      '.pn-hl { position: fixed; pointer-events: none; border-radius: 2px; box-sizing: border-box; }',
@@ -205,7 +256,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
      '@keyframes pn-marker-in { from { opacity: 0; } to { opacity: 1; } }',
      '@media (prefers-reduced-motion: reduce) { .pn-marker { animation: none; } }',
      ':host([data-pn-hittest]) .pn-marker, [data-plannotator-overlay-host][data-pn-hittest] .pn-marker { pointer-events: none !important; }',
-@@ -1308,7 +1335,6 @@
+@@ -1308,7 +1360,6 @@
    ].join('\\n');
 
    // Product-owned speech-bubble marker (26x25 box, accent fill, white stroke).
@@ -213,7 +264,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
 
    var overlayHostEl = null;
    var overlayRootEl = null; // shadow root, or the host itself when unavailable
-@@ -1997,9 +2023,34 @@
+@@ -1997,9 +2048,34 @@
      var dx = rawX < visLeft ? visLeft - rawX : rawX > visRight ? rawX - visRight : 0;
      var dy = rawY < visTop ? visTop - rawY : rawY > visBottom ? rawY - visBottom : 0;
      if (dx > MARKER_ASSOC_TOLERANCE || dy > MARKER_ASSOC_TOLERANCE) return null;
@@ -250,7 +301,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
    }
 
    // Containment filter: Range.getClientRects() returns BOTH a fully-contained
-@@ -2242,6 +2293,8 @@
+@@ -2242,6 +2318,8 @@
    }
 
    document.addEventListener('mouseleave', function() {
@@ -259,7 +310,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
      clearHoverHighlight();
    });
 
-@@ -2251,41 +2304,107 @@
+@@ -2251,41 +2329,107 @@
      btn.className = 'pn-marker';
      btn.setAttribute('data-plannotator-marker', '');
      btn.setAttribute('data-annotation-id', annId);
@@ -391,7 +442,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
        }
      });
      var usedKeys = {};
-@@ -2307,10 +2426,30 @@
+@@ -2307,10 +2451,30 @@
        btn.style.display = 'flex';
        btn.style.left = marker.x + 'px';
        btn.style.top = marker.y + 'px';
@@ -425,7 +476,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
      }
      markerButtons.forEach(function(btn, key) {
        if (usedKeys[key]) return;
-@@ -2398,8 +2537,9 @@
+@@ -2398,8 +2562,9 @@
            if (placed && seenRecordElements.indexOf(el) >= 0) placed = null;
            if (placed) {
              seenRecordElements.push(el);
@@ -437,7 +488,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
                // The focus flash is a painted rect too: clip-test it like
                // every other highlight so it never flashes over content
                // outside the target's scroll container.
-@@ -2441,7 +2581,7 @@
+@@ -2441,7 +2606,7 @@
                );
              }
              if (rangePlaced) {
@@ -446,7 +497,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
              } else {
                markers.push({ key: markerKey, id: record.id, number: number, hidden: true });
              }
-@@ -2511,7 +2651,7 @@
+@@ -2511,7 +2676,7 @@
        }
      }
      if (scrollEl) {
@@ -455,7 +506,27 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
      }
      focusAnnotationRecord(id, true);
    }
-@@ -2693,6 +2833,7 @@
+@@ -2621,9 +2786,17 @@
+     return null;
+   }
+
+-  function buildElementAnchor(el) {
++  // A position can distinguish private drafts on this version without
++  // qualifying as a durable pin. Never use this hint to restore an anchor.
++  function draftPosition(el, selector, anchor) {
++    if (anchor) return undefined;
++    if (selector && selector.length <= 1024) return selector;
++    var index = Array.prototype.indexOf.call(document.getElementsByTagName('*'), el);
++    return index < 0 ? undefined : 'element-' + index;
++  }
++
++  function buildElementAnchor(el, selector) {
+     if (!el || el.nodeType !== 1) return null;
+-    var selector = buildAnchorSelector(el);
+     if (!selector) return null;
+     var snapshot = anchorTextSnapshot(el);
+     // Text-less elements anchor ONLY through a stable-identity rung (#id or
+@@ -2693,6 +2866,7 @@
      pendingPinPoint = null;
      pendingPinViaPinpoint = false;
      multiSelectArmed = false;
@@ -463,15 +534,55 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
      hidePinpointBox();
    }
 
-@@ -2961,6 +3102,7 @@
+@@ -2844,7 +3018,8 @@
+         return;
+       }
+     }
+-    var anchor = buildElementAnchor(el);
++    var selector = buildAnchorSelector(el);
++    var anchor = buildElementAnchor(el, selector);
+     if (anchor) {
+       if (anchorsEqual(anchor, pendingPinAnchor)) {
+         removeMultiTargetByKey(pendingPinKey, true);
+@@ -2869,6 +3044,7 @@
+     postToParent({
+       type: PREFIX + 'multi-target-added',
+       key: key,
++      draftPosition: draftPosition(el, selector, anchor),
+       label: label,
+       text: text,
+       anchor: anchor || undefined
+@@ -2961,8 +3137,10 @@
      // drafts (comment -> quick label) leaves a stale arm and the bridge
      // accumulates pins the saved annotation will not carry.
      multiSelectArmed = false;
 +    pickingNextTarget = false;
      pendingPinEl = el;
-     pendingPinAnchor = buildElementAnchor(el);
+-    pendingPinAnchor = buildElementAnchor(el);
++    var selector = buildAnchorSelector(el);
++    pendingPinAnchor = buildElementAnchor(el, selector);
      pendingPinKey = makeTargetKey();
-@@ -3040,13 +3182,18 @@
+     pendingPinLabel = pinpointHoverLabel(el);
+     // The user's selected point, normalized inside the element's rect. It
+@@ -2975,7 +3153,8 @@
+       anchor: pendingPinAnchor,
+       pinpoint: !!viaPinpoint,
+       targetKey: pendingPinKey,
+-      targetLabel: pendingPinLabel
++      targetLabel: pendingPinLabel,
++      draftPosition: draftPosition(el, selector, pendingPinAnchor)
+     };
+     // Pinned outline: stronger accent box that tracks the element until the
+     // composer resolves (create-mark or cancel-selection).
+@@ -3017,6 +3196,7 @@
+       pinpoint: !!viaPinpoint || undefined,
+       targetKey: pendingPinKey || undefined,
+       targetLabel: pendingPinLabel || undefined,
++      draftPosition: extras.draftPosition,
+       rect: { top: r.top, left: r.left, width: r.width, height: r.height } });
+     return true;
+   }
+@@ -3040,13 +3220,18 @@
      // in/out of the SAME draft comment instead of replacing the selection.
      // Unarmed drafts (modes the parent does not mirror, e.g. quickLabel)
      // treat shift-click exactly like a plain click.
@@ -493,7 +604,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
        return;
      }
      // Click what the hover box shows: the currently hovered element is the
-@@ -3078,6 +3225,12 @@
+@@ -3078,6 +3263,12 @@
    }
    document.addEventListener('keydown', function(e) {
      if (e.key !== 'Escape' || vimEnabled) return;
@@ -509,7 +620,28 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
 diff --git a/components/html-viewer/useHtmlAnnotation.ts b/components/html-viewer/useHtmlAnnotation.ts
 --- a/components/html-viewer/useHtmlAnnotation.ts
 +++ b/components/html-viewer/useHtmlAnnotation.ts
-@@ -129,6 +129,13 @@
+@@ -39,17 +39,20 @@
+   targetKey?: string;
+   /** Semantic label from the pinpoint hover cascade (chips + export). */
+   targetLabel?: string;
++  draftPosition?: string;
+ }
+
+ /** One draft target in an in-flight multi-select comment. Index 0 is primary. */
+ export interface HtmlDraftTarget {
+   key: string;
++  draftPosition?: string;
+   label?: string;
+   text: string;
+   anchor: HtmlElementAnchor | null;
+ }
+
+ interface BridgeMultiTargetAddedMessage {
++  draftPosition?: string;
+   type: `${typeof PREFIX}multi-target-added`;
+   key: string;
+   label?: string;
+@@ -129,6 +132,13 @@
     *  empty on recovery. Delivered in readOnly mode too: view-only surfaces
     *  are exactly where silently missing markers would go unnoticed. */
    onUnanchoredChange?: (ids: string[]) => void;
@@ -523,7 +655,36 @@ diff --git a/components/html-viewer/useHtmlAnnotation.ts b/components/html-viewe
  }
 
  function postToIframe(
-@@ -365,6 +372,7 @@
+@@ -234,6 +244,12 @@
+   return { selector, tagName, text, ...(point ? { point } : {}) };
+ }
+
++function parseDraftPosition(value: unknown): string | undefined {
++  return typeof value === "string" && value.length > 0 && value.length <= MAX_ANCHOR_SELECTOR_LENGTH
++    ? value
++    : undefined;
++}
++
+ function parseTargetKey(value: unknown): string | null {
+   return typeof value === "string" && value.length > 0 && value.length <= MAX_TARGET_KEY_LENGTH
+     ? value
+@@ -280,6 +296,7 @@
+         pinpoint: value.pinpoint === true,
+         targetKey: parseTargetKey(value.targetKey) ?? undefined,
+         targetLabel: parseTargetLabel(value.targetLabel),
++        draftPosition: parseDraftPosition(value.draftPosition),
+       };
+     }
+     case `${PREFIX}multi-target-added`: {
+@@ -289,6 +306,7 @@
+         type: value.type,
+         key,
+         label: parseTargetLabel(value.label),
++        draftPosition: parseDraftPosition(value.draftPosition),
+         text: capSelectionText(value.text),
+         anchor: parseHtmlElementAnchor(value.anchor) ?? undefined,
+       };
+@@ -365,6 +383,7 @@
    onPageChange,
    onBridgePointer,
    onUnanchoredChange,
@@ -531,7 +692,7 @@ diff --git a/components/html-viewer/useHtmlAnnotation.ts b/components/html-viewe
  }: UseHtmlAnnotationOptions): Omit<
    UseAnnotationHighlighterReturn,
    "highlighterRef" | "highlightRange" | "highlightMathElement"
-@@ -377,6 +385,7 @@
+@@ -377,6 +396,7 @@
    flashDraftTarget: (key: string) => void;
    /** Bumped after every target add/remove so the composer can refocus its textarea. */
    composerFocusToken: number;
@@ -539,7 +700,7 @@ diff --git a/components/html-viewer/useHtmlAnnotation.ts b/components/html-viewe
  } {
    const [toolbarState, setToolbarState] = useState<ToolbarState | null>(null);
    const [commentPopover, setCommentPopover] = useState<CommentPopoverState | null>(null);
-@@ -388,6 +397,16 @@
+@@ -388,6 +408,16 @@
    // Element anchor for the pending pinpoint selection — committed onto the
    // annotation so restoration can resolve the exact element again.
    const pendingAnchorRef = useRef<HtmlElementAnchor | null>(null);
@@ -556,7 +717,7 @@ diff --git a/components/html-viewer/useHtmlAnnotation.ts b/components/html-viewe
    const draftTargetsRef = useRef<HtmlDraftTarget[]>(draftTargets);
    draftTargetsRef.current = draftTargets;
    const onBridgePointerRef = useRef(onBridgePointer);
-@@ -526,6 +545,7 @@
+@@ -526,6 +556,7 @@
        }
 
        if (type === `${PREFIX}selection`) {
@@ -564,7 +725,23 @@ diff --git a/components/html-viewer/useHtmlAnnotation.ts b/components/html-viewe
          pendingTextRef.current = message.text;
          pendingAnchorRef.current = message.anchor ?? null;
          setDraftTargets([]); // a new selection always starts a fresh draft
-@@ -941,5 +961,6 @@
+@@ -570,6 +601,7 @@
+               {
+                 key: message.targetKey,
+                 label: message.targetLabel,
++                draftPosition: message.draftPosition,
+                 text: message.text,
+                 anchor: message.anchor ?? null,
+               },
+@@ -604,6 +636,7 @@
+             {
+               key: message.key,
+               label: message.label,
++              draftPosition: message.draftPosition,
+               text: message.text,
+               anchor: message.anchor ?? null,
+             },
+@@ -941,5 +974,6 @@
      removeDraftTarget,
      flashDraftTarget,
      composerFocusToken,

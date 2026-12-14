@@ -70,6 +70,7 @@ export interface HtmlDraft {
   anchor: HtmlElementAnchor | null;
   targets: {
     key: string;
+    draftPosition?: string;
     text: string;
     label?: string;
     anchor: HtmlElementAnchor | null;
