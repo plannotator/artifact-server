@@ -1836,8 +1836,9 @@
               <div class="feature-copy">
                 <p>
                   HTML opens as a website. Images, PDFs, audio, and video use the browser's normal
-                  controls. Text, JSON, Markdown, and source files open as plain text in the first
-                  release. ZIP archives and unknown file types download. Audio and video support
+                  controls. Text, JSON, and source files open as plain text in the first release.
+                  Markdown keeps its original bytes and also has a formatted preview in Review (see
+                  below). ZIP archives and unknown file types download. Audio and video support
                   byte-range requests so seeking works.
                 </p>
                 <p>
@@ -1849,9 +1850,42 @@
                 </p>
                 <p class="feature-note">
                   The first release does not convert media, generate thumbnails, extract ZIP files,
-                  render Markdown, highlight source code, or ship a custom PDF viewer. Supporting
-                  these file types adds routing, media-type, range-request, and download tests—not a
-                  separate processing service.
+                  convert documents on the server, highlight standalone source files, or ship a
+                  custom PDF viewer. Supporting these file types adds routing, media-type,
+                  range-request, and download tests—not a separate processing service.
+                </p>
+              </div>
+            </article>
+            <article class="feature-row" id="markdown-preview">
+              <h3>Read Markdown as a document</h3>
+              <div class="feature-copy">
+                <p>
+                  A file declared as <code>text/markdown</code> opens in Review with two views of the
+                  same immutable file. Preview shows the formatted document: headings, tables, task
+                  lists, links, images bundled in the same version, highlighted code, and Mermaid
+                  diagrams. Source shows the original text exactly. Download returns the original
+                  bytes. Review comments anchor to the rendered document, exactly as on an HTML page,
+                  and belong to that file and version. The declared media type chooses the viewer;
+                  Review never guesses Markdown from a file name or its contents.
+                </p>
+                <p>
+                  The browser renders the document when someone opens it. Nothing is converted,
+                  stored, or queued on the server, and the stored version never changes. The
+                  rendered document runs in the same opaque-origin review frame as an HTML
+                  artifact, so it cannot reach the application or its credentials. Authored HTML is
+                  shown as text, the finished document is sanitized, links can only open web or
+                  mail addresses in a new tab or another file of the same version, and images load
+                  only from that version. Mermaid runs in its own opaque frame that cannot load
+                  images, fonts, or any network resource; its output is sanitized before it joins
+                  the document.
+                </p>
+                <p class="feature-note">
+                  Review loads the Markdown renderer only when a Markdown file is shown, a code
+                  grammar only when a fence uses that language, and the diagram renderer only when
+                  the document contains a Mermaid diagram. Switching between Preview and Source, or
+                  between light and dark themes, does not render the document again. Preview covers
+                  files up to 1 MiB, 12 diagrams, and 128 highlighted code blocks; anything beyond
+                  those limits stays readable as Source or plain code.
                 </p>
               </div>
             </article>
@@ -3817,7 +3851,7 @@ artifact_delete</code></pre>
                 <li>A general-purpose Git service for arbitrary source-code repositories. Optional Git handoff exists only for Artifact Server artifacts.</li>
                 <li>Installing packages or turning source code into a finished application.</li>
                 <li>Code inside an artifact that must run on the server.</li>
-                <li>Media conversion, thumbnails, ZIP extraction, Markdown rendering, source-code highlighting, custom PDF viewing, or specialized binary comparisons in the first release.</li>
+                <li>Media conversion, thumbnails, ZIP extraction, server-side document or Markdown conversion, syntax highlighting for standalone source files, custom PDF viewing, or specialized binary comparisons in the first release. Review renders declared Markdown files in the browser (see <a href="#markdown-preview">Read Markdown as a document</a>).</li>
                 <li>Fetching arbitrary source URLs from the server.</li>
                 <li>Add-ons that run inside Artifact Server.</li>
                 <li>A separate Artifact Server-managed member list for every project or artifact. Projects use installation membership. Plannotator may authorize a narrow delegated request before sending it.</li>

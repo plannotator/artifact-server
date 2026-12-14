@@ -4,11 +4,13 @@ import {
   type ViewerHandle,
 } from "@plannotator/ui/components/html-viewer";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { z } from "zod";
 
 import { withBaseHref } from "./base-href.ts";
 import {
   hostMessageSchema,
   reviewAnchorFrom,
+  reviewLinkSchema,
   reviewProtocolVersion,
   type FrameMessage,
   type ReviewAnnotation,
@@ -21,9 +23,17 @@ interface ReviewSession {
   readonly annotations: Annotation[];
   readonly entryPath: string;
   readonly html: string;
+  readonly linkRelay: boolean;
   readonly readOnly: boolean;
   readonly supportsAnnotateMode: boolean;
 }
+
+/** The click a generated Markdown document reports from its opaque sandbox. */
+const documentLinkSchema = z.object({
+  kind: z.enum(["external", "path"]),
+  target: z.string(),
+  type: z.literal("as-markdown-link"),
+}).strict();
 
 /** Project one host thread into the record the viewer paints and numbers. */
 function toAnnotation(review: ReviewAnnotation): Annotation {
@@ -52,6 +62,7 @@ function sessionFrom(init: ReviewInit): ReviewSession {
     annotations: init.annotations.map(toAnnotation),
     entryPath: init.entryPath,
     html: withBaseHref(init.html, init.baseHref),
+    linkRelay: init.linkRelay ?? false,
     readOnly: init.readOnly,
     supportsAnnotateMode: init.annotateModeActive !== undefined,
   };
@@ -129,6 +140,29 @@ export function ReviewFrame(): React.ReactNode {
       window.removeEventListener("message", onMessage);
     };
   }, [send]);
+
+  // Only a generated Markdown document carries the link relay script. Any
+  // other document's messages are ignored, and every relayed link is
+  // revalidated here and again by the host before it is opened or selected.
+  const linkRelay = session?.linkRelay ?? false;
+  useEffect(() => {
+    if (!linkRelay) return undefined;
+    const onMessage = (event: MessageEvent<unknown>): void => {
+      if (event.origin !== "null") return;
+      const fromViewer = Array.from(document.querySelectorAll("iframe"))
+        .some((frame) => frame.contentWindow === event.source);
+      if (!fromViewer) return;
+      const parsed = documentLinkSchema.safeParse(event.data);
+      if (!parsed.success) return;
+      const link = reviewLinkSchema.safeParse(parsed.data.kind === "external"
+        ? {href: parsed.data.target, kind: "external"}
+        : {kind: "path", path: parsed.data.target});
+      if (!link.success) return;
+      send({link: link.data, type: "as-review-open-link", v: reviewProtocolVersion});
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [linkRelay, send]);
 
   // The viewer paints marks for its initial prop set when the bridge reports
   // ready; every later arrival or removal is reconciled by id so a replaced

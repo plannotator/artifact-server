@@ -4008,3 +4008,117 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
   color: var(--as-muted);
   line-height: 1.4;
 }
+
+/*
+ * Markdown entries: a Preview / Source tab strip over two stacked panels.
+ * Both panels keep their layout while hidden, so switching views is a
+ * visibility change with no reflow, reload, or shift of the surrounding UI.
+ */
+.as-markdown-preview {
+  background: var(--as-surface);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+
+.as-markdown-preview__toolbar {
+  align-items: flex-end;
+  border-bottom: 1px solid var(--as-border);
+  display: flex;
+  gap: 0.75rem;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 0.3rem 0.75rem 0;
+}
+
+.as-markdown-preview__tabs .as-tab {
+  color: var(--as-subtle);
+  font: inherit;
+  font-size: 0.78rem;
+  min-height: 2.1rem;
+}
+
+.as-markdown-preview__tabs .as-tab:hover {
+  color: var(--as-text);
+}
+
+.as-markdown-preview__tabs .as-tab[data-active="true"] {
+  color: var(--as-text);
+}
+
+.as-markdown-preview__tabs .as-tab:focus-visible {
+  outline: 2px solid var(--as-iris);
+  outline-offset: -2px;
+}
+
+.as-markdown-preview__meta {
+  align-self: center;
+  color: var(--as-muted);
+  font-family: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
+  font-size: 0.7rem;
+  min-width: 0;
+  overflow: hidden;
+  padding-bottom: 0.3rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.as-markdown-preview__panels {
+  display: grid;
+  min-height: 0;
+}
+
+.as-markdown-preview__panel {
+  grid-area: 1 / 1;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+}
+
+.as-markdown-preview__panel[data-active="false"] {
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.as-markdown-preview__panel--source {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.as-markdown-preview__panel--source:focus-visible {
+  outline: 2px solid var(--as-iris);
+  outline-offset: -2px;
+}
+
+.as-markdown-source {
+  color: var(--as-text);
+  font-family: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
+  font-size: 0.82rem;
+  line-height: 1.7;
+  margin: 0;
+  max-width: 100ch;
+  overflow-wrap: anywhere;
+  padding: 1.5rem 1.75rem 4rem;
+  tab-size: 4;
+  white-space: pre-wrap;
+}
+
+/* Off-screen blocks of a long source skip layout until they scroll near. */
+.as-markdown-source__chunk {
+  content-visibility: auto;
+  display: block;
+}
+
+.as-app[data-focus-mode="true"] .as-markdown-preview__toolbar {
+  padding-right: 1rem;
+  padding-top: 4.25rem;
+}
+
+.as-app[data-focus-mode="true"] .as-preview-panel__body[data-preview-kind="markdown"] {
+  background: var(--as-surface);
+}
+
+.as-artifact-frame[data-pending="true"] {
+  visibility: hidden;
+}
