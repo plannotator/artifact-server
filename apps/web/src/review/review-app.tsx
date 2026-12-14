@@ -1,7 +1,6 @@
 import {
   type MouseEvent as ReactMouseEvent,
   useCallback,
-  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -20,7 +19,6 @@ import {
   Edit02Icon,
   ExternalLinkIcon,
   File01Icon,
-  FilterIcon,
   FullScreenIcon,
   MoreHorizontalIcon,
   GithubIcon,
@@ -33,7 +31,6 @@ import {
   Moon02Icon,
   PanelRightIcon,
   RefreshIcon,
-  Search01Icon,
   SecurityLockIcon,
   Settings02Icon,
   Sun03Icon,
@@ -52,15 +49,13 @@ import {
   ApiError,
   type AccessContext,
   type ArtifactDetails,
-  type ArtifactPage,
   type ArtifactVersion,
   type Project,
   type ReviewMode,
   type Session,
 } from "@/api/client";
-import {
-  formatTimestamp,
-} from "@/lib/presentation";
+import {CatalogBrowser, InlineState} from "./review-catalog.tsx";
+import {useArtifactCatalog} from "./use-artifact-catalog.ts";
 import artifactServerAnimationUrl from "./assets/artifact-server.svg";
 import {ArtifactMark} from "./artifact-mark.tsx";
 import {
@@ -85,10 +80,6 @@ import {useWebmcp, type WebmcpBindings} from "./webmcp.tsx";
 
 type ReviewTheme = "dawn" | "moon";
 type InspectorTab = "comments" | "details" | "files" | "history";
-type ArtifactListLoadResult = "failed" | "loaded" | "skipped";
-type CatalogCommentFilter = "all" | "with" | "without";
-type CatalogRefreshState = "complete" | "idle" | "loading";
-type CatalogSort = "comments" | "newest";
 const wideScreen = window.matchMedia("(min-width: 1360px)");
 const phoneScreen = window.matchMedia("(max-width: 720px)");
 
@@ -97,12 +88,10 @@ function subscribeToWidth(update: () => void): () => void {
   return () => wideScreen.removeEventListener("change", update);
 }
 
-const catalogDate = new Intl.DateTimeFormat(undefined, {day: "numeric", month: "short"});
 const catalogMinimumWidth = 240;
 const catalogMaximumWidth = 520;
 const inspectorMinimumWidth = 240;
 const inspectorMaximumWidth = 480;
-const catalogRefreshConfirmationMilliseconds = 1_600;
 const markdownSourceAnnotationLabel = "Comments are paused while Source is shown. Switch to Preview to comment.";
 
 function reviewShortcutBlocked(event: KeyboardEvent): boolean {
@@ -152,143 +141,6 @@ interface ReviewLocation {
   readonly projectId: string | null;
   readonly versionId: string | null;
   readonly view: "focus" | null;
-}
-
-function CatalogFilters({
-  commentFilter,
-  knownTags,
-  onCommentFilterChange,
-  onTagFiltersChange,
-  tagFilters,
-}: {
-  readonly commentFilter: CatalogCommentFilter;
-  readonly knownTags: readonly string[];
-  readonly onCommentFilterChange: (filter: CatalogCommentFilter) => void;
-  readonly onTagFiltersChange: (tags: readonly string[]) => void;
-  readonly tagFilters: readonly string[];
-}) {
-  const activeFilterCount = Number(commentFilter !== "all") + tagFilters.length;
-  let triggerLabel = "All artifacts";
-  if (commentFilter === "all" && tagFilters.length === 1) {
-    triggerLabel = tagFilters[0] ?? "1 tag";
-  } else if (commentFilter === "all" && tagFilters.length > 1) {
-    triggerLabel = `${tagFilters.length} tags`;
-  } else if (commentFilter === "with" && tagFilters.length === 0) {
-    triggerLabel = "With comments";
-  } else if (commentFilter === "without" && tagFilters.length === 0) {
-    triggerLabel = "No comments";
-  } else if (activeFilterCount > 0) {
-    triggerLabel = `${activeFilterCount} filters`;
-  }
-  const tags = [...new Set([...knownTags, ...tagFilters])].toSorted();
-  const toggleTag = (tag: string): void => {
-    onTagFiltersChange(
-      tagFilters.includes(tag)
-        ? tagFilters.filter((selected) => selected !== tag)
-        : [...tagFilters, tag].toSorted(),
-    );
-  };
-
-  return (
-    <Popover.Root>
-      <Popover.Trigger
-        render={(
-          <button
-            aria-label={`Filter artifacts. ${activeFilterCount === 0 ? "No filters applied" : `${activeFilterCount} applied`}.`}
-            className="as-catalog-filter-trigger"
-            title={triggerLabel}
-            type="button"
-          />
-        )}
-      >
-        <HugeiconsIcon aria-hidden="true" icon={FilterIcon} strokeWidth={1.8} />
-        <span>Filters</span>
-        {activeFilterCount === 0 ? null : (
-          <span aria-hidden="true" className="as-catalog-filter-trigger__count">
-            {activeFilterCount}
-          </span>
-        )}
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Positioner
-          align="start"
-          className="as-catalog-filter-positioner"
-          sideOffset={6}
-        >
-          <Popover.Popup aria-label="Filter artifacts" className="as-catalog-filter-popover">
-            {activeFilterCount === 0 ? null : (
-              <div className="as-catalog-filter-popover__actions">
-                <button
-                  className="as-catalog-filter-popover__clear"
-                  onClick={() => {
-                    onCommentFilterChange("all");
-                    onTagFiltersChange([]);
-                  }}
-                  type="button"
-                >
-                  Clear filters
-                </button>
-              </div>
-            )}
-            <fieldset>
-              <legend>Comments</legend>
-              {([
-                ["all", "All artifacts"],
-                ["with", "With comments"],
-                ["without", "No comments"],
-              ] as const).map(([value, label]) => (
-                <label className="as-catalog-filter-option" data-selected={commentFilter === value} key={value}>
-                  <input
-                    checked={commentFilter === value}
-                    name="catalog-comment-filter"
-                    onChange={() => onCommentFilterChange(value)}
-                    type="radio"
-                    value={value}
-                  />
-                  <span>{label}</span>
-                  {commentFilter === value ? (
-                    <HugeiconsIcon aria-hidden="true" icon={Tick02Icon} strokeWidth={2} />
-                  ) : null}
-                </label>
-              ))}
-            </fieldset>
-            <fieldset>
-              <legend>Tags</legend>
-              <button
-                aria-pressed={tagFilters.length === 0}
-                className="as-catalog-filter-option"
-                data-selected={tagFilters.length === 0}
-                onClick={() => onTagFiltersChange([])}
-                type="button"
-              >
-                <span>Any tag</span>
-                {tagFilters.length === 0 ? (
-                  <HugeiconsIcon aria-hidden="true" icon={Tick02Icon} strokeWidth={2} />
-                ) : null}
-              </button>
-              {tags.length === 0 ? (
-                <p className="as-catalog-filter-popover__empty">No tags in the loaded catalog.</p>
-              ) : tags.map((tag) => (
-                <label className="as-catalog-filter-option" data-selected={tagFilters.includes(tag)} key={tag}>
-                  <input
-                    checked={tagFilters.includes(tag)}
-                    name="catalog-tag-filter"
-                    onChange={() => toggleTag(tag)}
-                    type="checkbox"
-                    value={tag}
-                  />
-                  <span>{tag}</span>
-                  {tagFilters.includes(tag) ? (
-                    <HugeiconsIcon aria-hidden="true" icon={Tick02Icon} strokeWidth={2} />
-                  ) : null}
-                </label>
-              ))}
-            </fieldset>
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
-  );
 }
 
 function ReviewKeyboardShortcuts() {
@@ -503,6 +355,17 @@ export function ReviewApp() {
     );
   }
 
+  const requested = readReviewLocation().projectId;
+  if (requested !== null && !projects.some((project) => project.id === requested)) {
+    return (
+      <ReviewGate
+        action={<a className="as-button as-button--primary" href="/review/settings/projects">View projects</a>}
+        description="This project does not exist or you no longer have access to it."
+        title="Project unavailable"
+      />
+    );
+  }
+
   return (
     <ArtifactReview
       onCreateProject={createProject}
@@ -533,8 +396,6 @@ function ArtifactReview({
     ?? projects[0]?.id
     ?? "";
   const [projectId, setProjectId] = useState(initialProjectId);
-  const [items, setItems] = useState<ArtifactPage["artifacts"]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(
     initialLocation.artifactId,
   );
@@ -546,17 +407,6 @@ function ArtifactReview({
   );
   const [modeOverride, setModeOverride] = useState(initialLocation.mode);
   const [reviewModeRestoration, setReviewModeRestoration] = useState(0);
-  const [query, setQuery] = useState("");
-  const searchQuery = useDeferredValue(query.trim());
-  const [catalogCommentFilter, setCatalogCommentFilter] = useState<CatalogCommentFilter>("all");
-  const [catalogTagFilters, setCatalogTagFilters] = useState<readonly string[]>([]);
-  const [catalogKnownTags, setCatalogKnownTags] = useState<readonly string[]>([]);
-  const [catalogSort, setCatalogSort] = useState<CatalogSort>("newest");
-  const [listLoading, setListLoading] = useState(true);
-  const [listError, setListError] = useState<Error | null>(null);
-  const [catalogRefreshState, setCatalogRefreshState] = useState<CatalogRefreshState>(
-    "idle",
-  );
   const [detailRecord, setDetails] = useState<ArtifactDetails | null>(null);
   const details = detailRecord?.artifact.id === selectedArtifactId
     && detailRecord.artifact.projectId === projectId ? detailRecord : null;
@@ -624,8 +474,6 @@ function ArtifactReview({
   const focusControlsRestoreRef = useRef<HTMLButtonElement>(null);
   const previewPanelRef = useRef<HTMLElement>(null);
   const commentsInspectorRef = useRef<ReviewCommentsInspectorHandle>(null);
-  const catalogRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const catalogRequestGenerationRef = useRef(0);
   const wide = useSyncExternalStore(subscribeToWidth, () => wideScreen.matches);
   const catalogResize = useReviewResizablePanel({
     defaultWidth: wide ? 260 : 248,
@@ -652,17 +500,14 @@ function ArtifactReview({
     setSelectedVersionId(versionId);
     setSelectedPath(null);
   }, []);
-  const incrementCommentTotal = useCallback((artifactId: string) => {
-    setItems((current) => current.map((item) => item.artifact.id === artifactId
-      ? {...item, commentCount: item.commentCount + 1}
-      : item));
-  }, []);
+  const catalog = useArtifactCatalog(projectId, details, setSelectedArtifactId);
+  const {changeProject: changeCatalogProject, items: catalogItems, refreshState: catalogRefreshState} = catalog;
   const activePath = selectedPath ?? selectedVersion?.manifest.entryPath ?? null;
   const editor = useSelectionEditor(
     session.principal.id, selectedArtifactId, selectedVersionId, activePath,
   );
   const comments = useReviewComments({
-    onCreated: incrementCommentTotal,
+    onCreated: catalog.incrementCommentTotal,
     activePath,
     artifactId: selectedArtifactId,
     openPath: (path) => selectManifestPath(path),
@@ -670,12 +515,6 @@ function ArtifactReview({
     projectId,
     versionId: selectedVersionId,
   });
-  useEffect(() => {
-    if (details === null || details.artifact.tags.length === 0) return;
-    setCatalogKnownTags((current) => [
-      ...new Set([...current, ...details.artifact.tags]),
-    ].toSorted());
-  }, [details]);
   const openCommentCount = comments.threads.filter(
     (thread) => thread.state === "open",
   ).length;
@@ -717,109 +556,14 @@ function ArtifactReview({
   useWebmcp(webmcpRef);
 
   const selectedProject = projects.find((project) => project.id === projectId) ?? null;
-  const catalogItems = useMemo(() => {
-    if (
-      details === null
-      || searchQuery !== ""
-      || catalogCommentFilter !== "all"
-      || catalogTagFilters.length > 0
-      || items.some(({artifact}) => artifact.id === details.artifact.id)
-    ) return items;
-    return [{
-      artifact: details.artifact,
-      commentCount: null,
-      links: details.links,
-      versionCount: versions.length,
-    }, ...items];
-  }, [
-    catalogCommentFilter,
-    catalogTagFilters.length,
-    details,
-    items,
-    searchQuery,
-    versions.length,
-  ]);
   const selectedIndex = catalogItems.findIndex(
     ({artifact}) => artifact.id === selectedArtifactId,
   );
   const selectedItem = selectedIndex < 0 ? null : catalogItems[selectedIndex] ?? null;
-  const loadArtifacts = useCallback(async (
-    cursor: string | null,
-    replace: boolean,
-  ): Promise<ArtifactListLoadResult> => {
-    if (projectId === "") return "skipped";
-    const requestGeneration = ++catalogRequestGenerationRef.current;
-    setListLoading(true);
-    setListError(null);
-    try {
-      const page = await api.artifacts(projectId, cursor, catalogTagFilters, searchQuery, {
-        comments: catalogCommentFilter,
-        sort: catalogSort,
-      });
-      if (requestGeneration !== catalogRequestGenerationRef.current) return "skipped";
-      setCatalogKnownTags((current) => {
-        const next = new Set(current);
-        for (const {artifact} of page.artifacts) {
-          for (const tag of artifact.tags) next.add(tag);
-        }
-        return [...next].toSorted();
-      });
-      setItems((current) => replace ? page.artifacts : [...current, ...page.artifacts]);
-      setNextCursor(page.nextCursor);
-      if (replace) {
-        setSelectedArtifactId((current) => {
-          return current ?? page.artifacts[0]?.artifact.id ?? null;
-        });
-      }
-      return "loaded";
-    } catch (caught) {
-      if (requestGeneration === catalogRequestGenerationRef.current) {
-        setListError(
-          caught instanceof Error ? caught : new Error("Artifact list failed."),
-        );
-      }
-      return "failed";
-    } finally {
-      if (requestGeneration === catalogRequestGenerationRef.current) {
-        setListLoading(false);
-      }
-    }
-  }, [catalogCommentFilter, catalogSort, catalogTagFilters, projectId, searchQuery]);
-
-  const refreshArtifacts = useCallback(async (): Promise<void> => {
-    if (listLoading) return;
-    if (catalogRefreshTimerRef.current !== null) {
-      clearTimeout(catalogRefreshTimerRef.current);
-      catalogRefreshTimerRef.current = null;
-    }
-    setCatalogRefreshState("loading");
-    const result = await loadArtifacts(null, true);
-    if (result !== "loaded") {
-      setCatalogRefreshState("idle");
-      return;
-    }
-    setCatalogRefreshState("complete");
-    catalogRefreshTimerRef.current = setTimeout(() => {
-      catalogRefreshTimerRef.current = null;
-      setCatalogRefreshState("idle");
-    }, catalogRefreshConfirmationMilliseconds);
-  }, [listLoading, loadArtifacts]);
-
-  useEffect(() => () => {
-    if (catalogRefreshTimerRef.current !== null) {
-      clearTimeout(catalogRefreshTimerRef.current);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (catalogRefreshTimerRef.current !== null) {
-      clearTimeout(catalogRefreshTimerRef.current);
-      catalogRefreshTimerRef.current = null;
-    }
-    setCatalogRefreshState("idle");
-    setItems([]);
-    void loadArtifacts(null, true);
-  }, [loadArtifacts]);
+  const [detailAttempt, setDetailAttempt] = useState(0);
+  const outsideResults = details !== null && selectedIndex < 0
+    && !catalog.loading && catalog.error === null;
+  const filteredOut = outsideResults && catalog.constrained && catalog.nextCursor === null;
 
   useEffect(() => {
     if (selectedArtifactId === null || projectId === "") {
@@ -860,7 +604,7 @@ function ArtifactReview({
     return () => {
       current = false;
     };
-  }, [projectId, selectedArtifactId]);
+  }, [detailAttempt, projectId, selectedArtifactId]);
 
   const activeArtifact = useRef(selectedArtifactId);
   useEffect(() => {
@@ -938,8 +682,7 @@ function ArtifactReview({
     const restoreLocation = (): void => {
       const restored = readReviewLocation();
       if (restored.projectId !== null) {
-        setCatalogKnownTags([]);
-        setCatalogTagFilters([]);
+        if (restored.projectId !== projectId) changeCatalogProject();
         setProjectId(restored.projectId);
       }
       setSelectedArtifactId(restored.artifactId);
@@ -951,7 +694,7 @@ function ArtifactReview({
     };
     window.addEventListener("popstate", restoreLocation);
     return () => window.removeEventListener("popstate", restoreLocation);
-  }, []);
+  }, [changeCatalogProject, projectId]);
 
   const openRawArtifact = async (): Promise<void> => {
     if (selectedArtifactId === null || selectedVersionId === null) return;
@@ -1012,7 +755,10 @@ function ArtifactReview({
   const canToggleMode = (previewKind === "html" || previewKind === "markdown") && canComment;
   const download = reviewDownload(selectedVersion);
   const selectArtifact = useCallback((artifactId: string, versionId?: string): void => {
-    if (phoneScreen.matches) setCatalogOpen(false);
+    if (phoneScreen.matches) {
+      setCatalogOpen(false);
+      previewPanelRef.current?.focus({preventScroll: true});
+    }
     setDetailError(null);
     setSelectedArtifactId(artifactId);
     setSelectedVersionId(versionId ?? null);
@@ -1020,8 +766,7 @@ function ArtifactReview({
   }, []);
   const selectProject = (nextProjectId: string): void => {
     if (nextProjectId !== projectId) {
-      setCatalogKnownTags([]);
-      setCatalogTagFilters([]);
+      changeCatalogProject();
       setSelectedArtifactId(null);
       setSelectedVersionId(null);
       setSelectedPath(null);
@@ -1052,13 +797,10 @@ function ArtifactReview({
     updateArtifact(changed.artifact);
   };
   const updateArtifact = (artifact: ArtifactDetails["artifact"]): void => {
-    setCatalogKnownTags((current) => [...new Set([...current, ...artifact.tags])].toSorted());
     setDetails((current) => current?.artifact.id === artifact.id
       ? {...current, artifact}
       : current);
-    setItems((current) => current.map((item) => item.artifact.id === artifact.id
-      ? {...item, artifact}
-      : item));
+    catalog.replaceArtifact(artifact);
   };
   const refreshRelease = async (): Promise<void> => {
     if (selectedArtifactId === null) return;
@@ -1200,13 +942,13 @@ function ArtifactReview({
         details.artifact.currentVersionId,
         crypto.randomUUID(),
       );
-      setItems((current) => current.filter(({artifact}) => artifact.id !== details.artifact.id));
+      if (activeArtifact.current !== selectedArtifactId) return true;
+      catalog.removeArtifact(details.artifact.id);
       setSelectedArtifactId(null);
       setSelectedVersionId(null);
       setSelectedPath(null);
       setDetails(null);
       setVersions([]);
-      void loadArtifacts(null, true);
       return true;
     } catch (caught) {
       setDetailError(caught instanceof Error ? caught : new Error("Artifact deletion failed."));
@@ -1538,123 +1280,17 @@ function ArtifactReview({
           </div>
         </header>
 
-        <div className="as-catalog__tools">
-          <div className="as-search-group">
-            <label className="as-search">
-              <span className="as-visually-hidden">Search artifacts</span>
-              <HugeiconsIcon aria-hidden="true" icon={Search01Icon} strokeWidth={1.8} />
-              <input
-                onChange={(event) => setQuery(event.currentTarget.value)}
-                placeholder="Search artifacts…"
-                type="search"
-                value={query}
-              />
-              {query === "" ? null : (
-                <button aria-label="Clear search" onClick={() => setQuery("")} type="button">
-                  <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.8} />
-                </button>
-              )}
-            </label>
-            <div className="as-catalog-query-controls">
-              <CatalogFilters
-                commentFilter={catalogCommentFilter}
-                knownTags={catalogKnownTags}
-                onCommentFilterChange={setCatalogCommentFilter}
-                onTagFiltersChange={setCatalogTagFilters}
-                tagFilters={catalogTagFilters}
-              />
-              <label>
-                <span className="as-visually-hidden">Sort artifacts</span>
-                <select
-                  aria-label="Sort artifacts"
-                  onChange={(event) => {
-                    const value = event.currentTarget.value;
-                    if (value === "comments" || value === "newest") setCatalogSort(value);
-                  }}
-                  value={catalogSort}
-                >
-                  <option value="newest">Newest first</option>
-                  <option value="comments">Most comments</option>
-                </select>
-              </label>
-            </div>
-          </div>
-        </div>
-
-        <div className="as-catalog__list">
-          {listError === null ? null : (
-            <InlineState description={listError.message} title="Catalog unavailable" tone="error" />
-          )}
-          {listLoading && items.length === 0 ? (
-            <InlineState description="Reading this project." title="Loading artifacts" />
-          ) : null}
-          {!listLoading && listError === null && catalogItems.length === 0 ? (
-            <InlineState
-              description={
-                query !== "" || catalogCommentFilter !== "all" || catalogTagFilters.length > 0
-                  ? "Try clearing a filter or using a wider search."
-                  : "Publish from the CLI to populate this project."
-              }
-              title={
-                query !== "" || catalogCommentFilter !== "all" || catalogTagFilters.length > 0
-                  ? "No matching artifacts"
-                  : "No artifacts yet"
-              }
-            />
-          ) : null}
-          {catalogItems.map(({artifact, commentCount, versionCount}) => {
-            const isPublic = artifact.accessSetting === "public_link";
-            const access = isPublic ? "Public link" : "Private";
-            const versionLabel = `${versionCount} version${versionCount === 1 ? "" : "s"}`;
-            const discussionLabel = commentCount === null
-              ? "Comment total unavailable"
-              : `${commentCount} comment${commentCount === 1 ? "" : "s"} across versions`;
-            return (
-              <button
-                aria-current={artifact.id === selectedArtifactId ? "true" : undefined}
-                aria-label={`${artifact.name} · ${access} · ${versionLabel} · ${discussionLabel}`}
-                className="as-artifact-card"
-                data-selected={artifact.id === selectedArtifactId}
-                key={artifact.id}
-                onClick={() => selectArtifact(artifact.id, artifact.currentVersionId)}
-                title={artifact.name}
-                type="button"
-              >
-                <span className="as-artifact-card__title-row">
-                  <strong>{artifact.name}</strong>
-                  <span title={access}>
-                    <HugeiconsIcon aria-hidden="true" icon={isPublic ? Globe02Icon : SecurityLockIcon} size={15} strokeWidth={1.8} />
-                  </span>
-                </span>
-                <span className="as-artifact-card__meta">
-                  <span className="as-artifact-card__history">
-                    <time dateTime={artifact.createdAt} title={formatTimestamp(artifact.createdAt)}>
-                      {catalogDate.format(new Date(artifact.createdAt))}
-                    </time>
-                    <span aria-hidden="true">·</span>
-                    <span>{versionLabel}</span>
-                  </span>
-                  {commentCount === 0 ? null : (
-                    <span className="as-artifact-card__counts" title={discussionLabel}>
-                      <HugeiconsIcon aria-hidden="true" icon={Comment01Icon} size={14} strokeWidth={1.8} />
-                      {commentCount ?? "–"}
-                    </span>
-                  )}
-                </span>
-              </button>
-            );
-          })}
-          {nextCursor === null ? null : (
-            <button
-              className="as-button as-catalog__more"
-              disabled={listLoading}
-              onClick={() => void loadArtifacts(nextCursor, false)}
-              type="button"
-            >
-              {listLoading ? "Loading…" : "Load more"}
-            </button>
-          )}
-        </div>
+        <CatalogBrowser
+          catalog={catalog}
+          details={details}
+          onReveal={() => {
+            if (phoneScreen.matches) setCatalogOpen(false);
+            previewPanelRef.current?.focus({preventScroll: true});
+          }}
+          onSelect={selectArtifact}
+          selectedArtifactId={selectedArtifactId}
+          versionCount={versions.length}
+        />
 
         <footer className="as-app-footer as-catalog__footer">
           <button
@@ -1662,8 +1298,8 @@ function ArtifactReview({
             aria-label="Refresh artifacts published by agents, the CLI, or other sessions"
             className="as-catalog-refresh"
             data-state={catalogRefreshState}
-            disabled={listLoading}
-            onClick={() => void refreshArtifacts()}
+            disabled={catalog.loading}
+            onClick={() => void catalog.refresh()}
             title="Refresh artifacts published by agents, the CLI, or other sessions"
             type="button"
           >
@@ -2024,7 +1660,7 @@ function ArtifactReview({
           </header>
 
           <div className="as-preview-panel__body" data-preview-kind={previewKind}>
-            {detailError === null ? null : (
+            {detailError === null || selectedVersion === null ? null : (
               <div className="as-preview-error" role="alert">{detailError.message}</div>
             )}
             {selectedArtifactId === null ? (
@@ -2033,7 +1669,29 @@ function ArtifactReview({
               <PreviewWelcome description="Loading artifact metadata and immutable history." title="Reading artifact" />
             ) : detailError !== null && selectedVersion === null ? (
               <PreviewWelcome
-                description="The project, artifact, or version named by this Review URL is unavailable."
+                action={detailError instanceof ApiError && [403, 404, 410].includes(detailError.status) ? (
+                  <button
+                    className="as-button as-button--primary"
+                    onClick={() => {
+                      if (focusMode) exitFocusMode();
+                      setInspectorOpen(false);
+                      setCatalogOpen(true);
+                      window.requestAnimationFrame(() => catalog.searchInput.current?.focus());
+                    }}
+                    type="button"
+                  >
+                    Choose another artifact
+                  </button>
+                ) : (
+                  <button
+                    className="as-button as-button--primary"
+                    onClick={() => setDetailAttempt((current) => current + 1)}
+                    type="button"
+                  >
+                    Retry
+                  </button>
+                )}
+                description={detailError.message}
                 title="Review target unavailable"
               />
             ) : (
@@ -2116,11 +1774,23 @@ function ArtifactReview({
               >
                 <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={1.8} />
               </IconButton>
-              <span className="as-tabular">
-                {selectedIndex < 0 ? "0" : selectedIndex + 1} / {catalogItems.length}
-              </span>
+              {filteredOut ? (
+                <button
+                  className="as-filtered-out"
+                  onClick={catalog.clearSearchAndFilters}
+                  title="Clear search and filters"
+                  type="button"
+                >
+                  Filtered out · Clear
+                </button>
+              ) : (
+                <span className="as-tabular">
+                  {outsideResults ? "Outside list" : selectedIndex < 0 ? "—"
+                    : `${selectedIndex + 1} / ${catalogItems.length}${catalog.nextCursor === null ? "" : "+"}`}
+                </span>
+              )}
               <IconButton
-                disabled={selectedIndex < 0 || selectedIndex >= catalogItems.length - 1}
+                disabled={selectedIndex >= catalogItems.length - 1 || filteredOut}
                 keyShortcuts="J ArrowDown"
                 label="Next artifact"
                 onClick={() => {
@@ -2368,35 +2038,20 @@ function IconButton({
 }
 
 function PreviewWelcome({
-  description = "Choose an artifact from the catalog to inspect its current immutable version.",
+  action,
+  description = "Choose an artifact from the catalog to view its current version.",
   title = "Select an artifact",
 }: {
+  readonly action?: React.ReactNode;
   readonly description?: string;
   readonly title?: string;
 }) {
   return (
     <div className="as-preview-welcome">
       <span aria-hidden="true"><HugeiconsIcon icon={Link01Icon} strokeWidth={1.4} /></span>
-      <p>Immutable artifact workspace</p>
       <h2>{title}</h2>
       <small>{description}</small>
-    </div>
-  );
-}
-
-function InlineState({
-  description,
-  title,
-  tone = "neutral",
-}: {
-  readonly description: string;
-  readonly title: string;
-  readonly tone?: "error" | "neutral";
-}) {
-  return (
-    <div className="as-inline-state" data-tone={tone} role="status">
-      <strong>{title}</strong>
-      <p>{description}</p>
+      {action}
     </div>
   );
 }
@@ -2413,8 +2068,7 @@ function ReviewGate({
   return (
     <main className="as-gate">
       <section>
-        <span aria-hidden="true" className="as-gate__mark">A</span>
-        <p>Artifact Server</p>
+        <p><ArtifactMark className="as-gate__mark" />Artifact Server</p>
         <h1>{title}</h1>
         <small>{description}</small>
         {action}
