@@ -180,7 +180,9 @@ The three access settings control reading:
 
 1. **Account required:** every admitted member of this standalone installation may read the artifact. This is the default.
 2. **Public link:** no account is required. Anyone who can reach the server and has the link may read it.
-3. **Restricted:** only the artifact's owner, the person who created it, and the installation's administrators can find, read, or manage it. Other members and service principals see it nowhere, and a direct request answers as if it did not exist. Only the owner or an administrator can switch an artifact to or from restricted, and the switch ends other people's open content sessions at once. See [decision 0035](decisions/0035-artifact-owner-and-restricted-access.md).
+3. **Restricted:** only the artifact's owner, the person who created it, and the installation's administrators can find, read, or manage it. Other members and service principals see it nowhere, and every request answers exactly as for an artifact that does not exist. Only the owner or an administrator can switch an artifact to or from restricted. The switch ends other people's open content sessions at once, and every later content read re-checks who holds the session. A restricted artifact never has a public link and is never copied to Git history; restricting one that was copied deletes the copy. When an owner is deactivated the artifact stays restricted, and an administrator can hand it to another active member. See [decision 0035](decisions/0035-artifact-owner-and-restricted-access.md).
+
+The installation is the trust boundary for every artifact except a restricted one, whose boundary is its owner and the administrators. Every artifact read passes one application-layer visibility gate, so a surface added later cannot show a restricted artifact by default.
 
 A public link removes sign-in. It does not open a firewall, create a tunnel, or put a private server on the internet. An administrator can disable public links for the installation.
 
