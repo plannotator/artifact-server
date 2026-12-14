@@ -9,5 +9,10 @@
     "html_handling": "none",
     "not_found_handling": "none",
     "run_worker_first": true
+  },
+  // Production serves the Worker over HTTPS. Forward local requests with the
+  // same scheme so browser-origin checks see the configured https origin.
+  "dev": {
+    "upstream_protocol": "https"
   }
 }

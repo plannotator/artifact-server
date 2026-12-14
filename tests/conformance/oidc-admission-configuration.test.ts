@@ -43,7 +43,7 @@ describe("OIDC automatic-admission configuration", () => {
     installation = null;
   });
 
-  test("AUTH-029: admission defaults off and an enabled policy normalizes its issuer and domains", async () => {
+  test("AUTH-037: admission defaults off and an enabled policy normalizes its issuer and domains", async () => {
     expect(await loadOidcConfiguration({})).toBeNull();
     const configurations = await Promise.all([
       loadOidcConfiguration(environment),
@@ -74,7 +74,7 @@ describe("OIDC automatic-admission configuration", () => {
   });
 
   test.each(["TRUE", "False", "1", "yes", " true", ""])(
-    "AUTH-029: rejects nonliteral auto-admission switch %j",
+    "AUTH-037: rejects nonliteral auto-admission switch %j",
     async (switchValue) => {
       await expect(loadOidcConfiguration({
         ...environment,
@@ -88,7 +88,7 @@ describe("OIDC automatic-admission configuration", () => {
     "-example.test", "example-.test", "https://example.test", "example.test:443",
     "user@example.test", "example_test", "example.test.", "example test",
     `${"a".repeat(64)}.test`,
-  ])("AUTH-029: rejects malformed exact-domain list %j even when disabled", async (domains) => {
+  ])("AUTH-037: rejects malformed exact-domain list %j even when disabled", async (domains) => {
     await expect(loadOidcConfiguration({
       ...environment,
       ARTIFACT_SERVER_OIDC_AUTO_ADMIT: "false",
@@ -100,7 +100,7 @@ describe("OIDC automatic-admission configuration", () => {
     {ARTIFACT_SERVER_OIDC_AUTO_ADMIT: "false"},
     {ARTIFACT_SERVER_OIDC_AUTO_ADMIT: "true"},
     {ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS: ""},
-  ])("AUTH-029: policy settings require complete OIDC configuration %j", async (settings) => {
+  ])("AUTH-037: policy settings require complete OIDC configuration %j", async (settings) => {
     await expect(loadOidcConfiguration(settings)).rejects.toThrow(
       "Generic OIDC authentication requires",
     );
@@ -110,7 +110,7 @@ describe("OIDC automatic-admission configuration", () => {
     })).toThrow("One installation has one browser-login provider");
   });
 
-  test("AUTH-029: the loaded policy admits a new member through real browser login", async () => {
+  test("AUTH-037: the loaded policy admits a new member through real browser login", async () => {
     installation = await createTestInstallation();
     provider = await startStubOidcProvider({clientId: "artifact-server"});
     const port = await reserveLoopbackPort();

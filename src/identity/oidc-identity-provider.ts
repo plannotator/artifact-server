@@ -4,6 +4,7 @@ import {z} from "zod";
 
 import type {
   InteractiveAuthorization,
+  InteractiveAuthorizationRequest,
   InteractiveIdentityProvider,
 } from "../application/interactive-login.js";
 import {IdentityProviderFailure} from "../core/errors.js";
@@ -14,6 +15,11 @@ import {
   normalizeOidcIssuer,
   requireOidcIssuer,
 } from "./oidc-issuer.js";
+import {
+  defaultOidcSubjectClaim,
+  oidcSubjectOf,
+  requireOidcSubjectClaim,
+} from "./oidc-subject.js";
 
 /** Scopes requested when a deployment does not configure its own. */
 export const defaultOidcScopes = "openid email profile";
@@ -50,6 +56,10 @@ const idTokenClaimsSchema = z.looseObject({
 /** Validated OpenID Connect discovery endpoints for one issuer. */
 interface OidcDiscovery {
   readonly authorizationEndpoint: string;
+  /**
+   * The issuer exactly as discovery published it. OIDC Core 3.1.3.7 requires
+   * `iss` to match this string exactly, so a published trailing slash stays.
+   */
   readonly issuer: string;
   readonly jwksUri: string;
   readonly tokenEndpoint: string;
@@ -70,6 +80,8 @@ export interface OidcIdentityProviderConfig {
   readonly issuer: string;
   readonly redirectUri: string;
   readonly scopes: string;
+  /** The ID-token claim that binds a person; `sub` when left out. */
+  readonly subjectClaim?: string;
 }
 
 /** Complete generic OIDC browser-login settings loaded by one deployment. */
@@ -79,6 +91,7 @@ export interface OidcBrowserLoginSettings {
   readonly clientSecret: Redacted.Redacted | null;
   readonly issuer: string;
   readonly scopes: string;
+  readonly subjectClaim?: string;
 }
 
 /** Generic OpenID Connect adapter for self-hosted browser login. */
@@ -90,6 +103,7 @@ export class OidcIdentityProvider implements InteractiveIdentityProvider {
   readonly #issuer: string;
   readonly #redirectUri: string;
   readonly #scopes: string;
+  readonly #subjectClaim: string;
   #discovered: OidcDiscovery | null = null;
   #keys: JWTVerifyGetKey | null = null;
 
@@ -101,10 +115,17 @@ export class OidcIdentityProvider implements InteractiveIdentityProvider {
     this.#issuer = requireOidcIssuer(config.issuer, "The OIDC issuer");
     this.#redirectUri = config.redirectUri;
     this.#scopes = config.scopes;
+    this.#subjectClaim = requireOidcSubjectClaim(
+      config.subjectClaim ?? defaultOidcSubjectClaim,
+      "The OIDC subject claim",
+    );
   }
 
   readonly start = Effect.fn("OidcIdentityProvider.start")(
-    function*(this: OidcIdentityProvider) {
+    function*(
+      this: OidcIdentityProvider,
+      request: InteractiveAuthorizationRequest,
+    ) {
       const discovery = yield* this.#discovery();
       const codeVerifier = randomBase64Url(codeVerifierByteLength);
       const codeChallenge = yield* Effect.tryPromise({
@@ -122,6 +143,11 @@ export class OidcIdentityProvider implements InteractiveIdentityProvider {
       authorizationUrl.searchParams.set("nonce", nonce);
       authorizationUrl.searchParams.set("code_challenge", codeChallenge);
       authorizationUrl.searchParams.set("code_challenge_method", "S256");
+      if (request.selectAccount) {
+        // OIDC Core 3.1.2.1: ask the provider to let the person pick an account
+        // instead of silently reusing its current session.
+        authorizationUrl.searchParams.set("prompt", "select_account");
+      }
       const authorization: InteractiveAuthorization = {
         authorizationUrl: authorizationUrl.toString(),
         codeVerifier,
@@ -171,12 +197,22 @@ export class OidcIdentityProvider implements InteractiveIdentityProvider {
       if (nonce === null || claims.data.nonce !== nonce) {
         return yield* providerFailure();
       }
+      const subject = this.#subjectClaim === defaultOidcSubjectClaim
+        ? claims.data.sub
+        : oidcSubjectOf(payload, this.#subjectClaim);
+      if (subject === null) {
+        return yield* reportFailure(
+          "identity.oidc.subject_missing",
+          this.#issuer,
+          `the ID token carries no ${this.#subjectClaim} claim`,
+        );
+      }
       const identity: ExternalIdentity = {
         displayName: displayName(claims.data),
         email: claims.data.email,
         emailVerified: claims.data.email_verified !== false,
         provider: `oidc:${this.#issuer}`,
-        subject: claims.data.sub,
+        subject,
       };
       return identity;
     },
@@ -213,13 +249,17 @@ export class OidcIdentityProvider implements InteractiveIdentityProvider {
 export function createOidcIdentityProvider(
   settings: OidcBrowserLoginSettings,
 ): OidcIdentityProvider {
-  return new OidcIdentityProvider({
+  let config: OidcIdentityProviderConfig = {
     clientId: settings.clientId,
     clientSecret: settings.clientSecret,
     issuer: settings.issuer,
     redirectUri: new URL("/auth/callback", settings.applicationOrigin).toString(),
     scopes: settings.scopes,
-  });
+  };
+  if (settings.subjectClaim !== undefined) {
+    config = {...config, subjectClaim: settings.subjectClaim};
+  }
+  return new OidcIdentityProvider(config);
 }
 
 const loadDiscovery = Effect.fn("OidcIdentityProvider.loadDiscovery")(
@@ -273,7 +313,7 @@ const loadDiscovery = Effect.fn("OidcIdentityProvider.loadDiscovery")(
     }
     const discovery: OidcDiscovery = {
       authorizationEndpoint,
-      issuer,
+      issuer: document.data.issuer,
       jwksUri,
       tokenEndpoint,
     };

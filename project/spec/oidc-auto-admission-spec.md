@@ -67,8 +67,8 @@ directory synchronization is introduced.
 
 | ID | Acceptance |
 | --- | --- |
-| AUTH-029-B | Enable the policy and complete a real signed browser OIDC login for an unknown eligible person; receive a normal member session, reuse the member and binding on repeat/concurrent login, preserve first-administrator bootstrap and explicitly admitted roles, and accept an exact allowed domain after normalization. |
-| AUTH-029-F | Keep automatic admission off by default; reject malformed policy configuration, an unknown person outside the exact domain list, another issuer, an explicitly unverified email, or an invalid token without creating a member/session; refuse inactive email/subject matches even after email changes, while retaining installation and issuer scope. |
+| AUTH-037-B | Enable the policy and complete a real signed browser OIDC login for an unknown eligible person; receive a normal member session, reuse the member and binding on repeat/concurrent login, preserve first-administrator bootstrap and explicitly admitted roles, and accept an exact allowed domain after normalization. |
+| AUTH-037-F | Keep automatic admission off by default; reject malformed policy configuration, an unknown person outside the exact domain list, another issuer, an explicitly unverified email, or an invalid token without creating a member/session; refuse inactive email/subject matches even after email changes, while retaining installation and issuer scope. |
 
 The acceptance tests use real services, HTTP OIDC boundaries, signed tokens, and
 storage adapters:
@@ -78,7 +78,7 @@ storage adapters:
   roles, and inactive identities with SQLite.
 - `tests/conformance/oidc-admission-configuration.test.ts` covers parsing and the
   loaded policy through a real browser login.
-- `tests/conformance/auth-029-identity-repository.test.ts` covers status-inclusive
+- `tests/conformance/auth-037-identity-repository.test.ts` covers status-inclusive
   lookups and installation/issuer scope with SQLite.
 - `tests/conformance/oidc-admission-boundary.test.ts` covers bearer-only and WorkOS
   admission boundaries through real services and SQLite.

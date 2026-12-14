@@ -47,7 +47,7 @@ afterAll(async () => {
 });
 
 describe("Cloudflare Worker browser-login provider", () => {
-  it("AUTH-029: configured OIDC policy admits a new Worker member and rejects an unlisted domain", async () => {
+  it("AUTH-037: configured OIDC policy admits a new Worker member and rejects an unlisted domain", async () => {
     const directory = await mkdtemp(join(tmpdir(), "artifact-server-oidc-admission-"));
     const worker = await startWorker(directory, {
       ARTIFACT_SERVER_OIDC_AUTO_ADMIT: "true",
@@ -108,6 +108,24 @@ describe("Cloudflare Worker browser-login provider", () => {
       expect(location.searchParams.get("code_challenge")).toBeTruthy();
       expect(location.searchParams.get("state")).toBeTruthy();
       expect(location.searchParams.get("nonce")).toBeTruthy();
+      // The normal path never forces account selection at the provider.
+      expect(location.searchParams.has("prompt")).toBe(false);
+
+      // The refused-sign-in page's account switch reaches the issuer as
+      // OIDC prompt=select_account with a fresh state.
+      const switched = await worker.fetch(
+        `${origin}/auth/login?prompt=select_account&returnTo=%2Fprojects`,
+        {redirect: "manual"},
+      );
+      expect(switched.status).toBe(302);
+      const switchedLocation = new URL(switched.headers.get("location") ?? "");
+      expect(switchedLocation.searchParams.get("prompt")).toBe("select_account");
+      expect(switchedLocation.searchParams.get("state"))
+        .not.toBe(location.searchParams.get("state"));
+      const unsupported = await worker.fetch(`${origin}/auth/login?prompt=none`, {
+        redirect: "manual",
+      });
+      expect(unsupported.status).toBe(422);
     } finally {
       await worker.stop();
       await rm(directory, {force: true, recursive: true});
@@ -155,7 +173,7 @@ describe("Cloudflare Worker browser-login provider", () => {
   it.each([
     {ARTIFACT_SERVER_OIDC_AUTO_ADMIT: "yes"},
     {ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS: "*.example.test"},
-  ])("AUTH-029: refuses invalid OIDC admission configuration %j", async (settings) => {
+  ])("AUTH-037: refuses invalid OIDC admission configuration %j", async (settings) => {
     const directory = await mkdtemp(join(tmpdir(), "artifact-server-oidc-policy-"));
     const worker = await startWorker(directory, {
       ARTIFACT_SERVER_OIDC_CLIENT_ID: clientId,
@@ -173,7 +191,7 @@ describe("Cloudflare Worker browser-login provider", () => {
     }
   }, 120_000);
 
-  it("AUTH-029: policy settings alone require an OIDC provider", async () => {
+  it("AUTH-037: policy settings alone require an OIDC provider", async () => {
     const directory = await mkdtemp(join(tmpdir(), "artifact-server-oidc-policy-alone-"));
     const worker = await startWorker(directory, {
       ARTIFACT_SERVER_OIDC_AUTO_ADMIT: "false",
@@ -186,6 +204,51 @@ describe("Cloudflare Worker browser-login provider", () => {
       await rm(directory, {force: true, recursive: true});
     }
   }, 120_000);
+
+  it("fails runtime initialization when the session lifetime is out of range or malformed", async () => {
+    const validLogin = {
+      ARTIFACT_SERVER_OIDC_CLIENT_ID: clientId,
+      ARTIFACT_SERVER_OIDC_ISSUER: issuerOrigin,
+    };
+    const accepted = await mkdtemp(join(tmpdir(), "artifact-server-session-"));
+    const acceptedWorker = await startWorker(accepted, {
+      ...validLogin,
+      ARTIFACT_SERVER_SESSION_LIFETIME_HOURS: "720",
+    });
+    try {
+      const started = await acceptedWorker.fetch(`${origin}/auth/login`, {
+        redirect: "manual",
+      });
+      expect(started.status).toBe(302);
+    } finally {
+      await acceptedWorker.stop();
+      await rm(accepted, {force: true, recursive: true});
+    }
+
+    await expectSessionLifetimeRefused("721");
+    await expectSessionLifetimeRefused("12h");
+
+    async function expectSessionLifetimeRefused(hours: string): Promise<void> {
+      const directory = await mkdtemp(
+        join(tmpdir(), "artifact-server-session-invalid-"),
+      );
+      const worker = await startWorker(directory, {
+        ...validLogin,
+        ARTIFACT_SERVER_SESSION_LIFETIME_HOURS: hours,
+      });
+      try {
+        const started = await worker.fetch(`${origin}/auth/login`, {
+          redirect: "manual",
+        });
+        expect(started.status).toBe(503);
+        expect(notReadySchema.parse(await started.json()).error)
+          .toBe("artifact_server_not_ready");
+      } finally {
+        await worker.stop();
+        await rm(directory, {force: true, recursive: true});
+      }
+    }
+  }, 180_000);
 
   it("fails private-team runtime initialization when no provider is configured", async () => {
     const directory = await mkdtemp(join(tmpdir(), "artifact-server-oidc-none-"));

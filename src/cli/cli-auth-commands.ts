@@ -220,7 +220,9 @@ const loginProfile = Effect.fn("CliAuth.login")(
       profile.origin === origin && profile.accountId === account.principal.id
     );
     const credentialId = randomUUID();
-    yield* store.write(credentialId, encodeStoredCliCredential(credential));
+    yield* store.write(credentialId, encodeStoredCliCredential(credential)).pipe(
+      Effect.tapError(() => store.delete(credentialId).pipe(Effect.ignore)),
+    );
     const profileInput = {
       accountId: account.principal.id,
       authentication: credential.kind,

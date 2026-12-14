@@ -36,7 +36,7 @@ describe("status-inclusive admission lookups", () => {
     await rm(directory, {force: true, recursive: true});
   });
 
-  test("AUTH-029: email admission lookup returns active and inactive members", async () => {
+  test("AUTH-037: email admission lookup returns active and inactive members", async () => {
     const active = await repository.findMemberByEmail(
       "installation-one", "member@example.test",
     );
@@ -58,7 +58,7 @@ describe("status-inclusive admission lookups", () => {
     )).resolves.toBeNull();
   });
 
-  test("AUTH-029: bound-subject lookup retains an inactive member after email changes", async () => {
+  test("AUTH-037: bound-subject lookup retains an inactive member after email changes", async () => {
     const active = await repository.findMemberByExternalIdentity(
       "installation-one", "oidc:https://issuer-one.example.test", "subject-one",
     );
@@ -85,7 +85,7 @@ describe("status-inclusive admission lookups", () => {
     )).resolves.toBeNull();
   });
 
-  test("AUTH-029: email and bound-subject lookups preserve installation and issuer scopes", async () => {
+  test("AUTH-037: email and bound-subject lookups preserve installation and issuer scopes", async () => {
     await repository.admitMember({
       createdAt: "2026-10-09T00:00:00.000Z",
       displayName: "Other installation member",
