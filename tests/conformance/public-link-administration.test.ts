@@ -273,10 +273,10 @@ describe("public-link administration", () => {
     expect(replay.results[0]).toMatchObject({replayed: true, status: "made_private"});
 
     await expectNoPublicBytes(staleUpdate.body);
+    await expectRemovalRetryAcrossUpgrade(published);
   });
 
-  test("AUTH-018-B AUTH-018-F: an upgrade recognizes a completed removal and still detects a changed request", async () => {
-    const published = await publicArtifact("Before upgrade", "public-upgrade-initial");
+  async function expectRemovalRetryAcrossUpgrade(published: PublishResponse): Promise<void> {
     const item = privateCommand(published, "public-upgrade-private");
     const path = `/api/v1/artifacts/${item.artifactId}/access?projectId=${item.projectId}`;
     const request = {
@@ -306,7 +306,7 @@ describe("public-link administration", () => {
       error: {code: "IDEMPOTENCY_CONFLICT"},
     });
     await expectNoPublicBytes(published);
-  });
+  }
 
   async function publicArtifact(
     name: string,
