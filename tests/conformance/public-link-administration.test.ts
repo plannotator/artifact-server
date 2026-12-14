@@ -275,6 +275,39 @@ describe("public-link administration", () => {
     await expectNoPublicBytes(staleUpdate.body);
   });
 
+  test("AUTH-018-B AUTH-018-F: an upgrade recognizes a completed removal and still detects a changed request", async () => {
+    const published = await publicArtifact("Before upgrade", "public-upgrade-initial");
+    const item = privateCommand(published, "public-upgrade-private");
+    const path = `/api/v1/artifacts/${item.artifactId}/access?projectId=${item.projectId}`;
+    const request = {
+      accessSetting: "account_required",
+      expectedCurrentVersionId: item.expectedCurrentVersionId,
+    };
+    const headers = {"Idempotency-Key": item.idempotencyKey};
+    // Before the audience check, Make private recorded this exact access change.
+    const previous = await administratorFetch(path, {
+      body: JSON.stringify(request),
+      headers,
+      method: "PATCH",
+    });
+    expect(previous.status).toBe(200);
+
+    const retry = mutationResponseSchema.parse(await (await makePrivate([item])).json());
+    expect(retry.results).toEqual([
+      expect.objectContaining({artifactId: item.artifactId, replayed: true, status: "made_private"}),
+    ]);
+    const changed = await administratorFetch(path, {
+      body: JSON.stringify({...request, expectedAccessSetting: "public_link"}),
+      headers,
+      method: "PATCH",
+    });
+    expect(changed.status).toBe(409);
+    await expect(changed.json()).resolves.toMatchObject({
+      error: {code: "IDEMPOTENCY_CONFLICT"},
+    });
+    await expectNoPublicBytes(published);
+  });
+
   async function publicArtifact(
     name: string,
     idempotencyKey: string,

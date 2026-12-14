@@ -249,6 +249,9 @@ interface ArtifactManagementOperations {
   readonly changeAccess: (
     command: ChangeArtifactAccessCommand,
   ) => Effect.Effect<ArtifactState, ArtifactManagementFailure>;
+  readonly makePublicLinkPrivate: (
+    command: Omit<ChangeArtifactAccessCommand, "accessSetting" | "expectedAccessSetting">,
+  ) => Effect.Effect<ArtifactState, ArtifactManagementFailure>;
   readonly changeTags: (
     command: ChangeArtifactTagsCommand,
   ) => Effect.Effect<ArtifactState, ArtifactManagementFailure>;
@@ -503,7 +506,10 @@ function makeArtifactManagementService(
   );
 
   const changeAccess = Effect.fn("ArtifactManagementService.changeAccess")(
-    function*(command: ChangeArtifactAccessCommand) {
+    function*(
+      command: ChangeArtifactAccessCommand,
+      requiredAccessSetting = command.expectedAccessSetting,
+    ) {
       const project = yield* resolveProjectForRead(
         command.principal,
         command.projectId,
@@ -529,7 +535,7 @@ function makeArtifactManagementService(
       const createdAt = DateTime.formatIso(yield* dependencies.clock.now);
       return yield* dependencies.repository.changeAccessSetting({
         accessSetting: command.accessSetting,
-        expectedAccessSetting: command.expectedAccessSetting ?? artifact.accessSetting,
+        expectedAccessSetting: requiredAccessSetting ?? artifact.accessSetting,
         artifactId: artifact.id,
         authorizedByPrincipalId: command.principal.authorizedByPrincipalId,
         createdAt,
@@ -712,6 +718,12 @@ function makeArtifactManagementService(
     listArtifactActions,
     listArtifacts,
     listVersions,
+    // Require a public link at write time. Keep that policy separate from the
+    // caller’s input so a retry still matches its recorded digest after an upgrade.
+    makePublicLinkPrivate: (command) => changeAccess(
+      {...command, accessSetting: accessSettings.accountRequired},
+      accessSettings.publicLink,
+    ),
     restoreVersion,
     transferOwnership,
   });
