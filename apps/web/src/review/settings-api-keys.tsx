@@ -70,7 +70,9 @@ export function ApiKeysScreen({administrator}: {readonly administrator: boolean}
     try {
       const [loadedKeys, loadedMembers] = await Promise.all([
         api.apiKeys(),
-        administrator ? api.members() : Promise.resolve([]),
+        administrator
+          ? api.members().then((listed) => listed.members)
+          : Promise.resolve([]),
       ]);
       setApiKeys(loadedKeys);
       setMembers(loadedMembers);

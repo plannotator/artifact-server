@@ -1108,14 +1108,19 @@ export function createHttpApp(
   });
 
   app.get("/api/v1/members", async (context) => {
-    const members = await runHttpApplicationEffect(
+    const listed = await runHttpApplicationEffect(
       context,
       dependencies,
       InstallationAccessService.use((access) =>
-        access.listMembers(context.get("principal"))
+        access.listMembers(context.get("principal")).pipe(
+          Effect.map((members) => ({
+            members,
+            membershipSource: access.membershipSource,
+          })),
+        )
       ),
     );
-    return context.json({members});
+    return context.json(listed);
   });
 
   app.post("/api/v1/members", boundedJsonBody, async (context) => {
