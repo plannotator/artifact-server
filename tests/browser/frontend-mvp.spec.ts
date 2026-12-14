@@ -1489,13 +1489,17 @@ test.describe("Artifact Server frontend MVP", () => {
       await fixture.page
         .getByRole("checkbox", {name: /Manage comments/u})
         .click();
-      await fixture.page.getByRole("button", {name: "Issue API key", exact: true}).last().click();
+      const form = fixture.page.getByRole("dialog");
+      await form.getByRole("button", {name: "Review key"}).click();
+      await expect(form).toContainText("Permissions (2)");
+      await form.getByRole("button", {name: "Issue API key", exact: true}).click();
       const secret = fixture.page.locator("code").filter({hasText: "as_key_"});
       await expect(secret).toBeVisible();
       const secretValue = await secret.textContent();
-      expect(secretValue).toMatch(/^as_key_/u);
+      expect(secretValue?.startsWith("as_key_")).toBe(true);
       await fixture.page.getByRole("button", {name: "I stored it"}).click();
-      await expect(fixture.page.getByText(secretValue ?? "missing-secret")).toHaveCount(0);
+      await expect(secret).toHaveCount(0);
+      expect((await fixture.page.locator("body").innerText()).includes(secretValue ?? "")).toBe(false);
       expect(await browserStorage(fixture.page)).toEqual({
         indexedDatabaseNames: [],
         localStorageKeys: ["artifact-review-theme"],
@@ -1505,6 +1509,7 @@ test.describe("Artifact Server frontend MVP", () => {
       const keyCard = fixture.page.getByRole("article").filter({hasText: "Browser workflow key"});
       await expect(keyCard.getByText("comment:write", {exact: true})).toBeVisible();
       await keyCard.getByRole("button", {name: "Rotate"}).click();
+      await form.getByRole("button", {name: "Rotate API key"}).click();
       await expect(fixture.page.locator("code").filter({hasText: "as_key_"})).toBeVisible();
       await fixture.page.getByRole("button", {name: "I stored it"}).click();
       await expect(keyCard.getByText("Revoked", {exact: true})).toBeVisible();

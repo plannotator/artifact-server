@@ -78,9 +78,16 @@ test.describe("member API keys", () => {
       await expect(keyCard).toHaveCount(1);
       await expect(keyCard.getByRole("button", {name: "Revoke"})).toHaveCount(0);
       await keyCard.getByRole("button", {name: "Rotate"}).click();
+      const rotation = page.getByRole("dialog", {name: "Rotate API key"});
+      await expect(rotation).toContainText("Ada laptop");
+      await expect(rotation).toContainText("stop working immediately");
+      await rotation.getByRole("button", {name: "Cancel"}).click();
+      await expect(keyCard).toHaveCount(1);
+      await keyCard.getByRole("button", {name: "Rotate"}).click();
+      await rotation.getByRole("button", {name: "Rotate API key"}).click();
       const secret = page.locator("code").filter({hasText: "as_key_"});
       await expect(secret).toBeVisible();
-      expect(await secret.textContent()).not.toBe(adaKey.token);
+      expect((await secret.textContent()) === adaKey.token).toBe(false);
       await page.getByRole("button", {name: "I stored it"}).click();
       await expect(page.getByRole("article").filter({hasText: "Ada laptop"})).toHaveCount(2);
       await expect(page.getByText("Revoked", {exact: true})).toHaveCount(1);
