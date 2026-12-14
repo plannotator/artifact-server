@@ -190,29 +190,38 @@ describe("OIDC automatic browser admission", () => {
     expect(rowCount(installation, "external_identities")).toBe(2);
   });
 
-  test.each([
-    {case: "an absent email_verified claim", email: "member@ackstorm.com", emailVerified: null, status: 403, code: "IDENTITY_ADMISSION_DENIED"},
-    {case: "email_verified false", email: "member@ackstorm.com", emailVerified: false, status: 403, code: "IDENTITY_ADMISSION_DENIED"},
-    {case: "the string \"true\"", email: "member@ackstorm.com", emailVerified: "true", status: 502, code: "IDENTITY_PROVIDER_FAILURE"},
-    {case: "an unlisted domain", email: "member@gmail.com", emailVerified: true, status: 403, code: "IDENTITY_ADMISSION_DENIED"},
-    {case: "a subdomain of a listed domain", email: "member@sub.ackstorm.com", emailVerified: true, status: 403, code: "IDENTITY_ADMISSION_DENIED"},
-    {case: "a listed domain as a prefix", email: "member@ackstorm.com.attacker.test", emailVerified: true, status: 403, code: "IDENTITY_ADMISSION_DENIED"},
-    {case: "a listed domain as a suffix", email: "member@evil-ackstorm.com", emailVerified: true, status: 403, code: "IDENTITY_ADMISSION_DENIED"},
-    {case: "a quoted local part naming a listed domain", email: "\"member@ackstorm.com\"@attacker.test", emailVerified: true, status: 403, code: "IDENTITY_ADMISSION_DENIED"},
-  ])("AUTH-037-F: enabled admission refuses $case without a member or session", async ({code, email, emailVerified, status}) => {
+  test("AUTH-037-F: enabled admission refuses unasserted email verification and domain tricks without a member or session", async () => {
     const running = await startServer(["ackstorm.com"]);
     await bootstrap(running);
-    provider.claims.email = email;
-    provider.claims.subject = "unverified-or-unlisted-subject";
-    provider.claims.emailVerified = emailVerified;
-    const denied = await login(running);
-    expect(denied.status).toBe(status);
-    expect(errorSchema.parse(await denied.json()).error.code).toBe(code);
-    expect(denied.headers.getSetCookie()).toEqual([]);
+    const denied = "IDENTITY_ADMISSION_DENIED";
+    await expectRefused(running, "member@ackstorm.com", null, 403, denied);
+    await expectRefused(running, "member@ackstorm.com", false, 403, denied);
+    await expectRefused(running, "member@ackstorm.com", "true", 502, "IDENTITY_PROVIDER_FAILURE");
+    await expectRefused(running, "member@gmail.com", true, 403, denied);
+    await expectRefused(running, "member@sub.ackstorm.com", true, 403, denied);
+    await expectRefused(running, "member@ackstorm.com.attacker.test", true, 403, denied);
+    await expectRefused(running, "member@evil-ackstorm.com", true, 403, denied);
+    await expectRefused(running, "\"member@ackstorm.com\"@attacker.test", true, 403, denied);
     expect(rowCount(installation, "installation_members")).toBe(1);
     expect(rowCount(installation, "external_identities")).toBe(1);
     expect(rowCount(installation, "application_sessions")).toBe(1);
   });
+
+  async function expectRefused(
+    running: RunningTestServer,
+    email: string,
+    emailVerified: boolean | string | null,
+    status: number,
+    code: string,
+  ): Promise<void> {
+    provider.claims.email = email;
+    provider.claims.subject = "unverified-or-unlisted-subject";
+    provider.claims.emailVerified = emailVerified;
+    const refused = await login(running);
+    expect({email, emailVerified, status: refused.status}).toEqual({email, emailVerified, status});
+    expect(errorSchema.parse(await refused.json()).error.code).toBe(code);
+    expect(refused.headers.getSetCookie()).toEqual([]);
+  }
 
   test("AUTH-037: a policy for another issuer cannot admit a verified user", async () => {
     const running = await startServer([], "oidc:https://another-issuer.example.test");

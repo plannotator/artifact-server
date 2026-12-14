@@ -154,13 +154,13 @@ This is the strictest reading of the claim, and it refuses logins from
 mainstream identity providers that never send it. The recorded decision above
 takes the industry-standard posture instead.
 
-## October 9, 2026: Optional browser admission
+## December 13, 2026: Opt-in automatic admission
 
-[OIDC automatic browser admission](../oidc-auto-admission-spec.md) extends the
-original explicit-admission decision with an opt-in policy for installations
-whose configured issuer already controls membership eligibility. The default
-remains explicit admission. The policy admits new browser users as normal
-members, may restrict new registrations to exact email domains, and preserves
-bootstrap administration, existing roles, and inactive-identity refusal. It does
-not extend WorkOS, local-owner, or MCP bearer admission. Directory sync, SCIM,
-role/group mapping, and administrator promotion remain excluded.
+[0033](./0033-oidc-automatic-member-admission.md) amends "explicit member
+admission still decides whether they may enter" and "Admission stays explicit".
+An installation can opt in to admitting people automatically after an OIDC
+browser login. Explicit admission stays the default. Automatic admission grants
+only the member role and never reactivates a deactivated member. It also needs
+a positive `email_verified: true` assertion. The absent-claim rule above still
+applies to people an administrator admitted, but it never admits anyone
+automatically.

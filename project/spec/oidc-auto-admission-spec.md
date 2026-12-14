@@ -1,9 +1,10 @@
 # OIDC automatic browser admission
 
-**Status:** Accepted; local behavior verified — packaged deployment evidence remains to be recorded.
-**Date:** October 9, 2026
+**Status:** Accepted; local behavior verified. Packaged deployment evidence is not recorded yet.
+**Date:** October 9, 2026; amended December 13, 2026
 **Companion documents:** [OIDC browser login](./oidc-interactive-login-spec.md),
 [Generic OIDC decision](./decisions/0020-generic-oidc-login.md),
+[Automatic admission decision](./decisions/0033-oidc-automatic-member-admission.md),
 [Conformance ledger](./conformance.yml)
 
 ## Purpose
@@ -38,9 +39,15 @@ even when automatic admission is disabled. These settings are not credentials.
 The policy applies only after the configured browser OIDC flow has validated its
 handshake cookie, single-use state, PKCE exchange, issuer, audience, signature,
 expiry, nonce, and identity claims. It matches the issuer-qualified identity
-provider, not the generic login-attempt discriminator. An explicit
-`email_verified: false` remains denied; an absent claim keeps the existing
-configured-issuer trust rule.
+provider, not the generic login-attempt discriminator.
+
+Automatic admission requires the ID token's `email_verified` claim to be the
+JSON boolean `true`. An absent claim or `false` is refused with
+`IdentityAdmissionDenied`, the same refusal and refused sign-in page as an
+unadmitted person. A non-boolean value such as the string `"true"` fails the ID
+token claim schema, so the login fails before admission. The absent-claim trust
+rule of decision 0020 still applies to explicitly admitted members; it never
+admits anyone automatically ([0033](./decisions/0033-oidc-automatic-member-admission.md)).
 
 Resolution looks for the same installation's issuer/subject binding before email.
 With automatic admission enabled, both lookups include inactive members, so a
@@ -54,7 +61,9 @@ members, only the configured bootstrap administrator may enter, and that member
 receives the administrator role. The optional domain list does not restrict this
 bootstrap. Once the installation has members, an unknown identity is admitted as
 a normal member only when the policy is enabled for that issuer and the domain
-list is empty or contains the complete email domain. Repeated or simultaneous
+list is empty or contains the complete email domain, and the issuer asserted
+`email_verified: true`. The new member always has the member role; automatic
+admission never grants administrator. Repeated or simultaneous
 logins must converge on the same member and binding. Successful admission issues
 the ordinary application session; denial creates no new member or session.
 
@@ -67,8 +76,15 @@ directory synchronization is introduced.
 
 | ID | Acceptance |
 | --- | --- |
-| AUTH-037-B | Enable the policy and complete a real signed browser OIDC login for an unknown eligible person; receive a normal member session, reuse the member and binding on repeat/concurrent login, preserve first-administrator bootstrap and explicitly admitted roles, and accept an exact allowed domain after normalization. |
-| AUTH-037-F | Keep automatic admission off by default; reject malformed policy configuration, an unknown person outside the exact domain list, another issuer, an explicitly unverified email, or an invalid token without creating a member/session; refuse inactive email/subject matches even after email changes, while retaining installation and issuer scope. |
+| AUTH-037-B | Enable the policy and complete a real signed browser OIDC login for an unknown person whose ID token asserts `email_verified: true`; receive a member session, never an administrator one, and reuse the member and binding on a repeat login. |
+| AUTH-037-F | With the policy and a domain list enabled, an absent or `false` `email_verified` claim, the string `"true"`, an unlisted domain, and subdomain, prefix, suffix, and quoted-local-part domain tricks are each refused without creating a member, binding, or session. |
+
+Other tests carry the `AUTH-037` prefix without claiming an acceptance ID. They
+cover the default-off setting, malformed configuration, another issuer, invalid
+tokens, simultaneous first logins (SQLite and Postgres replicas), first-
+administrator bootstrap, preserved roles, inactive email and subject matches that
+stay inactive, installation and issuer scope in all repositories, the bearer and
+WorkOS boundaries, and the Cloudflare Worker wiring.
 
 The acceptance tests use real services, HTTP OIDC boundaries, signed tokens, and
 storage adapters:
