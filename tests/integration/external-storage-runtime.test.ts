@@ -34,6 +34,7 @@ import {requiredPostgresSchemaVersion} from
 import {PostgresArtifactRepository} from "../../src/storage/postgres-artifact-repository.js";
 import {PostgresIdentityRepository} from "../../src/storage/postgres-identity-repository.js";
 import {defaultProjectId} from "../../src/core/model.js";
+import {createManifest} from "../../src/manifest/create-manifest.js";
 import type {NodeGitHistoryConfiguration} from
   "../../src/git-history/node-git-history-configuration.js";
 import type {GitHistoryProviderHealthProbe} from
@@ -521,6 +522,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
           "ALTER TABLE actions DROP COLUMN project_id CASCADE",
           "ALTER TABLE idempotency_records DROP COLUMN project_id CASCADE",
           "ALTER TABLE versions DROP COLUMN project_id CASCADE",
+          "ALTER TABLE staged_uploads DROP COLUMN grant_digest",
           "ALTER TABLE artifacts DROP COLUMN search_name",
           "ALTER TABLE artifacts DROP COLUMN project_id CASCADE",
           "ALTER TABLE login_attempts DROP COLUMN nonce",
@@ -1031,61 +1033,14 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
     }
   });
 
-  test("external-storage foundation: Postgres sets member roles and the directory sync CLI reconciles members", async () => {
+  test("external-storage foundation: the compiled directory sync CLI reconciles Postgres members from Keycloak groups", async () => {
     const database = await PostgresDatabase.open({
       maxConnections: 2,
       url: Redacted.make(environment.databaseUrl),
     }, "validate");
     const keycloak = await startStubKeycloak();
-    const roleInstallation = `member-role-${randomUUID()}`;
     const syncInstallation = `directory-sync-${randomUUID()}`;
     try {
-      await PostgresArtifactRepository.open(database, roleInstallation);
-      const roles = new PostgresIdentityRepository(database, roleInstallation);
-      await roles.admitMember({
-        createdAt: "2026-10-12T10:00:00.000Z",
-        displayName: "Manual Member",
-        email: "manual@example.test",
-        id: "manual-member",
-        installationId: roleInstallation,
-        role: "member",
-      });
-      await expect(roles.setMemberRole(
-        roleInstallation,
-        "manual-member",
-        "administrator",
-        "2026-10-12T10:01:00.000Z",
-      )).resolves.toMatchObject({role: "administrator", status: "active"});
-      // The last administrator stays; group policy demotes before it removes.
-      await expect(roles.deactivateMember(
-        roleInstallation,
-        "manual-member",
-        "2026-10-12T10:02:00.000Z",
-      )).rejects.toMatchObject({_tag: "IdentityConflict"});
-      await roles.setMemberRole(
-        roleInstallation,
-        "manual-member",
-        "member",
-        "2026-10-12T10:03:00.000Z",
-      );
-      await roles.deactivateMember(
-        roleInstallation,
-        "manual-member",
-        "2026-10-12T10:04:00.000Z",
-      );
-      await expect(roles.setMemberRole(
-        roleInstallation,
-        "manual-member",
-        "administrator",
-        "2026-10-12T10:05:00.000Z",
-      )).resolves.toMatchObject({role: "administrator", status: "active"});
-      await expect(roles.setMemberRole(
-        roleInstallation,
-        "absent-member",
-        "member",
-        "2026-10-12T10:06:00.000Z",
-      )).rejects.toMatchObject({_tag: "IdentityNotFound"});
-
       // The sync runs through the compiled CLI against a fresh installation.
       const syncEnvironment = {
         ARTIFACT_SERVER_API_TOKEN: managedTestKey(syncInstallation),
@@ -1140,6 +1095,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
         reactivated: 0,
         roleChanged: 0,
         deactivated: 0,
+        retained: 0,
         unchanged: 0,
         skipped: 1,
       }});
@@ -1152,15 +1108,22 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
         {email: "bob@example.test", role: "administrator", status: "active"},
       ]);
 
-      // The last administrator leaves with the group, then returns restored.
-      keycloak.groups.set("artifact-admins", []);
-      expect(await sync()).toMatchObject({report: {deactivated: 1}});
-      keycloak.groups.set("artifact-admins", [keycloakUser("bob")]);
-      expect(await sync()).toMatchObject({report: {reactivated: 1}});
+      // A directory that names no eligible administrator keeps the last one.
+      keycloak.groups.set("artifact-admins", [
+        keycloakUser("erin", {enabled: false}),
+      ]);
+      expect(await sync()).toMatchObject({report: {deactivated: 0, retained: 1}});
       expect(await members()).toEqual([
         {email: "ada@example.test", role: "member", status: "active"},
         {email: "bob@example.test", role: "administrator", status: "active"},
       ]);
+
+      // An empty configured group reads as a failed read and changes nothing.
+      keycloak.groups.set("artifact-admins", []);
+      expect(await sync()).toEqual({failure: expect.stringContaining(
+        "no members in the configured group artifact-admins",
+      )});
+      keycloak.groups.set("artifact-admins", [keycloakUser("bob")]);
 
       keycloak.groups.delete("artifact-users");
       const refused = await sync();
@@ -2161,6 +2124,68 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
       `/api/v1/artifacts/${artifactId}/comments/${thread.thread.id}`,
     )).status).toBe(404);
     await server.stop();
+  });
+
+  test("external-storage foundation: Postgres stores staged upload grant digests per installation", async () => {
+    expect.hasAssertions();
+    const identity = {
+      apiToken: managedTestKey("postgres-upload-grant"),
+      installationId: `postgres-upload-grant-${randomUUID()}`,
+    };
+    const server = await startInProcessExternalStorageServer(environment, identity);
+    const database = await PostgresDatabase.open({
+      maxConnections: 2,
+      url: Redacted.make(environment.databaseUrl),
+    }, "validate");
+    try {
+      const repository = await PostgresArtifactRepository.open(
+        database,
+        identity.installationId,
+      );
+      const other = await PostgresArtifactRepository.open(
+        database,
+        `postgres-upload-grant-other-${randomUUID()}`,
+      );
+      const manifest = createManifest({
+        entryPath: "index.html",
+        files: [{
+          mediaType: "text/html",
+          path: "index.html",
+          sha256: "b".repeat(64),
+          size: 4,
+        }],
+        routingMode: "static",
+      });
+      const uploadId = `upl_${randomUUID()}`;
+      await repository.createStagedUpload({
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+        files: manifest.entries.map((entry) => ({
+          entry,
+          storageToken: randomUUID().replaceAll("-", ""),
+        })),
+        grantDigest: "c".repeat(64),
+        id: uploadId,
+        manifest,
+        principalId: "member_owner",
+        projectId: defaultProjectId,
+      });
+      expect(await repository.findStagedUploadGrant(uploadId)).toEqual({
+        grantDigest: "c".repeat(64),
+        principalId: "member_owner",
+        projectArchivedAt: null,
+        projectId: defaultProjectId,
+      });
+      expect(await other.findStagedUploadGrant(uploadId)).toBeNull();
+      const archivedAt = new Date().toISOString();
+      await repository.setProjectArchive({archivedAt, projectId: defaultProjectId});
+      expect(await repository.findStagedUploadGrant(uploadId)).toMatchObject({
+        projectArchivedAt: archivedAt,
+      });
+    } finally {
+      await database.close();
+      await server.stop();
+    }
   });
 
   test("external-storage foundation: Postgres serves the dispatch mailbox, lease reclaim, and consumptive comment listings", async () => {

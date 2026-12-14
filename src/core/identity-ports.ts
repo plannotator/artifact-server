@@ -38,6 +38,11 @@ export interface CreateApplicationSessionRecord {
 
 /** Persistent identity operations required by the Node application composition. */
 export interface IdentityRepository {
+  activateMember(
+    installationId: string,
+    memberId: string,
+    updatedAt: string,
+  ): Promise<InstallationMember>;
   admitMember(command: AdmitMemberRecord): Promise<InstallationMember>;
   bindExternalIdentity(command: BindExternalIdentityRecord): Promise<void>;
   consumeLoginAttempt(
@@ -96,11 +101,13 @@ export interface IdentityRepository {
     replacement: StoredManagedApiKey,
     revokedAt: string,
   ): Promise<ManagedApiKey>;
-  /**
-   * Give one existing member a role and make it active. Issuer group policy is
-   * authoritative here, so this does not keep a last administrator in place.
-   */
-  setMemberRole(
+  updateMemberDisplayName(
+    installationId: string,
+    memberId: string,
+    displayName: string,
+    updatedAt: string,
+  ): Promise<InstallationMember>;
+  updateMemberRole(
     installationId: string,
     memberId: string,
     role: InstallationMember["role"],

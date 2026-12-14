@@ -9,7 +9,10 @@ import {
 import {loadOidcAuthorizationServer} from "./oidc-oauth-metadata.js";
 import {isLocalOidcIssuer, normalizeOidcEndpoint} from "./oidc-issuer.js";
 
-/** Members requested per admin page; a shorter page is the last one. */
+/**
+ * Members requested per admin page. Only an empty page ends a group: a server
+ * or proxy that caps a page below this size must not end the read early.
+ */
 export const keycloakDirectoryPageSize = 100;
 /** Refuse a group so large that reading it all is no longer a bounded pass. */
 const maximumPagesPerGroup = 1_000;
@@ -162,11 +165,12 @@ export class KeycloakDirectory implements MemberDirectory {
     id: string,
   ) {
     const users: DirectoryUser[] = [];
+    const seen = new Set<string>();
     for (let page = 0; page < maximumPagesPerGroup; page += 1) {
       const url = new URL(
         `${this.#adminBaseUrl}/groups/${encodeURIComponent(id)}/members`,
       );
-      url.searchParams.set("first", String(page * keycloakDirectoryPageSize));
+      url.searchParams.set("first", String(users.length));
       url.searchParams.set("max", String(keycloakDirectoryPageSize));
       url.searchParams.set("briefRepresentation", "true");
       const body = yield* this.#adminGet(
@@ -179,7 +183,15 @@ export class KeycloakDirectory implements MemberDirectory {
           unavailable(`The Keycloak members of ${name} are not a user list.`)
         ),
       );
+      if (members.length === 0) return users;
       for (const member of members) {
+        // A repeated user means the pages are not advancing; trust none.
+        if (seen.has(member.id)) {
+          return yield* unavailable(
+            `The Keycloak members of ${name} repeated across pages.`,
+          );
+        }
+        seen.add(member.id);
         users.push({
           email: member.email ?? null,
           emailVerified: member.emailVerified === true,
@@ -190,7 +202,6 @@ export class KeycloakDirectory implements MemberDirectory {
           username: member.username,
         });
       }
-      if (members.length < keycloakDirectoryPageSize) return users;
     }
     return yield* unavailable(
       `The Keycloak group ${name} has more members than one sync reads.`,

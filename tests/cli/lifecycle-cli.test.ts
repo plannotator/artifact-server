@@ -482,6 +482,77 @@ describe("Artifact Server lifecycle CLI", () => {
     }
   }, 30_000);
 
+  test("AUTH-033-F: compact and external-storage startup refuse an out-of-range or malformed session lifetime", async () => {
+    const parent = await mkdtemp(
+      path.join(tmpdir(), "artifact-server-session-lifetime-"),
+    );
+    const dataDirectory = path.join(parent, "data");
+    const field = "ARTIFACT_SERVER_SESSION_LIFETIME_HOURS";
+    const refusal = {field, reason: "invalid_value"};
+    try {
+      const initialized = await runCli([
+        "init",
+        "--admin-email",
+        "admin@example.test",
+        "--data",
+        dataDirectory,
+      ]);
+      expect(initialized.exitCode).toBe(0);
+      const environment = compactEnvironment({
+        ARTIFACT_SERVER_OIDC_CLIENT_ID: "lifecycle-session-client",
+        ARTIFACT_SERVER_OIDC_ISSUER: "https://identity.example.test",
+      });
+
+      const refusedStart = await runCli([
+        "start-compact",
+        "--data",
+        dataDirectory,
+        "--port",
+        String(await availablePort()),
+      ], {...environment, [field]: "721"});
+      expect(refusedStart.exitCode).not.toBe(0);
+      expect(refusedStart.output).toContain(
+        `${field} must be an integer from 1 through 720.`,
+      );
+      expect(refusedStart.output).not.toContain('"status":"ready"');
+
+      const expectRefused = async (hours: string): Promise<void> => {
+        await expect(Effect.runPromise(parseCompactRuntimeConfiguration({
+          dataDirectory,
+          environment: {...environment, [field]: hours},
+          hostname: "127.0.0.1",
+          port: "8787",
+        }))).rejects.toMatchObject(refusal);
+        await expect(Effect.runPromise(parseExternalStorageRuntimeConfiguration({
+          environment: {...externalConfigurationEnvironment(), [field]: hours},
+          hostname: "127.0.0.1",
+          port: "8787",
+        }))).rejects.toMatchObject(refusal);
+      };
+      await Promise.all(
+        ["0", "721", "1.5", "-12", "12h", "twelve", ""].map(expectRefused),
+      );
+
+      const defaulted = await Effect.runPromise(parseCompactRuntimeConfiguration({
+        dataDirectory,
+        environment,
+        hostname: "127.0.0.1",
+        port: "8787",
+      }));
+      expect(defaulted.sessionLifetimeMilliseconds).toBe(12 * 60 * 60 * 1_000);
+      const longest = await Effect.runPromise(
+        parseExternalStorageRuntimeConfiguration({
+          environment: {...externalConfigurationEnvironment(), [field]: "720"},
+          hostname: "127.0.0.1",
+          port: "8787",
+        }),
+      );
+      expect(longest.sessionLifetimeMilliseconds).toBe(720 * 60 * 60 * 1_000);
+    } finally {
+      await rm(parent, {force: true, recursive: true});
+    }
+  }, 30_000);
+
   test("foundation: compact serving withdraws readiness and integrity scans real committed bytes", async () => {
     const parent = await mkdtemp(path.join(tmpdir(), "artifact-server-drain-"));
     const dataDirectory = path.join(parent, "data");

@@ -121,6 +121,10 @@ Add the WorkOS API key to `artifact-server-runtime`. Then name its key with `sec
 
 Do not configure WorkOS and OIDC together.
 
+### Session lifetime
+
+A browser session lasts 12 hours. To change it, set `configuration.sessionLifetimeHours` to an integer from 1 through 720. The session is absolute. It ends at that time even while the person is active, because use does not extend it and there is no idle timeout. Signing out ends it sooner. The chart rejects a value outside that range.
+
 ## Create the Helm values
 
 Create `artifact-server-values.yaml`. Replace every example value before installation.

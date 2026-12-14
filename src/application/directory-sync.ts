@@ -51,6 +51,7 @@ export interface DirectorySyncReport {
   readonly directoryUsers: number;
   readonly groups: number;
   readonly reactivated: number;
+  readonly retained: number;
   readonly roleChanged: number;
   readonly skipped: number;
   readonly unchanged: number;
@@ -59,7 +60,9 @@ export interface DirectorySyncReport {
 /**
  * Read every configured group from the directory, then make the installation's
  * human members match it. The directory is read completely before the first
- * write, and a directory with no eligible user changes nothing.
+ * write. A directory that leaves out a configured group, reports a configured
+ * group with no members, or lists no eligible user changes nothing: each is
+ * far more likely a failed or partial read than a real departure of everyone.
  */
 export const syncDirectoryMembers = Effect.fn("syncDirectoryMembers")(function*(
   directory: MemberDirectory,
@@ -70,6 +73,19 @@ export const syncDirectoryMembers = Effect.fn("syncDirectoryMembers")(function*(
     ...policy.memberGroups,
   ])];
   const groups = yield* directory.listGroups(names);
+  for (const name of names) {
+    const group = groups.find((candidate) => candidate.name === name);
+    if (group === undefined) {
+      return yield* new DirectoryUnavailable({
+        message: `The directory did not report the configured group ${name}; nothing was changed.`,
+      });
+    }
+    if (group.users.length === 0) {
+      return yield* new DirectoryUnavailable({
+        message: `The directory reported no members in the configured group ${name}; nothing was changed.`,
+      });
+    }
+  }
   const groupsByUser = new Map<string, {
     readonly groups: string[];
     readonly user: DirectoryUser;
@@ -119,6 +135,7 @@ export const syncDirectoryMembers = Effect.fn("syncDirectoryMembers")(function*(
     reactivated: reconciliation.reactivated,
     roleChanged: reconciliation.roleChanged,
     deactivated: reconciliation.deactivated,
+    retained: reconciliation.retained,
     unchanged: reconciliation.unchanged,
     skipped,
   };

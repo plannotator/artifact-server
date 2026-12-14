@@ -18,7 +18,13 @@ import {
 } from "../core/errors.js";
 import type {ExternalIdentity} from "../core/installation-identity.js";
 import {readOidcGroupsClaim} from "./oidc-groups-claim.js";
-import {requireOidcIssuer} from "./oidc-issuer.js";
+import {normalizeOidcIssuer, requireOidcIssuer} from "./oidc-issuer.js";
+import {grantsMcpAccessScope} from "./oidc-mcp-scopes.js";
+import {
+  defaultOidcSubjectClaim,
+  oidcSubjectOf,
+  requireOidcSubjectClaim,
+} from "./oidc-subject.js";
 
 const defaultAlgorithms = ["RS256", "ES256"];
 const idTokenType = "ID";
@@ -49,6 +55,10 @@ const accessTokenClaims = Schema.Struct({
   scope: Schema.optionalKey(
     Schema.Union([Schema.String, Schema.Array(Schema.String)]),
   ),
+  // Microsoft Entra ID and Okta grant delegated scopes in `scp` instead.
+  scp: Schema.optionalKey(
+    Schema.Union([Schema.String, Schema.Array(Schema.String)]),
+  ),
   sub: Schema.NonEmptyString,
   typ: Schema.optionalKey(Schema.String),
 });
@@ -59,29 +69,45 @@ const userInfoClaims = Schema.Struct({
 const decodeAccessTokenClaims = Schema.decodeUnknownEffect(accessTokenClaims);
 const decodeUserInfoClaims = Schema.decodeUnknownEffect(userInfoClaims);
 
-type AccessTokenClaims = typeof accessTokenClaims.Type;
+type DecodedAccessTokenClaims = typeof accessTokenClaims.Type;
+type AccessTokenClaims = DecodedAccessTokenClaims & {
+  /** The configured groups claim, or null when the token carries none. */
+  readonly groups: readonly string[] | null;
+  /** Every scope granted through `scope` or `scp`. */
+  readonly scopes: readonly string[];
+  /** The value of the configured subject claim, which names the person. */
+  readonly subject: string;
+};
 type ProfileClaims = typeof userInfoClaims.Type;
 
-/** Decoded access-token claims beside the verified payload they came from. */
-interface VerifiedAccessToken {
-  readonly claims: AccessTokenClaims;
-  readonly payload: JWTPayload;
-}
-
 export interface OidcMcpBearerVerifierConfig {
+  /**
+   * Scopes of which a token must grant at least one. Required whenever the
+   * audience is not the MCP URL, because an ID token can then share it.
+   */
+  readonly accessScopes?: readonly string[];
   readonly algorithms?: readonly string[];
-  /** The exact MCP resource URL the issuer must bind into `aud`. */
+  /** The exact value the issuer must bind into `aud` for this MCP resource. */
   readonly audience: string;
   readonly fetch?: typeof globalThis.fetch;
   /** Claim that lists the person's groups; null reads none. */
   readonly groupsClaim?: string | null;
   readonly issuer: string;
+  /**
+   * The issuer exactly as discovery published it, when it differs from the
+   * configured value only by normalization (such as a trailing slash). Tokens
+   * must name this exact string in `iss`. Defaults to the normalized issuer.
+   */
+  readonly tokenIssuer?: string;
   readonly jwksUri: string;
+  /** The access-token claim that binds a person; `sub` when left out. */
+  readonly subjectClaim?: string;
   readonly userInfoEndpoint?: string | null;
 }
 
 /** Verify end-user OIDC access tokens presented to the MCP endpoint. */
 export class OidcMcpBearerVerifier implements ExternalMcpBearerVerifier {
+  readonly #accessScopes: readonly string[] | null;
   readonly #algorithms: string[];
   readonly #audience: string;
   readonly #fetch: typeof globalThis.fetch;
@@ -89,9 +115,15 @@ export class OidcMcpBearerVerifier implements ExternalMcpBearerVerifier {
   readonly #issuer: string;
   readonly #jwks: ReturnType<typeof createRemoteJWKSet>;
   readonly #provider: string;
+  readonly #subjectClaim: string;
+  readonly #tokenIssuer: string;
   readonly #userInfoEndpoint: string | null;
 
   constructor(config: OidcMcpBearerVerifierConfig) {
+    if (config.accessScopes?.length === 0) {
+      throw new Error("The OIDC MCP access scopes must name at least one scope.");
+    }
+    this.#accessScopes = config.accessScopes ?? null;
     this.#algorithms = [...(config.algorithms ?? defaultAlgorithms)];
     this.#audience = config.audience;
     const providerFetch = config.fetch ?? globalThis.fetch;
@@ -101,6 +133,15 @@ export class OidcMcpBearerVerifier implements ExternalMcpBearerVerifier {
     // Browser login records the same provider name, so one person keeps one
     // membership whether they arrive through the interface or through MCP.
     this.#provider = `oidc:${this.#issuer}`;
+    this.#subjectClaim = requireOidcSubjectClaim(
+      config.subjectClaim ?? defaultOidcSubjectClaim,
+      "The OIDC subject claim",
+    );
+    const tokenIssuer = config.tokenIssuer ?? this.#issuer;
+    if (normalizeOidcIssuer(tokenIssuer) !== this.#issuer) {
+      throw new Error("The OIDC token issuer must name the configured issuer.");
+    }
+    this.#tokenIssuer = tokenIssuer;
     this.#userInfoEndpoint = config.userInfoEndpoint ?? null;
     this.#jwks = createRemoteJWKSet(new URL(config.jwksUri), {
       cacheMaxAge: jwksCacheMilliseconds,
@@ -118,13 +159,13 @@ export class OidcMcpBearerVerifier implements ExternalMcpBearerVerifier {
 
   readonly verify = Effect.fn("OidcMcpBearerVerifier.verify")(
     function*(this: OidcMcpBearerVerifier, credential: Redacted.Redacted) {
-      const {claims} = yield* this.#verifiedToken(credential);
+      const claims = yield* this.#verifiedClaims(credential);
       const verified: VerifiedExternalMcpBearer = {
         clientId: claims.client_id ?? claims.azp ?? null,
         expiresAt: claims.exp,
         provider: this.#provider,
-        scopes: tokenScopes(claims.scope),
-        subject: claims.sub,
+        scopes: claims.scopes,
+        subject: claims.subject,
       };
       return verified;
     },
@@ -139,24 +180,25 @@ export class OidcMcpBearerVerifier implements ExternalMcpBearerVerifier {
       if (verified.provider !== this.#provider) {
         return yield* invalidToken("The access token issuer is not supported.");
       }
-      const {claims, payload} = yield* this.#verifiedToken(credential);
-      if (claims.sub !== verified.subject) {
+      const claims = yield* this.#verifiedClaims(credential);
+      if (claims.subject !== verified.subject) {
         return yield* invalidToken(
           "The access token names a different subject than the verified one.",
         );
       }
-      const groups = yield* readOidcGroupsClaim(payload, this.#groupsClaim);
       const email = emailOf(claims);
-      if (email !== null) return this.#identityOf(claims, email, groups);
-      return yield* this.#userInfoIdentity(credential, claims.sub, groups);
+      if (email !== null) {
+        return this.#identityOf(claims, claims.subject, email, claims.groups);
+      }
+      return yield* this.#userInfoIdentity(credential, claims);
     },
   );
 
   /** Verify signature, issuer, audience, and expiry, then read the claims. */
-  #verifiedToken(
+  #verifiedClaims(
     credential: Redacted.Redacted,
   ): Effect.Effect<
-    VerifiedAccessToken,
+    AccessTokenClaims,
     AuthenticationRequired | IdentityProviderFailure
   > {
     return Effect.tryPromise({
@@ -165,7 +207,7 @@ export class OidcMcpBearerVerifier implements ExternalMcpBearerVerifier {
           algorithms: this.#algorithms,
           audience: this.#audience,
           clockTolerance,
-          issuer: this.#issuer,
+          issuer: this.#tokenIssuer,
         });
         return result;
       },
@@ -173,7 +215,31 @@ export class OidcMcpBearerVerifier implements ExternalMcpBearerVerifier {
     }).pipe(
       Effect.flatMap(({payload, protectedHeader}) =>
         decodeClaims(payload, protectedHeader).pipe(
-          Effect.map((claims): VerifiedAccessToken => ({claims, payload})),
+          Effect.flatMap((claims): Effect.Effect<
+            AccessTokenClaims,
+            AuthenticationRequired | IdentityProviderFailure
+          > => {
+            const scopes = tokenScopes(claims.scope, claims.scp);
+            if (
+              this.#accessScopes !== null &&
+              !grantsMcpAccessScope(scopes, this.#accessScopes)
+            ) {
+              return Effect.fail(invalidToken(
+                "The OIDC access token grants no Artifact Server MCP scope.",
+              ));
+            }
+            const subject = this.#subjectClaim === defaultOidcSubjectClaim
+              ? claims.sub
+              : oidcSubjectOf(payload, this.#subjectClaim);
+            if (subject === null) {
+              return Effect.fail(invalidToken(
+                `The OIDC access token carries no ${this.#subjectClaim} claim.`,
+              ));
+            }
+            return readOidcGroupsClaim(payload, this.#groupsClaim).pipe(
+              Effect.map((groups) => ({...claims, groups, scopes, subject})),
+            );
+          }),
         )
       ),
     );
@@ -183,8 +249,7 @@ export class OidcMcpBearerVerifier implements ExternalMcpBearerVerifier {
     function*(
       this: OidcMcpBearerVerifier,
       credential: Redacted.Redacted,
-      subject: string,
-      tokenGroups: readonly string[] | null,
+      claims: AccessTokenClaims,
     ) {
       const endpoint = this.#userInfoEndpoint;
       if (endpoint === null) {
@@ -226,7 +291,8 @@ export class OidcMcpBearerVerifier implements ExternalMcpBearerVerifier {
           "The OIDC userinfo endpoint returned an invalid profile.",
         )),
       );
-      if (profile.sub !== subject) {
+      // Userinfo answers with `sub`, whichever claim binds the person here.
+      if (profile.sub !== claims.sub) {
         return yield* providerUnavailable(
           "The OIDC userinfo endpoint returned a different subject.",
         );
@@ -240,12 +306,18 @@ export class OidcMcpBearerVerifier implements ExternalMcpBearerVerifier {
       // The profile answers for groups when it reports them; a lean token's
       // own claim stands otherwise.
       const groups = yield* readOidcGroupsClaim(body, this.#groupsClaim);
-      return this.#identityOf(profile, email, groups ?? tokenGroups);
+      return this.#identityOf(
+        profile,
+        claims.subject,
+        email,
+        groups ?? claims.groups,
+      );
     },
   );
 
   #identityOf(
     claims: ProfileClaims,
+    subject: string,
     email: string,
     groups: readonly string[] | null,
   ): ExternalIdentity {
@@ -258,7 +330,7 @@ export class OidcMcpBearerVerifier implements ExternalMcpBearerVerifier {
       emailVerified: claims.email_verified === true,
       groups,
       provider: this.#provider,
-      subject: claims.sub,
+      subject,
     };
   }
 }
@@ -266,7 +338,7 @@ export class OidcMcpBearerVerifier implements ExternalMcpBearerVerifier {
 function decodeClaims(
   payload: JWTPayload,
   header: JWTHeaderParameters,
-): Effect.Effect<AccessTokenClaims, AuthenticationRequired> {
+): Effect.Effect<DecodedAccessTokenClaims, AuthenticationRequired> {
   // An ID token, logout token, or any other JWT from the same issuer is not a
   // credential for this endpoint even when it names the same audience.
   if (!isAccessTokenType(header.typ)) {
@@ -315,13 +387,15 @@ function displayName(claims: ProfileClaims, email: string): string {
 }
 
 function tokenScopes(
-  value: string | readonly string[] | undefined,
+  ...values: readonly (string | readonly string[] | undefined)[]
 ): readonly string[] {
-  if (value === undefined) return [];
-  if (Predicate.isString(value)) {
-    return [...new Set(value.split(/\s+/u).filter((scope) => scope !== ""))];
-  }
-  return [...new Set(value)];
+  return [...new Set(values.flatMap((value) => {
+    if (value === undefined) return [];
+    if (Predicate.isString(value)) {
+      return value.split(/\s+/u).filter((scope) => scope !== "");
+    }
+    return value;
+  }))];
 }
 
 /** The issuer answered the key set with something other than a key set. */

@@ -75,6 +75,21 @@ export class IdentityAdmissionDenied extends Schema.TaggedError<IdentityAdmissio
   messageField,
 ) {}
 
+/**
+ * A browser login completed at the provider for a person this installation
+ * does not admit. It keeps the provider-reported email so the browser that
+ * just signed in can be told which account was used; never project it into
+ * API or MCP error bodies.
+ */
+export class InteractiveLoginDenied extends Schema.TaggedError<InteractiveLoginDenied>()(
+  "InteractiveLoginDenied",
+  {
+    message: Schema.String,
+    providerEmail: Schema.String,
+    returnTo: Schema.String,
+  },
+) {}
+
 /** An identity-management command conflicts with current installation state. */
 export class IdentityConflict extends Schema.TaggedError<IdentityConflict>()(
   "IdentityConflict",
@@ -388,6 +403,7 @@ export class ArtifactRepositoryFailure extends Schema.TaggedError<ArtifactReposi
       "findIdempotentPublication",
       "findPreviewLease",
       "findStagedUpload",
+      "findStagedUploadGrant",
       "findVersionContent",
       "deleteArtifact",
       "listAgentDispatches",
@@ -429,6 +445,7 @@ export class IdentityRepositoryFailure extends Schema.TaggedError<IdentityReposi
   {
     cause: Schema.Defect(),
     operation: Schema.Literals([
+      "activateMember",
       "admitMember",
       "bindExternalIdentity",
       "consumeLoginAttempt",
@@ -447,7 +464,8 @@ export class IdentityRepositoryFailure extends Schema.TaggedError<IdentityReposi
       "revokeApiKey",
       "revokeApplicationSession",
       "rotateApiKey",
-      "setMemberRole",
+      "updateMemberDisplayName",
+      "updateMemberRole",
     ]),
   },
 ) {}
@@ -482,6 +500,7 @@ const artifactServerFailureSchema = Schema.Union([
   InvalidComment,
   InvalidDispatch,
   IdentityAdmissionDenied,
+  InteractiveLoginDenied,
   IdentityConflict,
   IdentityNotFound,
   IdentityProviderFailure,

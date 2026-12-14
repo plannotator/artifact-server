@@ -322,6 +322,7 @@ function report(changes: Partial<DirectorySyncReport>): DirectorySyncReport {
     reactivated: 0,
     roleChanged: 0,
     deactivated: 0,
+    retained: 0,
     unchanged: 0,
     skipped: 0,
     ...changes,

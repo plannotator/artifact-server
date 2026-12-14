@@ -23,9 +23,8 @@ describe("issuer group roles", () => {
     expect(groupMembershipRole(policy, ["sales", "engineering"])).toBe("member");
   });
 
-  test("no admitted group, no reported groups, or a near miss admits no one", () => {
+  test("no admitted group or a near miss admits no one", () => {
     expect(groupMembershipRole(policy, [])).toBeNull();
-    expect(groupMembershipRole(policy, null)).toBeNull();
     expect(groupMembershipRole(policy, ["sales"])).toBeNull();
     // Names compare exactly: case, paths, and padding are different groups.
     expect(groupMembershipRole(policy, [

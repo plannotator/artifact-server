@@ -9,6 +9,11 @@ import {defaultOidcScopes} from "../identity/oidc-identity-provider.js";
 import {keycloakAdminBaseUrl} from "../identity/keycloak-directory.js";
 import {requireOidcIssuer} from "../identity/oidc-issuer.js";
 import {
+  parseOidcScopeList,
+  requireMcpAccessScopes,
+} from "../identity/oidc-mcp-scopes.js";
+import {requireOidcSubjectClaim} from "../identity/oidc-subject.js";
+import {
   loadOptionalCredential,
   type LoadedSecret,
 } from "../lifecycle/runtime-configuration.js";
@@ -22,8 +27,13 @@ const oidcEnvironmentSchema = z.object({
   ARTIFACT_SERVER_OIDC_DIRECTORY_PROVIDER: z.string().min(1).optional(),
   ARTIFACT_SERVER_OIDC_GROUPS_CLAIM: z.string().trim().min(1).optional(),
   ARTIFACT_SERVER_OIDC_ISSUER: z.string().min(1).optional(),
+  ARTIFACT_SERVER_OIDC_MCP_AUDIENCE: z.string().trim().regex(/^\S+$/u, {
+    message: "ARTIFACT_SERVER_OIDC_MCP_AUDIENCE must be one audience value.",
+  }).optional(),
+  ARTIFACT_SERVER_OIDC_MCP_SCOPES: z.string().trim().min(1).optional(),
   ARTIFACT_SERVER_OIDC_MEMBER_GROUPS: z.string().min(1).optional(),
   ARTIFACT_SERVER_OIDC_SCOPES: z.string().min(1).optional(),
+  ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM: z.string().min(1).optional(),
   ARTIFACT_SERVER_ORIGIN: z.url().optional(),
 });
 
@@ -47,7 +57,10 @@ export interface OidcConfiguration {
   /** Issuer groups that admit people and set their role; null keeps it manual. */
   readonly groupRoles: OidcGroupRoles | null;
   readonly issuer: string;
+  readonly mcpAudience?: string;
+  readonly mcpScopes?: string;
   readonly scopes: string;
+  readonly subjectClaim?: string;
 }
 
 /** Load all-or-nothing OIDC settings, including a file-backed client secret. */
@@ -72,7 +85,10 @@ export async function loadOidcConfiguration(
     parsed.ARTIFACT_SERVER_OIDC_DIRECTORY_PROVIDER === undefined &&
     parsed.ARTIFACT_SERVER_OIDC_CLIENT_ID === undefined &&
     parsed.ARTIFACT_SERVER_OIDC_ISSUER === undefined &&
+    parsed.ARTIFACT_SERVER_OIDC_MCP_AUDIENCE === undefined &&
+    parsed.ARTIFACT_SERVER_OIDC_MCP_SCOPES === undefined &&
     parsed.ARTIFACT_SERVER_OIDC_SCOPES === undefined &&
+    parsed.ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM === undefined &&
     parsed.ARTIFACT_SERVER_OIDC_GROUPS_CLAIM === undefined &&
     parsed.ARTIFACT_SERVER_OIDC_MEMBER_GROUPS === undefined &&
     parsed.ARTIFACT_SERVER_OIDC_ADMINISTRATOR_GROUPS === undefined
@@ -87,7 +103,7 @@ export async function loadOidcConfiguration(
   ];
   if (requiredValues.some((value) => value === undefined)) {
     throw new Error(
-      "Generic OIDC authentication requires ARTIFACT_SERVER_ORIGIN, ARTIFACT_SERVER_BOOTSTRAP_ADMIN_EMAIL, ARTIFACT_SERVER_OIDC_ISSUER, and ARTIFACT_SERVER_OIDC_CLIENT_ID. ARTIFACT_SERVER_OIDC_CLIENT_SECRET or ARTIFACT_SERVER_OIDC_CLIENT_SECRET_FILE and ARTIFACT_SERVER_OIDC_SCOPES are optional.",
+      "Generic OIDC authentication requires ARTIFACT_SERVER_ORIGIN, ARTIFACT_SERVER_BOOTSTRAP_ADMIN_EMAIL, ARTIFACT_SERVER_OIDC_ISSUER, and ARTIFACT_SERVER_OIDC_CLIENT_ID. ARTIFACT_SERVER_OIDC_CLIENT_SECRET or ARTIFACT_SERVER_OIDC_CLIENT_SECRET_FILE, ARTIFACT_SERVER_OIDC_SCOPES, ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM, ARTIFACT_SERVER_OIDC_MCP_AUDIENCE, and ARTIFACT_SERVER_OIDC_MCP_SCOPES are optional.",
     );
   }
   const issuer = requireOidcIssuer(
@@ -95,7 +111,7 @@ export async function loadOidcConfiguration(
     "ARTIFACT_SERVER_OIDC_ISSUER",
   );
   const groupRoles = oidcGroupRoles(parsed);
-  return {
+  let configuration: OidcConfiguration = {
     applicationOrigin: requireString(parsed.ARTIFACT_SERVER_ORIGIN),
     bootstrapAdministratorEmail: requireString(
       parsed.ARTIFACT_SERVER_BOOTSTRAP_ADMIN_EMAIL,
@@ -112,6 +128,35 @@ export async function loadOidcConfiguration(
     issuer,
     scopes: parsed.ARTIFACT_SERVER_OIDC_SCOPES ?? defaultOidcScopes,
   };
+  if (parsed.ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM !== undefined) {
+    configuration = {
+      ...configuration,
+      subjectClaim: requireOidcSubjectClaim(
+        parsed.ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM,
+        "ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM",
+      ),
+    };
+  }
+  if (parsed.ARTIFACT_SERVER_OIDC_MCP_AUDIENCE !== undefined) {
+    requireMcpAccessScopes(
+      parseOidcScopeList(parsed.ARTIFACT_SERVER_OIDC_MCP_SCOPES),
+      {
+        audience: "ARTIFACT_SERVER_OIDC_MCP_AUDIENCE",
+        scopes: "ARTIFACT_SERVER_OIDC_MCP_SCOPES",
+      },
+    );
+    configuration = {
+      ...configuration,
+      mcpAudience: parsed.ARTIFACT_SERVER_OIDC_MCP_AUDIENCE,
+    };
+  }
+  if (parsed.ARTIFACT_SERVER_OIDC_MCP_SCOPES !== undefined) {
+    configuration = {
+      ...configuration,
+      mcpScopes: parsed.ARTIFACT_SERVER_OIDC_MCP_SCOPES,
+    };
+  }
+  return configuration;
 }
 
 /**

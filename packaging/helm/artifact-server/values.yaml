@@ -20,6 +20,7 @@ configuration:
   postgresPoolSize: 10
   requestLogSampleRate: 0.01
   readinessWithdrawalMilliseconds: 1000
+  sessionLifetimeHours: 12
   shutdownDeadlineMilliseconds: 10000
   s3:
     bucket: ""
@@ -45,6 +46,9 @@ identity:
   oidcClientId: ""
   oidcIssuer: ""
   oidcScopes: ""
+  oidcSubjectClaim: ""
+  oidcMcpAudience: ""
+  oidcMcpScopes: ""
   # Opt-in issuer group roles, unset by default so admission stays manual.
   # Either list admits people from the issuer's groups claim and sets their
   # role on every sign-in. Group names match exactly.
