@@ -209,3 +209,47 @@ test("AUTH-004-B AUTH-004-F CMT-017-F: access follows the release, recovers a re
     await stopBrowserFixture(fixture);
   }
 });
+
+test("CMT-017-B CMT-017-F: keyboard focus stays in Share until the user closes it", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page, server, installation} = fixture;
+  try {
+    const {body} = await publishNew(server, installation, {
+      accessSetting: "account_required", content: "<h1>Keyboard review</h1>", idempotencyKey: "share-keyboard-modal",
+    });
+    await page.setViewportSize({width: 320, height: 640});
+    await page.goto(body.links.review);
+    const trigger = page.getByRole("button", {name: "Share", exact: true});
+    await expect(trigger).toBeEnabled();
+    await trigger.press("Enter");
+    const share = page.getByRole("dialog", {name: "Share artifact"});
+    const close = share.getByRole("button", {name: "Close Share"});
+    const agents = share.getByRole("button", {name: "Review with an agent"});
+    await agents.press("Tab");
+    await expect(close).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(agents).toBeFocused();
+
+    await share.getByRole("button", {name: "Manage access"}).press("Enter");
+    const choice = share.getByRole("radio", {name: /Public link/u});
+    await choice.press("Space");
+    const save = share.getByRole("button", {name: "Save access for v1"});
+    await expect(save).toBeEnabled();
+    await save.press("Tab");
+    await expect(share.getByRole("button", {name: "Back to Share"})).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(save).toBeFocused();
+    await expect(choice).toBeChecked();
+    await page.keyboard.press("Escape");
+    await expect(share).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    expect((await page.request.get(body.links.artifact)).status()).toBe(401);
+
+    await trigger.press("Enter");
+    await close.press("Enter");
+    await expect(share).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  } finally {
+    await stopBrowserFixture(fixture);
+  }
+});

@@ -123,15 +123,9 @@ export function ReviewShareControl({
                   </h2>
                   {overview ? null : <p>{details.artifact.name}</p>}
                 </div>
-                <button
-                  aria-label="Close Share"
-                  className="as-icon-button"
-                  disabled={busy}
-                  onClick={() => updateOpen(false)}
-                  type="button"
-                >
+                <Popover.Close aria-label="Close Share" className="as-icon-button" disabled={busy}>
                   <HugeiconsIcon aria-hidden="true" icon={Cancel01Icon} strokeWidth={1.8} />
-                </button>
+                </Popover.Close>
               </header>
 
               {overview ? (
