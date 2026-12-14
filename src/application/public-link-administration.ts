@@ -165,6 +165,8 @@ function makePublicLinkAdministrationService(
       (item) =>
         artifacts.changeAccess({
           accessSetting: accessSettings.accountRequired,
+          // Shutting down a public link must never reopen a restricted artifact to all members.
+          expectedAccessSetting: accessSettings.publicLink,
           artifactId: item.artifactId,
           expectedCurrentVersionId: item.expectedCurrentVersionId,
           idempotencyKey: item.idempotencyKey,

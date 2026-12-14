@@ -98,6 +98,8 @@ export interface RestoreArtifactVersionCommand extends ReadArtifactVersionComman
 /** Input for changing one artifact's read setting. */
 export interface ChangeArtifactAccessCommand extends ReadArtifactCommand {
   readonly accessSetting: AccessSetting;
+  /** The audience the caller saw when choosing an access change. */
+  readonly expectedAccessSetting?: AccessSetting | undefined;
   readonly expectedCurrentVersionId: string;
   readonly idempotencyKey: string;
 }
@@ -515,6 +517,7 @@ function makeArtifactManagementService(
       // Only the owner or an administrator moves an artifact to or from restricted.
       if (
         (artifact.accessSetting === accessSettings.restricted ||
+          command.expectedAccessSetting === accessSettings.restricted ||
           command.accessSetting === accessSettings.restricted) &&
         !mayChangeRestriction(command.principal, artifact)
       ) {
@@ -526,6 +529,7 @@ function makeArtifactManagementService(
       const createdAt = DateTime.formatIso(yield* dependencies.clock.now);
       return yield* dependencies.repository.changeAccessSetting({
         accessSetting: command.accessSetting,
+        expectedAccessSetting: command.expectedAccessSetting ?? artifact.accessSetting,
         artifactId: artifact.id,
         authorizedByPrincipalId: command.principal.authorizedByPrincipalId,
         createdAt,
@@ -535,6 +539,7 @@ function makeArtifactManagementService(
           artifactId: artifact.id,
           expectedCurrentVersionId: command.expectedCurrentVersionId,
           operation: "change_access",
+          expectedAccessSetting: command.expectedAccessSetting,
           principalId: command.principal.id,
           projectId: project.id,
           value: command.accessSetting,
@@ -714,6 +719,7 @@ function makeArtifactManagementService(
 
 interface ManagementInputDigest {
   readonly artifactId: string;
+  readonly expectedAccessSetting?: AccessSetting | undefined;
   readonly expectedCurrentVersionId: string;
   readonly operation:
     | "change_access"

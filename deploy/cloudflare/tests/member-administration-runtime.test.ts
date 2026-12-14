@@ -259,6 +259,18 @@ describe("Cloudflare D1 restricted artifacts", () => {
       "PATCH",
     );
     expect(restricted.status).toBe(200);
+    const stale = await artifactMutation(
+      firstAdministrator,
+      `/api/v1/artifacts/${published.id}/access`,
+      {
+        accessSetting: "public_link",
+        expectedAccessSetting: "account_required",
+        expectedCurrentVersionId: published.currentVersionId,
+      },
+      "PATCH",
+    );
+    expect(stale.status).toBe(409);
+    expect(failureSchema.parse(await stale.json()).error.code).toBe("ARTIFACT_MUTATION_CONFLICT");
     expect((await readArtifact(plainMember, published.id)).status).toBe(404);
     const kept = await readArtifact(firstAdministrator, published.id);
     expect(kept.status).toBe(200);

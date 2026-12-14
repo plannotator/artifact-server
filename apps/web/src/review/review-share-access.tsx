@@ -56,7 +56,7 @@ export function ShareAccess({
     setError(null);
     try {
       const result = await api.changeAccess(
-        artifact.projectId, artifact.id, choice.versionId, selection, crypto.randomUUID(),
+        artifact.projectId, artifact.id, choice.versionId, choice.previous, selection, crypto.randomUUID(),
       );
       const notice = selection === "public_link"
         ? `Version ${current.version.number} is now public.`

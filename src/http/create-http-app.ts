@@ -250,6 +250,7 @@ const restoreVersionSchema = z.object({
 });
 const changeAccessSchema = z.object({
   accessSetting: accessSettingSchema,
+  expectedAccessSetting: accessSettingSchema.optional(),
   expectedCurrentVersionId: z.string().min(1).max(200),
 });
 const transferOwnershipSchema = z.object({
@@ -2208,6 +2209,7 @@ export function createHttpApp(
         ArtifactManagementService.use((management) =>
           management.changeAccess({
             accessSetting: body.accessSetting,
+            expectedAccessSetting: body.expectedAccessSetting,
             artifactId: context.req.param("artifactId"),
             expectedCurrentVersionId: body.expectedCurrentVersionId,
             idempotencyKey: requiredIdempotencyKey(

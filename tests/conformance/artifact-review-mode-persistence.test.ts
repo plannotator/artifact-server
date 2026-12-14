@@ -106,7 +106,14 @@ describe("artifact review mode persistence", () => {
     expect(second.artifact.reviewMode).toBe("interact");
     const management = {...change("interact", "management"), expectedCurrentVersionId: second.version.id};
     expect((await repository.changeTags({...management, tags: ["saved"]})).artifact.reviewMode).toBe("interact");
-    expect((await repository.changeAccessSetting({...management, accessSetting: "account_required", idempotencyKey: "access", inputDigest: "access"})).artifact.reviewMode).toBe("interact");
+    const access = await repository.changeAccessSetting({
+      ...management,
+      accessSetting: "account_required",
+      expectedAccessSetting: second.artifact.accessSetting,
+      idempotencyKey: "access",
+      inputDigest: "access",
+    });
+    expect(access.artifact.reviewMode).toBe("interact");
     const restored = await repository.restoreVersion({...management, idempotencyKey: "restore", inputDigest: "restore", versionId: result.version.id});
     expect(restored.artifact.reviewMode).toBe("interact");
     const listed = await repository.listArtifacts({comments: "all", cursor: null, limit: 10, projectId, restrictedScope: {kind: "all"}, sort: "newest", tags: []});
