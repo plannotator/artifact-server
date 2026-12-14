@@ -18,6 +18,22 @@ There is one member group for each installation. There is no role for each proje
 
 Administrators also see artifacts that their owners restricted, and can give such an artifact to another member when its owner leaves. See [Restricted artifacts](/docs/restricted-artifacts/).
 
+## Admit members automatically with OIDC
+
+By default, an administrator admits each person. An installation that signs people in with a generic OIDC provider can admit them automatically on their first browser sign-in instead. Use this when the provider already controls who may sign in, for example a Google Workspace domain or a Dex connector for your company directory.
+
+Set `ARTIFACT_SERVER_OIDC_AUTO_ADMIT=true`. With Helm, set `identity.oidcAutoAdmit: true`. These rules apply:
+
+- The provider's ID token must carry `email_verified` as the boolean `true`. If the claim is absent or `false`, the person sees the same refusal page as any person who is not admitted.
+- A new person always gets the **Member** role. Automatic admission never grants **Administrator**.
+- A deactivated member stays refused. Automatic admission never reactivates a member.
+- The bootstrap administrator must sign in first.
+- Only browser sign-in admits automatically. An MCP client connects after the person has signed in once in the browser.
+
+Google Workspace, Okta, Keycloak, and Dex send `email_verified`. Microsoft Entra ID does not send it by default. On Entra, admit people explicitly.
+
+To accept only some email domains, set `ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS`, for example `example.com,example.org`. With Helm, use the `identity.oidcAllowedEmailDomains` list. Each entry must equal the whole domain after the `@`: `example.com` does not match `sub.example.com` or `evil-example.com`. The list does not apply to members that an administrator admitted.
+
 ## Change a member's role
 
 1. Open **Settings → Members**.

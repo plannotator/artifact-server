@@ -20,7 +20,7 @@ Each remote deployment needs these boundaries:
 1. Configure one HTTPS application origin.
 2. Configure a separate wildcard content domain.
 3. Configure WorkOS or one generic OIDC provider.
-4. Admit team members through Artifact Server.
+4. Admit team members through Artifact Server, or enable OIDC automatic admission.
 5. Store service credentials outside source control.
 6. Back up the database and artifact files.
 7. Pin release deployments to an immutable image digest.
@@ -38,6 +38,50 @@ External-storage deployments use PostgreSQL and object storage. These deployment
 Local-owner access works only on an exact loopback origin. Do not use it for remote access.
 
 Remote deployments use WorkOS or a generic OIDC provider. Network access and application authorization remain separate controls.
+
+### Admit members through OIDC browser login
+
+By default, an administrator admits each person, and a successful
+identity-provider login without an active membership is refused. For an issuer
+that already controls who may sign in, such as Dex with a corporate connector or
+a Google Workspace domain, set `ARTIFACT_SERVER_OIDC_AUTO_ADMIT=true`. A person
+the issuer signs in is then admitted on their first browser login. The switch
+accepts exactly `true` or `false` and defaults to `false`.
+
+Automatic admission follows these rules:
+
+1. The ID token must carry `email_verified` as the JSON boolean `true`. An absent
+   claim or `false` gets the same refusal page as any unadmitted person. A string
+   such as `"true"` is a malformed token and fails the login.
+2. A new person always gets the member role. Automatic admission never grants
+   administrator. An administrator can change the role later.
+3. A deactivated member stays refused. Automatic admission never reactivates a
+   member, also when the issuer sends a changed email for the same subject.
+4. Existing members keep their role and sign in as before.
+5. The first sign-in on an empty installation is still the bootstrap
+   administrator (`ARTIFACT_SERVER_BOOTSTRAP_ADMIN_EMAIL`). Nobody is admitted
+   automatically before that person signs in.
+6. Only the configured OIDC browser login admits. WorkOS, local-owner login, and
+   MCP bearer tokens keep explicit admission. A person admitted through the
+   browser can then connect an MCP client.
+
+Google Workspace, Okta, Keycloak, and Dex send `email_verified`. Microsoft Entra
+ID does not send it by default, so on Entra nobody is admitted automatically;
+admit people explicitly.
+
+`ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS` optionally limits new members to a
+comma-separated list such as `example.com,example.org`. Leave it unset or empty
+to admit every person the issuer signs in. Each entry is an exact domain without
+wildcards. The server compares it, case-insensitively, with the whole domain after
+the last `@` in the email: `example.com` does not match `sub.example.com`,
+`evil-example.com`, or `example.com.attacker.test`. The list applies only to new
+automatic admissions. A member an administrator admitted can sign in from any
+domain.
+
+Both variables belong to the OIDC configuration family. They require a complete
+OIDC configuration, also when automatic admission is off. An invalid switch value
+or a malformed domain list fails startup. For Helm, use `identity.oidcAutoAdmit`
+and `identity.oidcAllowedEmailDomains`.
 
 ### Use a generic OIDC issuer for MCP
 

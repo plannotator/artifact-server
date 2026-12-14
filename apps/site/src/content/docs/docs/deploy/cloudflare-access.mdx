@@ -62,6 +62,8 @@ Add the non-secret OIDC settings and a non-secret reference for the client secre
 
 Use the exact issuer from Cloudflare's configuration endpoint. Do not copy the client secret into the JSON file.
 
+To admit the people that the Access policy allows on their first sign-in, add `"oidcAutoAdmit": true`. To accept only some email domains, add an `oidcAllowedEmailDomains` array. Automatic admission needs an ID token whose `email_verified` claim is `true`. Check that your Access identity provider sends it before you rely on this setting. [Read the admission rules →](/docs/members-and-api-keys/#admit-members-automatically-with-oidc)
+
 Resolve the referenced secret into the deployment process environment without
 printing it or adding it to shell history:
 
