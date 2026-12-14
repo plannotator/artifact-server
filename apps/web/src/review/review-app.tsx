@@ -382,10 +382,15 @@ function ArtifactReview({
   const openedForSelection = useRef(false);
   const focusCommentsButtonRef = useRef<HTMLButtonElement>(null);
   const focusControlsRestoreRef = useRef<HTMLButtonElement>(null);
+  const activePath = selectedPath ?? selectedVersion?.manifest.entryPath ?? null;
+  const editor = useSelectionEditor(
+    session.principal.id, selectedArtifactId, selectedVersionId, activePath,
+  );
+  const targeting = editor.active !== null && inspectorTab === "comments";
   const {
     catalog: catalogPanelRef, catalogOpen, inspector: inspectorPanelRef, inspectorOpen,
-    onInspectorFocus, overlay, phone, preview: previewPanelRef, setCatalogOpen, setInspectorOpen,
-  } = useReviewPanels(initialLocation.artifactId === null, focusMode);
+    overlay, phone, preview: previewPanelRef, setCatalogOpen, setInspectorOpen,
+  } = useReviewPanels({startInCatalog: initialLocation.artifactId === null, focusMode, targeting});
   const commentsInspectorRef = useRef<ReviewCommentsInspectorHandle>(null);
   const wide = useSyncExternalStore(subscribeToWidth, () => wideScreen.matches);
   const catalogResize = useReviewResizablePanel({
@@ -415,10 +420,6 @@ function ArtifactReview({
   }, []);
   const catalog = useArtifactCatalog(projectId, details, setSelectedArtifactId);
   const {changeProject: changeCatalogProject, items: catalogItems, refreshState: catalogRefreshState} = catalog;
-  const activePath = selectedPath ?? selectedVersion?.manifest.entryPath ?? null;
-  const editor = useSelectionEditor(
-    session.principal.id, selectedArtifactId, selectedVersionId, activePath,
-  );
   const comments = useReviewComments({
     onCreated: catalog.incrementCommentTotal,
     activePath,
@@ -1027,7 +1028,6 @@ function ArtifactReview({
       }
     }
   });
-  const targeting = editor.active !== null && inspectorTab === "comments";
   const covered = overlay !== null && !(overlay === "inspector" && targeting);
   const pageMode = canToggleMode ? (
     <div aria-label="Page mode" className="as-mode-switch" role="group">
@@ -1817,7 +1817,6 @@ function ArtifactReview({
               aria-labelledby={`review-inspector-tab-${inspectorTab}`}
               className="as-inspector__body"
               id="review-inspector-panel"
-              onFocusCapture={onInspectorFocus}
               role="tabpanel"
             >
               {selectedArtifactId === null ? (

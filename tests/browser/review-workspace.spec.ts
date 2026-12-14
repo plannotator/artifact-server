@@ -396,6 +396,15 @@ test("DRF-001-B CMT-015-F: a tablet keeps a docked editor open on rotation and r
     await expect(page.getByRole("separator", {name: "Artifact inspector width"})).toHaveCount(1);
     await expect(skip).toHaveCount(1);
     await expect(editor).toHaveValue("Add dates to the title");
+
+    // After returning to the file, rotating should not cover it with an
+    // editor we are no longer using. Reopening still restores the words.
+    await editor.focus();
+    await page.getByRole("button", {name: "Interact mode"}).focus();
+    await page.setViewportSize(portrait);
+    await expect(open).toBeVisible();
+    await open.tap();
+    await expect(editor).toHaveValue("Add dates to the title");
   } finally {
     await stopBrowserFixture(fixture);
   }

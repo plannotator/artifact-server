@@ -1,4 +1,4 @@
-import {type FocusEvent, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore} from "react";
+import {useCallback, useLayoutEffect, useRef, useState} from "react";
 
 export const phoneScreen = window.matchMedia("(max-width: 720px)");
 const tabletScreen = window.matchMedia("(max-width: 1180px)");
@@ -20,8 +20,12 @@ type Panel = "catalog" | "inspector";
 
 /** Docked panels retain the desktop preference. A narrow viewport starts
  * with the document, and only an explicit action opens a covering panel. */
-export function useReviewPanels(startInCatalog: boolean, focusMode: boolean) {
-  const viewport = useSyncExternalStore(subscribe, layout);
+export function useReviewPanels({startInCatalog, focusMode, targeting}: {
+  readonly startInCatalog: boolean;
+  readonly focusMode: boolean;
+  readonly targeting: boolean;
+}) {
+  const [viewport, setViewport] = useState(layout);
   const [catalogDocked, setCatalogDocked] = useState(true);
   const [inspectorDocked, setInspectorDocked] = useState(true);
   const [drawer, setDrawer] = useState<Panel | null>(() =>
@@ -36,14 +40,21 @@ export function useReviewPanels(startInCatalog: boolean, focusMode: boolean) {
   const inspectorOpen = viewport === "desktop" ? inspectorDocked || drawer === "inspector" : overlay === "inspector";
 
   useLayoutEffect(() => {
-    if (viewport !== "phone") setDrawer((current) => current === "catalog" ? null : current);
-  }, [viewport]);
-
-  // An editor started in a docked inspector must stay mounted when a
-  // tablet rotates. A default, untouched dock should still yield to the file.
-  const onInspectorFocus = useCallback((event: FocusEvent<HTMLElement>) => {
-    if (event.target instanceof HTMLTextAreaElement) setDrawer("inspector");
-  }, []);
+    const update = () => {
+      const next = layout();
+      if (next === viewport) return;
+      // Decide before React removes the old panel. Only carry a selection
+      // or a focused editor across layouts. Other drawers yield to the file.
+      const focused = document.activeElement;
+      const editing = inspector.current !== null
+        && (targeting || (focused instanceof HTMLTextAreaElement && inspector.current.contains(focused)));
+      setDrawer(editing ? "inspector" : null);
+      setViewport(next);
+    };
+    const unsubscribe = subscribe(update);
+    update();
+    return unsubscribe;
+  }, [targeting, viewport]);
 
   const setPanel = useCallback((side: Panel, show: boolean) => {
     const floating = side === "catalog" ? phoneScreen.matches : tabletScreen.matches;
@@ -84,6 +95,6 @@ export function useReviewPanels(startInCatalog: boolean, focusMode: boolean) {
 
   return {
     catalog, catalogOpen, inspector, inspectorOpen, overlay, preview, phone: viewport === "phone",
-    onInspectorFocus, setCatalogOpen, setInspectorOpen,
+    setCatalogOpen, setInspectorOpen,
   };
 }
