@@ -148,7 +148,7 @@ test("AUTH-004-B AUTH-004-F CMT-017-F: access follows the release, recovers a re
     const share = page.getByRole("dialog", {name: "Share artifact"});
     const manage = share.getByRole("button", {name: "Manage access"});
     const publish = share.getByRole("radio", {name: /Public link/u});
-    const privateLink = share.getByRole("radio", {name: /Private/u});
+    const members = share.getByRole("radio", {name: /Signed-in members/u});
     const save = share.getByRole("button", {name: /Save access for/u});
     const latest = share.getByRole("textbox", {name: "latest link"});
     await expect(share.getByText(/only while the release is public/u)).toBeVisible();
@@ -160,7 +160,7 @@ test("AUTH-004-B AUTH-004-F CMT-017-F: access follows the release, recovers a re
     await share.getByRole("button", {name: "Cancel"}).click();
     await expect(manage).toBeFocused();
     await manage.click();
-    await expect(privateLink).toBeChecked();
+    await expect(members).toBeChecked();
     await publish.check();
     const third = await next(second.version.id, "Third");
     const artifactRoute = `**/api/v1/artifacts/${first.artifact.id}?projectId=*`;
@@ -183,7 +183,7 @@ test("AUTH-004-B AUTH-004-F CMT-017-F: access follows the release, recovers a re
     await share.getByRole("button", {name: "Refresh release"}).click();
     await expect(share.getByRole("heading", {name: "Current release · v3"})).toBeVisible();
     await expect(warning).toContainText(conflictText);
-    await expect(privateLink).toBeChecked();
+    await expect(members).toBeChecked();
     await expect(save).toHaveText("Save access for v3");
     await expect(save).toBeDisabled();
     expect((await fetch(first.links.artifact)).status).toBe(401);
@@ -196,7 +196,7 @@ test("AUTH-004-B AUTH-004-F CMT-017-F: access follows the release, recovers a re
     expect(redirect.status).toBe(302);
     expect(redirect.headers.get("location")).toBe(third.links.version);
     await manage.click();
-    await privateLink.check();
+    await members.check();
     await expect(share.getByText(/cannot be recalled/u)).toBeVisible();
     await save.click();
     await expect(share.getByText(/only while the release is public/u)).toBeVisible();

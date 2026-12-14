@@ -71,6 +71,9 @@ export function AgentReview({
     <div className="as-share-agent">
       <AgentLogos />
       <p>Inspect the prompt, then copy it into your agent. Nothing is sent automatically.</p>
+      {details.artifact.accessSetting === "restricted" ? (
+        <p>Restricted files require the owner’s credentials or an administrator’s direct sign-in. Service keys cannot read them.</p>
+      ) : null}
       <CopyField
         action="Copy review prompt"
         label="Review prompt"
@@ -111,6 +114,8 @@ function buildAgentReviewPrompt(
   const manifestResource = `artifact://projects/${details.artifact.projectId}/artifacts/${details.artifact.id}/versions/${selectedVersion.version.id}/manifest`;
 
   const publicRelease = details.artifact.accessSetting === "public_link";
+  const restricted = details.artifact.accessSetting === "restricted";
+  const access = publicRelease ? "public link" : restricted ? "owner and administrators only" : "signed-in members";
   const publicVersion = publicRelease && details.current.version.id === selectedVersion.version.id;
   return `Review this Artifact Server artifact. Inspect the exact saved version below and do not silently substitute a newer version.
 
@@ -122,9 +127,11 @@ Project ID: ${details.artifact.projectId}
 Artifact ID: ${details.artifact.id}
 Version: ${selectedVersion.version.number}
 Version ID: ${selectedVersion.version.id}
-Review and comments require server access.
+${restricted
+  ? "Restricted artifact. Sign in directly as the owner or an administrator, or use the owner’s scoped key. Service keys cannot read it."
+  : "Review and comments require server access."}
 Raw version access: ${publicVersion ? "public while current" : "authorized session required"}
-Latest release: v${details.current.version.number}, ${publicRelease ? "public link" : "private"}
+Latest release: v${details.current.version.number}, ${access}
 Review and comment: ${reviewLink}
 Raw exact version: ${selectedVersion.links.version}
 Moving latest link (works only while public): ${details.links.artifact}
@@ -138,8 +145,8 @@ Preferred path — Artifact Server MCP:
 
 If Artifact Server MCP is not connected:
 - Local setup: run artifactserver connect, then retry with MCP.
-- Remote or team setup: add ${serverOrigin}/mcp to the agent and complete browser sign-in, or use an administrator-issued scoped key when OAuth is unavailable.
-- Direct HTTP fallback: GET ${apiUrl.toString()} with an admitted session or scoped API key.
+- Remote or team setup: add ${serverOrigin}/mcp to the agent and complete browser sign-in.
+- Direct HTTP fallback: GET ${apiUrl.toString()} with ${restricted ? "the owner’s scoped key or a direct administrator session" : "an admitted session or scoped API key"}.
 - curl example: curl --fail-with-body --header "Authorization: Bearer $ARTIFACT_SERVER_API_KEY" '${apiUrl.toString()}'
 
 Never paste credentials into chat, source files, or the review. If access fails, state which connection or permission is missing.`;

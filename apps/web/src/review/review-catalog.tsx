@@ -7,7 +7,7 @@ import {HugeiconsIcon} from "@hugeicons/react";
 import {useLayoutEffect, useRef} from "react";
 
 import type {ArtifactDetails} from "@/api/client";
-import {formatTimestamp} from "@/lib/presentation";
+import {accessSettingLabel, formatTimestamp} from "@/lib/presentation";
 import type {ArtifactCatalog} from "./use-artifact-catalog.ts";
 
 const catalogDate = new Intl.DateTimeFormat(undefined, {day: "numeric", month: "short"});
@@ -211,7 +211,7 @@ function CatalogRow({
   readonly versionCount: number;
 }) {
   const isPublic = artifact.accessSetting === "public_link";
-  const access = isPublic ? "Public link" : "Private";
+  const access = accessSettingLabel(artifact.accessSetting);
   const versionLabel = `${versionCount} version${versionCount === 1 ? "" : "s"}`;
   const discussionLabel = commentCount === null
     ? "Comment total unavailable"

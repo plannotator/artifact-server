@@ -269,7 +269,7 @@ function InspectorRow({
 function AccessPill({access}: {readonly access: ArtifactDetails["artifact"]["accessSetting"]}) {
   return (
     <span className="as-pill" data-access={access}>
-      {access === "public_link" ? "public" : "private"}
+      {access === "public_link" ? "public" : access === "restricted" ? "restricted" : "members"}
     </span>
   );
 }

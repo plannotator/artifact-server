@@ -10,7 +10,7 @@ import {HugeiconsIcon} from "@hugeicons/react";
 import {Popover} from "@base-ui/react/popover";
 import {useEffect, useRef, useState} from "react";
 
-import type {ArtifactDetails, ArtifactVersion, ReviewMode} from "@/api/client";
+import type {ArtifactDetails, ArtifactVersion, Principal, ReviewMode} from "@/api/client";
 import {CopyField} from "./copy-field.tsx";
 import {ShareAccess} from "./review-share-access.tsx";
 import {AgentReview} from "./review-share-agent.tsx";
@@ -23,6 +23,7 @@ interface ReviewShareControlProps {
   readonly initialMode: ReviewMode | null;
   readonly onArtifactChanged: (artifact: ArtifactDetails["artifact"]) => void;
   readonly onRefresh: () => Promise<void>;
+  readonly principal: Principal;
   readonly selectedPath: string | null;
   readonly selectedVersion: ArtifactVersion | null;
   readonly supportsMode: boolean;
@@ -31,7 +32,7 @@ interface ReviewShareControlProps {
 
 /** Both headers offer the same pinned Review, latest release and raw entry URLs. */
 export function ReviewShareControl({
-  canManageAccess, details, initialMode, onArtifactChanged, onRefresh, selectedPath,
+  canManageAccess, details, initialMode, onArtifactChanged, onRefresh, principal, selectedPath,
   selectedVersion, supportsMode, triggerClassName,
 }: ReviewShareControlProps) {
   const [open, setOpen] = useState(false);
@@ -70,6 +71,7 @@ export function ReviewShareControl({
     : null;
   const reviewLink = selectedVersion === null ? "" : exactReviewLink(selectedVersion, path, mode);
   const isPublic = details?.artifact.accessSetting === "public_link";
+  const restricted = details?.artifact.accessSetting === "restricted";
   const isCurrent = selectedVersion?.version.id === release?.version.id;
   const overview = screen === "overview";
   const showOverview = (): void => setScreen("overview");
@@ -137,7 +139,9 @@ export function ReviewShareControl({
                   <section className="as-share-review">
                     <h3>Review version {selectedVersion.version.number}</h3>
                     <p className="as-share-path">{path ?? selectedVersion.manifest.entryPath}</p>
-                    <p>Opens the discussion for people with server access.</p>
+                    <p>{restricted
+                      ? "Only the owner and installation administrators can open this discussion."
+                      : "Opens the discussion for people with server access."}</p>
                     {supportsMode ? (
                       <label className="as-share-mode">
                         Open in
@@ -169,7 +173,9 @@ export function ReviewShareControl({
                       <HugeiconsIcon aria-hidden="true" icon={isPublic ? Globe02Icon : SecurityLockIcon} size={15} />
                       {isPublic
                         ? "Anyone with the link can open the current release on this server."
-                        : "Private files. Share the Review link with members."}
+                        : restricted
+                          ? "Restricted files. Only the owner and installation administrators have access."
+                          : "Signed-in members can open these files from Review."}
                     </p>
                     {notice === null ? null : (
                       <p className="as-share-message" data-tone="notice" role="status">{notice}</p>
@@ -183,7 +189,7 @@ export function ReviewShareControl({
                     <div>
                       <h4>Raw version {selectedVersion.version.number}</h4>
                       <p>
-                        {isCurrent && isPublic ? "Public while current" : "Private"} · {selectedVersion.manifest.entryPath}
+                        {isCurrent && isPublic ? "Public while current" : restricted ? "Restricted" : "Private"} · {selectedVersion.manifest.entryPath}
                       </p>
                       {isPublic && isCurrent ? null : <p>Open raw from Review first to authorize this browser.</p>}
                       <CopyField label="raw link" value={selectedVersion.links.version} />
@@ -212,6 +218,7 @@ export function ReviewShareControl({
                   details={details}
                   onCancel={showOverview}
                   onRefresh={onRefresh}
+                  principal={principal}
                   onSaved={(artifact, message) => {
                     onArtifactChanged(artifact);
                     setNotice(message);

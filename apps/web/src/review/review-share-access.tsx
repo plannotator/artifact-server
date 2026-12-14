@@ -1,5 +1,5 @@
 import {useState} from "react";
-import {api, ApiError, type AccessSetting, type ArtifactDetails} from "@/api/client";
+import {api, ApiError, type AccessSetting, type ArtifactDetails, type Principal} from "@/api/client";
 
 interface AccessChoice {
   readonly versionId: string;
@@ -8,9 +8,10 @@ interface AccessChoice {
 }
 
 export function ShareAccess({
-  details, viewing, busy, setBusy, onCancel, onRefresh, onSaved,
+  details, principal, viewing, busy, setBusy, onCancel, onRefresh, onSaved,
 }: {
   readonly details: ArtifactDetails;
+  readonly principal: Principal;
   readonly viewing: number;
   readonly busy: boolean;
   readonly setBusy: (busy: boolean) => void;
@@ -19,6 +20,12 @@ export function ShareAccess({
   readonly onSaved: (artifact: ArtifactDetails["artifact"], notice: string) => void;
 }) {
   const {artifact, current} = details;
+  const owner = principal.kind === "human" && principal.id === artifact.ownerPrincipalId;
+  const canRestrict = owner || (
+    principal.kind === "human"
+    && principal.authorizedByPrincipalId === null
+    && principal.membershipRole === "administrator"
+  );
   const [choice, setChoice] = useState<AccessChoice | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [needsRefresh, setNeedsRefresh] = useState(false);
@@ -51,9 +58,13 @@ export function ShareAccess({
       const result = await api.changeAccess(
         artifact.projectId, artifact.id, choice.versionId, selection, crypto.randomUUID(),
       );
-      onSaved(result.artifact, result.warning ?? (selection === "public_link"
+      const notice = selection === "public_link"
         ? `Version ${current.version.number} is now public.`
-        : `Version ${current.version.number} now requires an authorized session.`));
+        : selection === "restricted"
+          ? "Access is now limited to the owner and installation administrators."
+          : "All signed-in members now have access.";
+      const warning = artifact.accessSetting === "public_link" ? result.warning : null;
+      onSaved(result.artifact, warning === null ? notice : `${notice} ${warning}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Access could not be changed.");
       if (caught instanceof ApiError && caught.status === 409) {
@@ -71,15 +82,25 @@ export function ShareAccess({
       <p className="as-share-path">{current.manifest.entryPath}</p>
       <p>
         {viewing === current.version.number ? null : `You’re viewing v${viewing}. `}
-        Access follows the current release, including future versions.
-        Earlier files, comments and history stay private.
+        The public link follows the latest release. It never includes earlier versions, comments or history.
       </p>
       <fieldset disabled={busy || needsRefresh}>
         <legend className="as-visually-hidden">Who can open the current release</legend>
+        {canRestrict ? (
+          <ShareAccessOption
+            checked={selection === "restricted"}
+            description={owner
+              ? "Only you and installation administrators can find this artifact and open its files or comments."
+              : "Other members can’t find or open this artifact. The owner and installation administrators keep access."}
+            label={owner ? "Only me" : "Owner and admins"}
+            onChange={() => choose("restricted")}
+            value="restricted"
+          />
+        ) : null}
         <ShareAccessOption
           checked={selection === "account_required"}
-          description="Only people with access to this server can open the files."
-          label="Private"
+          description="Everyone signed in here can find this artifact, its files and its discussion."
+          label="Signed-in members"
           onChange={() => choose("account_required")}
           value="account_required"
         />
@@ -93,9 +114,14 @@ export function ShareAccess({
       </fieldset>
       {selection === artifact.accessSetting ? null : (
         <p className="as-share-access-warning">
+          {artifact.accessSetting === "restricted"
+            ? "All members will also see previous versions and comments. "
+            : null}
           {selection === "public_link"
             ? "Anyone can forward this link. It won’t make a local server reachable from the internet."
-            : "Copies people already downloaded or cached cannot be recalled."}
+            : artifact.accessSetting === "public_link"
+              ? "Copies people already downloaded or cached cannot be recalled."
+              : "Other members will lose access. Any copy in the Git history mirror will be removed."}
         </p>
       )}
       {error !== null || changed ? (

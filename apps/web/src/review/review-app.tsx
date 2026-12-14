@@ -55,6 +55,7 @@ import {
   type Project,
   type Session,
 } from "@/api/client";
+import {accessSettingLabel} from "@/lib/presentation";
 import {CatalogBrowser, InlineState} from "./review-catalog.tsx";
 import {useArtifactCatalog} from "./use-artifact-catalog.ts";
 import artifactServerAnimationUrl from "./assets/artifact-server.svg";
@@ -732,6 +733,7 @@ function ArtifactReview({
   };
   const share = {
     canManageAccess,
+    principal: session.principal,
     details,
     initialMode: modeOverride,
     onArtifactChanged: updateArtifact,
@@ -1530,7 +1532,7 @@ function ArtifactReview({
                       size={15}
                       strokeWidth={1.8}
                     />
-                    {details.artifact.accessSetting === "public_link" ? "Public link" : "Private"}
+                    {accessSettingLabel(details.artifact.accessSetting)}
                   </span>
                 </>
               ) : null}

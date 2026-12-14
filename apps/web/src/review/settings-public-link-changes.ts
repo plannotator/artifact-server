@@ -36,7 +36,7 @@ export async function prepareRetry(failure: LinkFailure): Promise<LinkChange | n
   const {command, item, result} = failure;
   if (result.retry === "same_command") return {command, item};
   const details = await api.artifact(item.project.id, item.artifact.id);
-  if (details.artifact.accessSetting === "account_required") return null;
+  if (details.artifact.accessSetting !== "public_link") return null;
   const updated = {...item, artifact: details.artifact, currentVersion: details.current.version};
   const change = prepareChange(updated);
   return item.currentVersion.id === updated.currentVersion.id
