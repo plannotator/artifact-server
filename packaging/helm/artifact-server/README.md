@@ -164,7 +164,10 @@ identity:
 
 Every sign-in and every MCP token then admits the person with the role their
 groups grant, changes that role when the groups change, and deactivates the
-member when no listed group remains. The values are unset by default, and the
+member when no listed group remains. A token without the groups claim changes
+nothing, and the last active administrator is never demoted or deactivated.
+Settings then refuses manual admission, role changes, and reactivation. The
+values are unset by default, and the
 chart rejects them without an OIDC issuer and client, a claim name without a
 group list, and group names containing commas. See the deployment guide for the
 issuer side.
@@ -177,9 +180,10 @@ client secret. `identity.oidcDirectoryProvider` defaults to `keycloak`, the only
 provider. The chart then adds the `<release>-sync-directory` CronJob, which runs
 `maintenance sync-directory --once` on `directorySync.schedule` (every ten
 minutes by default) with `concurrencyPolicy: Forbid`, and counts one more
-Postgres connection against `configuration.postgresConnectionBudget`. The chart
-rejects directory values without the OIDC issuer, client, and group lists, and a
-client ID without its secret key.
+Postgres connection against `configuration.postgresConnectionBudget`. Only that
+CronJob mounts the directory client secret and receives the directory settings.
+The chart rejects directory values without the OIDC issuer, client, and group
+lists, and a client ID without its secret key.
 
 ```yaml
 identity:

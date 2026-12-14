@@ -190,26 +190,47 @@ client. With none of these set, nothing changes.
 While the policy is on, every browser sign-in and every MCP access token is
 checked against it. The email must still be verified. Then:
 
-- a person in an administrator group is an administrator;
-- otherwise, a person in a member group is a member;
-- otherwise the person is refused, and an existing member is deactivated, which
-  also ends their sessions and revokes their personal API keys.
+| The sign-in reports | An active member | Anyone else |
+| --- | --- | --- |
+| An administrator group | Is or becomes an administrator | Is admitted or restored as an administrator |
+| A member group, no administrator group | Is or becomes a member | Is admitted or restored as a member |
+| A groups claim with no configured group | Is deactivated and refused | Is refused |
+| No groups claim at all | Keeps their role and status | Is refused |
 
-A role that differs from the current one is changed at once, so removing someone
-from the administrator group demotes them on their next sign-in or MCP call.
-Someone deactivated this way returns as the same member when they rejoin a
-group. The bootstrap administrator email admits no one under the policy, and the
-issuer is authoritative: removing the last administrator from the administrator
-group leaves the installation without one until a member of that group signs
-in. An open browser session follows its member's current role, but the issuer
-is consulted only at sign-in and on MCP calls, so a group change reaches that
-session through the person's next sign-in or MCP call.
+Deactivation also ends the person's sessions and revokes their personal API
+keys. Someone deactivated this way returns as the same member when they rejoin
+a group. The bootstrap administrator email admits no one under the policy.
+
+A missing claim is not an empty list: a token without the claim tells the
+server nothing about groups, so it changes nothing. Make sure the claim reaches
+every token you want to change access.
+
+Two rules always win over the groups:
+
+- The last active administrator is never demoted or deactivated by groups.
+  They keep their role and can still sign in. Add someone else to the
+  administrator group, let them sign in once, and the next sign-in of the
+  former administrator applies their groups.
+- In local-owner mode, the local administrator never changes.
+
+The groups are the only source of admission, role, and reactivation. In
+**Settings → Members**, the page says so, and the server refuses admitting
+people, changing roles, and reactivating members (`409 IDENTITY_CONFLICT`).
+Renaming and deactivating still work. Deactivation cuts someone off at once,
+but if their groups still admit them, their next sign-in restores them; remove
+them from the groups to keep them out.
+
+An open browser session follows its member's current role, but the issuer is
+consulted only at sign-in and on MCP calls, so a group change reaches that
+session through the person's next sign-in or MCP call, or the next directory
+sync.
 
 The browser reads the claim from the ID token. MCP reads it from the access
-token, or from the userinfo response when the token carries no email. A claim
-that is present but is not a list of strings fails the sign-in as a provider
-error. Because MCP checks groups on every call, give the access token both the
-email and the groups claim; a lean token sends each call to userinfo.
+token, or from the userinfo response when the token carries no email and
+userinfo reports the claim. A claim that is present but is not a list of
+strings fails the sign-in as a provider error. Because MCP checks groups on
+every call, give the access token both the email and the groups claim; a lean
+token sends each call to userinfo.
 
 In Keycloak:
 
@@ -219,7 +240,8 @@ In Keycloak:
    fine), add a mapper of type **Group Membership** with token claim name
    `groups`, **Full group path** off, and **Add to ID token**,
    **Add to access token**, and **Add to userinfo** on. With the full path on,
-   the claim says `/artifact-admins` and must be configured that way.
+   the claim says `/artifact-admins` and must be configured that way, and the
+   directory sync below cannot be used.
 3. Configure the server:
 
    ```sh
@@ -248,13 +270,24 @@ human members match it:
 - missing people are admitted, deactivated ones are restored, and roles are
   changed where they differ;
 - every other active member is deactivated, which ends their sessions and
-  revokes their personal API keys. Service API keys are not touched.
+  revokes their personal API keys. Service API keys are not touched;
+- the last active administrator and the local-owner administrator are never
+  demoted or deactivated. The pass counts them as `retained`.
 
-The pass reads the whole directory before it writes anything. A configured group
-that does not exist, a token or HTTP error, a failed page, or a directory with
-no eligible user stops the pass with a non-zero exit and changes nothing. A
-successful pass prints one JSON line:
-`{"groups":2,"directoryUsers":40,"admitted":1,"reactivated":0,"roleChanged":0,"deactivated":0,"unchanged":39,"skipped":0}`.
+The pass reads the whole directory before it writes anything, and it stops with
+a non-zero exit and changes nothing when:
+
+- a configured group does not exist or reports no members. A group that is
+  really empty must be removed from the configuration;
+- the token request or any admin request fails, times out, or redirects;
+- pages repeat members already read;
+- no enabled user with a verified email remains.
+
+Only an empty page ends a group's read, so a proxy that serves shorter pages
+cannot end it early. The sync never follows redirects, so its client secret
+reaches only the discovered token endpoint. A successful pass prints one JSON
+line:
+`{"groups":2,"directoryUsers":40,"admitted":1,"reactivated":0,"roleChanged":0,"deactivated":0,"retained":0,"unchanged":39,"skipped":0}`.
 Display names come from first and last name, else the username, else the email;
 an existing member keeps its display name. Synced members bind to their OIDC
 subject at their first sign-in, by verified email, exactly as other members do.
@@ -286,9 +319,15 @@ The Helm chart enables the `<release>-sync-directory` CronJob as soon as
 `identity.oidcDirectoryClientId` is set. It runs every ten minutes by default
 (`directorySync.schedule`), never overlaps itself, and uses the same image,
 service account, security context, environment, and Secret mounts as the
-staging cleanup. It holds one Postgres connection while it runs, so raise
-`configuration.postgresConnectionBudget` by one. `config check` reports the
-directory under `configuration.oidcDirectory`.
+staging cleanup. Only this CronJob receives the directory client secret and
+the `ARTIFACT_SERVER_OIDC_DIRECTORY_*` settings; serving pods never do. It
+holds one Postgres connection while it runs, so raise
+`configuration.postgresConnectionBudget` by one. `config check` in the CronJob
+reports the directory under `configuration.oidcDirectory`.
+
+A pass writes to storage directly. A server replica may keep serving a cached
+session for up to its authentication cache lifetime after the pass deactivates
+that member.
 
 ## Back up the installation
 
