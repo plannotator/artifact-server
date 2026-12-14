@@ -90,6 +90,7 @@ describe("artifactserver maintenance sync-directory", () => {
       reactivated: 0,
       roleChanged: 0,
       deactivated: 0,
+      retained: 0,
       unchanged: 0,
       skipped: 1,
     })]);

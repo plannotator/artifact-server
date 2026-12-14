@@ -8,7 +8,9 @@ import {z} from "zod";
 import type {DirectorySyncReport} from
   "../../src/application/directory-sync.js";
 import {
+  type BrowserAccess,
   browserLoginKinds,
+  localOwnerBrowserAccess,
   privateTeamBrowserAccess,
 } from "../../src/core/browser-access.js";
 import type {OidcGroupRoles} from "../../src/identity/oidc-groups-claim.js";
@@ -71,7 +73,7 @@ describe("Keycloak directory sync", () => {
     await removeTestInstallation(installation);
   });
 
-  test("admits every group member with its role across pages, administrators winning", async () => {
+  test("AUTH-044-B: admits every group member with its role across pages, administrators winning", async () => {
     const many = Array.from(
       {length: 205},
       (_, index) => keycloakUser(`user${String(index).padStart(3, "0")}`),
@@ -105,6 +107,9 @@ describe("Keycloak directory sync", () => {
       first: "200",
       max: "100",
     });
+    // Only an empty page ends a group, so the read past the last member is
+    // the final request for it.
+    expect(memberPages.filter((query) => query.first === "206")).toHaveLength(1);
     expect(memberPages.filter((query) => query.first === "300")).toEqual([]);
     expect(keycloak.adminRequests()
       .filter((request) => request.path === "/groups")
@@ -148,16 +153,74 @@ describe("Keycloak directory sync", () => {
       status: "active",
     });
 
-    // The issuer decides who administers: the last administrator leaves too.
-    keycloak.groups.set(administrators, []);
-    keycloak.groups.set(users, [keycloakUser("ada")]);
+  });
+
+  test("AUTH-042-F: a directory that drops every administrator keeps the last active one and the local owner", async () => {
+    keycloak.groups.set(administrators, [keycloakUser("ada"), keycloakUser("bob")]);
+    keycloak.groups.set(users, [keycloakUser("carol")]);
+    await sync();
+
+    // Bob leaves the administrator group while Ada stays: an ordinary demotion.
+    keycloak.groups.set(administrators, [keycloakUser("ada")]);
+    keycloak.groups.set(users, [keycloakUser("bob"), keycloakUser("carol")]);
     expect(await sync()).toEqual(report({
-      deactivated: 2,
-      directoryUsers: 1,
+      directoryUsers: 3,
+      roleChanged: 1,
+      unchanged: 2,
+    }));
+
+    // Now no eligible administrator is left: Ada would be the one demoted or
+    // removed, and she is the last active administrator, so she stays.
+    keycloak.groups.set(administrators, [keycloakUser("erin", {enabled: false})]);
+    keycloak.groups.set(users, [keycloakUser("ada"), keycloakUser("carol")]);
+    expect(await sync()).toEqual(report({
+      deactivated: 1,
+      directoryUsers: 3,
+      retained: 1,
+      skipped: 1,
       unchanged: 1,
     }));
-    expect(byEmail(members(installation), "bob@example.test"))
-      .toMatchObject({role: "member", status: "inactive"});
+    keycloak.groups.set(users, [keycloakUser("carol")]);
+    expect(await sync()).toEqual(report({
+      directoryUsers: 2,
+      retained: 1,
+      skipped: 1,
+      unchanged: 1,
+    }));
+    expect(members(installation).map(({email, role, status}) => ({email, role, status})))
+      .toEqual([
+        {email: "ada@example.test", role: "administrator", status: "active"},
+        {email: "bob@example.test", role: "member", status: "inactive"},
+        {email: "carol@example.test", role: "member", status: "active"},
+      ]);
+
+    // Once the directory names another administrator, Ada can leave.
+    keycloak.groups.set(administrators, [keycloakUser("dave")]);
+    expect(await sync()).toEqual(report({
+      admitted: 1,
+      deactivated: 1,
+      directoryUsers: 2,
+      unchanged: 1,
+    }));
+    expect(byEmail(members(installation), "ada@example.test"))
+      .toMatchObject({role: "administrator", status: "inactive"});
+
+    // A local-owner installation keeps its stable administrator even when a
+    // directory omits it and another administrator exists.
+    const owner = await createTestInstallation();
+    try {
+      keycloak.groups.set(administrators, [keycloakUser("dave")]);
+      keycloak.groups.set(users, [keycloakUser("carol")]);
+      await sync(keycloak.clientSecret, owner, localOwnerBrowserAccess);
+      const ownerEmail = "local-administrator@artifactserver.invalid";
+      insertAdministrator(owner, ownerEmail);
+      expect(await sync(keycloak.clientSecret, owner, localOwnerBrowserAccess))
+        .toEqual(report({directoryUsers: 2, retained: 1, unchanged: 2}));
+      expect(byEmail(members(owner), ownerEmail))
+        .toMatchObject({role: "administrator", status: "active"});
+    } finally {
+      await removeTestInstallation(owner);
+    }
   });
 
   test("disabled, unverified, and email-less users are skipped and lose membership", async () => {
@@ -184,7 +247,7 @@ describe("Keycloak directory sync", () => {
       ]);
   });
 
-  test("an unknown group, a token failure, a failed page, or an empty directory changes nothing", async () => {
+  test("AUTH-044-F: an unreadable, partial, or empty directory changes nothing, and the secret never leaves the token endpoint", async () => {
     const many = Array.from({length: 150}, (_, index) => keycloakUser(`user${index}`));
     keycloak.groups.set(administrators, [keycloakUser("ada")]);
     keycloak.groups.set(users, many);
@@ -220,9 +283,42 @@ describe("Keycloak directory sync", () => {
 
     await expect(sync("wrong-secret")).rejects.toThrow("HTTP 401");
     expect(members(installation)).toEqual(baseline);
+
+    keycloak.groups.set(administrators, [keycloakUser("ada")]);
+    keycloak.groups.set(users, many);
+
+    // An empty configured group reads as a failed read, not as everyone in it
+    // leaving at once.
+    keycloak.groups.set(users, []);
+    await expect(sync()).rejects.toThrow(
+      `The directory reported no members in the configured group ${users}; nothing was changed.`,
+    );
+    expect(members(installation)).toEqual(baseline);
+    keycloak.groups.set(users, many);
+
+    // A server that serves shorter pages than requested is read to the end.
+    keycloak.capMembersPage(40);
+    expect(await sync()).toEqual(report({directoryUsers: 151, unchanged: 151}));
+    keycloak.capMembersPage(null);
+
+    // A pager that ignores the offset is caught instead of trusted.
+    keycloak.ignoreMembersOffset(true);
+    await expect(sync()).rejects.toThrow(
+      `The Keycloak members of ${administrators} repeated across pages.`,
+    );
+    expect(members(installation)).toEqual(baseline);
+    keycloak.ignoreMembersOffset(false);
+
+    // A redirected token request is refused, and the client secret is never
+    // replayed to the redirect target.
+    keycloak.redirectTokenRequests(true);
+    await expect(sync()).rejects.toThrow("The Keycloak token request returned HTTP 307.");
+    expect(keycloak.elsewhereRequests()).toBe(0);
+    expect(members(installation)).toEqual(baseline);
+    keycloak.redirectTokenRequests(false);
   });
 
-  test("a member the sync admitted binds to the OIDC subject at first login and keeps the role", async () => {
+  test("a member the sync admitted binds to the OIDC subject at first sign-in and keeps the role", async () => {
     keycloak.groups.set(administrators, [keycloakUser("ada")]);
     keycloak.groups.set(users, [keycloakUser("bob")]);
     await sync();
@@ -291,12 +387,16 @@ describe("Keycloak directory sync", () => {
       .toBeNull();
   });
 
-  async function sync(secret = keycloak.clientSecret): Promise<DirectorySyncReport> {
+  async function sync(
+    secret = keycloak.clientSecret,
+    target: TestInstallation = installation,
+    browserAccess: BrowserAccess = privateTeamBrowserAccess(browserLoginKinds.oidc),
+  ): Promise<DirectorySyncReport> {
     const runtime = await createLocalRuntime({
-      apiToken: installation.apiToken,
-      browserAccess: privateTeamBrowserAccess(browserLoginKinds.oidc),
+      apiToken: target.apiToken,
+      browserAccess,
       contentDomain: "localhost",
-      dataDirectory: installation.dataDirectory,
+      dataDirectory: target.dataDirectory,
       groupRolePolicy: groupRoles,
     });
     try {
@@ -340,6 +440,31 @@ function members(installation: TestInstallation): readonly MemberRow[] {
     installation,
     "SELECT id, email, display_name AS displayName, role, status FROM installation_members ORDER BY email",
   ).map((row) => memberRowSchema.parse(row));
+}
+
+/** Write one active administrator straight into storage. */
+function insertAdministrator(installation: TestInstallation, email: string): void {
+  const database = new DatabaseSync(
+    path.join(installation.dataDirectory, "artifact-server.db"),
+  );
+  try {
+    database.prepare(`
+      INSERT INTO installation_members (
+        id, installation_id, email, display_name, role, status,
+        created_at, updated_at
+      )
+      SELECT ?, installation_id, ?, ?, 'administrator', 'active', ?, ?
+      FROM installation_members LIMIT 1
+    `).run(
+      "member-owner",
+      email,
+      "Owner",
+      "2026-01-01T00:00:00.000Z",
+      "2026-01-01T00:00:00.000Z",
+    );
+  } finally {
+    database.close();
+  }
 }
 
 function bindings(

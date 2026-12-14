@@ -19,6 +19,12 @@ import {Effect, Predicate, Redacted} from "effect";
 import {afterEach, beforeEach, describe, expect, test} from "vitest";
 import {z} from "zod";
 
+import {
+  browserLoginKinds,
+  privateTeamBrowserAccess,
+} from "../../src/core/browser-access.js";
+import {createOidcIdentityProvider} from
+  "../../src/identity/oidc-identity-provider.js";
 import {createOidcHostedAuthentication} from
   "../../src/identity/oidc-hosted-authentication.js";
 import {OidcMcpBearerVerifier} from
@@ -407,6 +413,9 @@ describe("generic OIDC MCP authorization", () => {
       const authorizationServer = await loadOidcAuthorizationServer(issuer);
       server = await startTestServer(installation, {
         bootstrapAdministratorEmail: userEmail,
+        // Group roles come with a private-team installation; a local-owner
+        // one would keep its stable administrator out of group mapping.
+        browserAccess: privateTeamBrowserAccess(browserLoginKinds.oidc),
         externalMcpOAuthVerifier: new OidcMcpBearerVerifier({
           audience: resource,
           groupsClaim: "groups",
@@ -418,6 +427,13 @@ describe("generic OIDC MCP authorization", () => {
           administratorGroups: [administratorGroup],
           memberGroups: [memberGroup],
         },
+        interactiveIdentityProvider: createOidcIdentityProvider({
+          applicationOrigin: new URL(resource).origin,
+          clientId: "artifact-server",
+          clientSecret: null,
+          issuer,
+          scopes: "openid email profile",
+        }),
         mcpOAuthResource: {
           authorizationServerMetadata: authorizationServer.metadata,
           resource,
@@ -427,47 +443,72 @@ describe("generic OIDC MCP authorization", () => {
 
     test("groups admit a member or an administrator and every later token re-applies them", async () => {
       expect.hasAssertions();
+      await admitSecondAdministrator();
       expect((await mcpDiscovery(await issueToken({groups: [memberGroup]})))
         .status).toBe(200);
-      const [admitted] = members(installation);
+      const [admitted] = person(installation);
       expect(admitted).toMatchObject({role: "member", status: "active"});
 
       // Promotion and demotion follow the groups of each presented token.
       expect((await mcpDiscovery(await issueToken({
         groups: [memberGroup, administratorGroup],
       }))).status).toBe(200);
-      expect(members(installation)).toEqual([
+      expect(person(installation)).toEqual([
         {...admitted, role: "administrator"},
       ]);
       expect((await mcpDiscovery(await issueToken({groups: [memberGroup]})))
         .status).toBe(200);
-      expect(members(installation)).toEqual([{...admitted, role: "member"}]);
+      expect(person(installation)).toEqual([{...admitted, role: "member"}]);
     });
 
     test("a person in no admitted group is refused and their membership deactivated", async () => {
       expect.hasAssertions();
+      await admitSecondAdministrator();
       expect((await mcpDiscovery(await issueToken({
         groups: [administratorGroup],
       }))).status).toBe(200);
-      const [admitted] = members(installation);
+      const [admitted] = person(installation);
       expect(admitted).toMatchObject({role: "administrator", status: "active"});
 
       // Group names compare exactly, so a differently cased group is no group.
       expect((await mcpDiscovery(await issueToken({
         groups: ["Artifact-Admins", "unrelated"],
       }))).status).toBe(401);
-      // The last administrator leaves too: the issuer decides who administers.
-      expect(members(installation)).toEqual([
-        {...admitted, role: "member", status: "inactive"},
+      expect(person(installation)).toEqual([
+        {...admitted, status: "inactive"},
       ]);
+      // A token without the claim says nothing about groups: no return.
       expect((await mcpDiscovery(await issueToken({}))).status).toBe(401);
 
       // Returning to a group restores the same member rather than a new one.
       expect((await mcpDiscovery(await issueToken({groups: [memberGroup]})))
         .status).toBe(200);
-      expect(members(installation)).toEqual([
+      expect(person(installation)).toEqual([
         {...admitted, role: "member", status: "active"},
       ]);
+    });
+
+    test("a token without the groups claim keeps an active member's role and status", async () => {
+      expect.hasAssertions();
+      await admitSecondAdministrator();
+      expect((await mcpDiscovery(await issueToken({groups: [memberGroup]})))
+        .status).toBe(200);
+      const before = members(installation);
+      expect((await mcpDiscovery(await issueToken({}))).status).toBe(200);
+      expect(members(installation)).toEqual(before);
+    });
+
+    test("the last administrator keeps the role and access its groups would take away", async () => {
+      expect.hasAssertions();
+      expect((await mcpDiscovery(await issueToken({
+        groups: [administratorGroup],
+      }))).status).toBe(200);
+      const [admitted] = person(installation);
+      expect((await mcpDiscovery(await issueToken({groups: [memberGroup]})))
+        .status).toBe(200);
+      expect((await mcpDiscovery(await issueToken({groups: ["unrelated"]})))
+        .status).toBe(200);
+      expect(person(installation)).toEqual([admitted]);
     });
 
     test("the bootstrap email admits no one outside the groups", async () => {
@@ -498,10 +539,11 @@ describe("generic OIDC MCP authorization", () => {
 
     test("a lean token takes its groups from userinfo on every call", async () => {
       expect.hasAssertions();
+      await admitSecondAdministrator();
       provider.setUserInfoGroups([administratorGroup]);
       expect((await mcpDiscovery(await issueToken({profile: false}))).status)
         .toBe(200);
-      expect(members(installation)).toEqual([
+      expect(person(installation)).toEqual([
         expect.objectContaining({role: "administrator", status: "active"}),
       ]);
       provider.setUserInfoGroups(null);
@@ -510,15 +552,25 @@ describe("generic OIDC MCP authorization", () => {
         groups: [memberGroup],
         profile: false,
       }))).status).toBe(200);
-      expect(members(installation)).toEqual([
+      expect(person(installation)).toEqual([
         expect.objectContaining({role: "member", status: "active"}),
       ]);
       expect(provider.userInfoRequests()).toBe(2);
     });
+
+    /** Admit another administrator, so the person under test is not the last. */
+    async function admitSecondAdministrator(): Promise<void> {
+      expect((await mcpDiscovery(await issueToken({
+        email: secondAdministratorEmail,
+        groups: [administratorGroup],
+        subject: "subject-second-administrator",
+      }))).status).toBe(200);
+    }
   });
 
   async function issueToken(options: {
     readonly audience?: string | string[];
+    readonly email?: string;
     /** `null` leaves the claim out. */
     readonly emailVerified?: boolean | null;
     readonly expiresAt?: number;
@@ -539,7 +591,7 @@ describe("generic OIDC MCP authorization", () => {
     };
     if (options.profile !== false) {
       Object.assign(claims, {
-        email: userEmail,
+        email: options.email ?? userEmail,
         name: "Artifact Administrator",
         preferred_username: "administrator",
       });
@@ -611,6 +663,16 @@ function verifiedSubject(
       Effect.map((verified) => verified.subject),
     ),
   );
+}
+
+const secondAdministratorEmail = "second-administrator@example.test";
+
+/** The members other than the second administrator some tests admit. */
+function person(
+  installation: TestInstallation,
+): readonly z.infer<typeof memberRowSchema>[] {
+  return members(installation)
+    .filter(({email}) => email !== secondAdministratorEmail);
 }
 
 function members(

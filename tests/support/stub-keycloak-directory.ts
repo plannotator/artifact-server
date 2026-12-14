@@ -36,8 +36,16 @@ export interface RunningStubKeycloak {
   readonly groups: Map<string, StubKeycloakUser[]>;
   readonly issuer: string;
   adminRequests(): readonly StubKeycloakAdminRequest[];
+  /** Serve at most this many members per page, as a capping proxy would. */
+  capMembersPage(size: number | null): void;
+  /** Requests that reached the off-realm address a redirect points at. */
+  elsewhereRequests(): number;
   /** Answer the members page starting at `first` with this status instead. */
   failMembersPage(first: number | null, status?: number): void;
+  /** Serve the first page for every offset, as a broken pager would. */
+  ignoreMembersOffset(ignore: boolean): void;
+  /** Answer the token request with a redirect to an off-realm address. */
+  redirectTokenRequests(redirect: boolean): void;
   setTokenStatus(status: number): void;
   stop(): Promise<void>;
   tokenRequests(): number;
@@ -52,6 +60,10 @@ export async function startStubKeycloak(): Promise<RunningStubKeycloak> {
   const adminRequests: StubKeycloakAdminRequest[] = [];
   const issuedTokens = new Set<string>();
   let failingPage: {readonly first: number; readonly status: number} | null = null;
+  let pageCap: number | null = null;
+  let ignoreOffset = false;
+  let tokenRedirect = false;
+  let elsewhereRequestCount = 0;
   let tokenRequestCount = 0;
   let tokenStatus = 200;
   let issuer = "";
@@ -83,10 +95,20 @@ export async function startStubKeycloak(): Promise<RunningStubKeycloak> {
       }));
       return;
     }
+    if (url.pathname === "/elsewhere") {
+      elsewhereRequestCount += 1;
+      json(200, JSON.stringify({access_token: "elsewhere", token_type: "Bearer"}));
+      return;
+    }
     if (
       request.method === "POST" &&
       url.pathname === `${realmPath}/protocol/openid-connect/token`
     ) {
+      if (tokenRedirect) {
+        response.writeHead(307, {Location: "/elsewhere"});
+        response.end();
+        return;
+      }
       const answerToken = async () => {
         const body = await readBody(request);
         tokenRequestCount += 1;
@@ -151,7 +173,9 @@ export async function startStubKeycloak(): Promise<RunningStubKeycloak> {
         json(failingPage.status, JSON.stringify({error: "server_error"}));
         return;
       }
-      json(200, JSON.stringify(users.slice(first, first + max)));
+      const start = ignoreOffset ? 0 : first;
+      const size = pageCap === null ? max : Math.min(max, pageCap);
+      json(200, JSON.stringify(users.slice(start, start + size)));
       return;
     }
     response.writeHead(404).end();
@@ -165,10 +189,20 @@ export async function startStubKeycloak(): Promise<RunningStubKeycloak> {
   }${realmPath}`;
   return {
     adminRequests: () => adminRequests,
+    capMembersPage: (size) => {
+      pageCap = size;
+    },
     clientId,
     clientSecret,
+    elsewhereRequests: () => elsewhereRequestCount,
     failMembersPage: (first, status = 500) => {
       failingPage = first === null ? null : {first, status};
+    },
+    ignoreMembersOffset: (ignore) => {
+      ignoreOffset = ignore;
+    },
+    redirectTokenRequests: (redirect) => {
+      tokenRedirect = redirect;
     },
     groups,
     issuer,
