@@ -439,12 +439,17 @@ select:focus-visible {
   background: var(--as-iris);
 }
 
+/* Limit the overlap with controls at the document edge to four pixels. */
 .as-panel-edge__hit {
   bottom: 0;
   left: -8px;
   position: absolute;
   top: 0;
-  width: 16px;
+  width: 12px;
+}
+
+.as-panel-edge[data-side="right"] .as-panel-edge__hit {
+  left: -4px;
 }
 
 .as-panel-edge__tooltip {

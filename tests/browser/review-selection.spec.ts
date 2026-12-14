@@ -124,7 +124,10 @@ test("CMT-003-B CMT-003-F: coincident notes share one margin control and open th
     await expect(options).toBeHidden();
     await expect(marker).toBeFocused();
     await page.keyboard.press("Enter");
-    await options.getByRole("button", {name: "Comment 2"}).click();
+    await expect(options.getByRole("button", {name: "Comment 1"})).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(options.getByRole("button", {name: "Comment 2"})).toBeFocused();
+    await page.keyboard.press("Enter");
     const second = page.getByRole("article").filter({hasText: "Second suggestion"});
     await expect(second).toHaveAttribute("aria-current", "true");
     await second.getByRole("button", {name: "Resolve"}).click();
@@ -257,6 +260,61 @@ test("DRF-001-B CMT-003-F: a failed pin stays with its version and a slow retry 
     expect(threads.filter((thread) => thread.versionId === second.version.id)).toHaveLength(1);
   } finally {
     gate.resolve();
+    await stopBrowserFixture(fixture);
+  }
+});
+
+test("CMT-003-B CMT-003-F: margin pins sit near a centered column, leave neighboring controls usable and group on touch", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser, {hasTouch: true});
+  const {page} = fixture;
+  try {
+    const {body} = await publishNew(fixture.server, fixture.installation, {
+      accessSetting: "account_required",
+      content: `<!doctype html><html lang="en"><title>Observations</title>
+        <style>body{margin:12px}main{max-width:480px;margin:auto}
+        h1{position:relative;margin:40px 0;font:24px/40px system-ui}
+        button{position:absolute;left:100%;top:0;height:40px;width:70px}
+        @media(max-width:620px){button{display:none}}</style>
+        <main><h1 id="first">Pools</h1><h1 id="last">Birds<button onclick="this.textContent='Counted'">Count</button></h1></main></html>`,
+      idempotencyKey: "margin-group-touch-and-columns",
+    });
+    const add = (index: number, target = "first") => createThreadOverApi(fixture, {
+      artifactId: body.artifact.id, body: `Field observation ${index}`,
+      anchor: {htmlAnchor: {selector: `#${target}`, tagName: "H1"}, originalText: target === "first" ? "Pools" : "Birds"},
+      idempotencyKey: `margin-touch-annotation-${index}`, path: "index.html", versionId: body.version.id,
+    });
+    await Promise.all([1, 2, 3, 4, 5].map((i) => add(i)));
+    await add(6, "last");
+    await page.setViewportSize({width: 1440, height: 900});
+    await page.goto(body.links.review);
+    await page.getByRole("button", {name: "Interact mode"}).tap();
+    const doc = page.frameLocator(".as-artifact-frame").frameLocator("iframe");
+    const pins = doc.getByRole("button", {name: "5 comments here"});
+    await expect(pins).toBeInViewport({ratio: 1});
+    const column = await doc.locator("#first").boundingBox();
+    const group = await pins.boundingBox();
+    if (column === null || group === null) throw new Error("Missing column or comment control");
+    expect(group.x - column.x - column.width).toBeGreaterThan(0);
+    expect(group.x - column.x - column.width).toBeLessThan(36);
+    await doc.getByRole("button", {name: "Count", exact: true}).tap();
+    await expect(doc.getByRole("button", {name: "Counted"})).toBeVisible();
+    await page.setViewportSize({width: 320, height: 656});
+    await expect(pins).toBeInViewport({ratio: 1});
+    await expect.poll(async () => (await pins.boundingBox())?.width).toBeLessThanOrEqual(12);
+    await pins.tap();
+    const menu = doc.getByRole("group", {name: "Comments here"});
+    await expect(menu.getByRole("button")).toHaveCount(5);
+    await menu.getByRole("button", {name: "Comment 1", exact: true}).tap();
+    const active = page.getByRole("article").and(page.locator('[aria-current="true"]'));
+    await expect(active).toHaveCount(1);
+    await active.getByRole("button", {name: "Resolve"}).tap();
+    await page.getByRole("button", {name: "Close comments"}).tap();
+    const remaining = doc.getByRole("button", {name: "4 comments here"});
+    await remaining.focus();
+    await page.keyboard.press("Enter");
+    await expect(menu.getByRole("button")).toHaveCount(4);
+    await expect(menu.getByRole("button", {name: "Comment 1", exact: true})).toHaveCount(0);
+  } finally {
     await stopBrowserFixture(fixture);
   }
 });

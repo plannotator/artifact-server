@@ -195,13 +195,13 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
 +    '.pn-marker[data-edge="true"]:not(:hover):not(:focus-visible) { min-width: 8px; width: 8px; padding: 0; border-width: 1px; border-radius: 3px; }',
 +    '.pn-marker[data-edge="true"]:not(:hover):not(:focus-visible) .pn-marker-num { visibility: hidden; }',
 +    '.pn-marker::after { content: ""; position: absolute; inset: -2px -8px; }',
-+    '.pn-marker[data-edge="true"]::after { inset: -8px -18px; }',
++    '.pn-marker[data-edge="true"]::after { inset: -8px -16px; }',
 +    '.pn-marker-num { pointer-events: none; color: #fff; font: 650 13px/1 system-ui, sans-serif; user-select: none; }',
 +    '.pn-group { position: fixed; inset: auto; max-height: min(60vh, 300px); background: #fff; border: 1px solid #bbbbc3; border-radius: 8px; box-shadow: 0 3px 12px #18143a26; margin: 0; padding: 4px; pointer-events: auto; overflow: auto; }',
 +    '.pn-group button { background: transparent; display: block; width: 100%; min-height: 36px; padding: 4px 10px; color: #212127; font: 500 14px/1.4 system-ui, sans-serif; border: 0; border-radius: 4px; cursor: pointer; text-align: left; }',
 +    '.pn-group button:hover, .pn-group button:focus-visible { background: #ebe8ff; }',
 +    '@media (any-pointer: coarse) { .pn-marker::after { inset: -8px -10px; } .pn-group button { min-height: 44px; } }',
-+    '@media (forced-colors: active) { .pn-marker { background: ButtonFace; color: ButtonText; border-color: ButtonText; } .pn-hl-focus, .pn-hl-comment { border-color: Highlight; } }',
++    '@media (forced-colors: active) { .pn-marker { background: ButtonFace; color: ButtonText; border-color: ButtonText; } .pn-marker[data-selected="true"], .pn-marker:focus-visible, .pn-group button:focus-visible { outline: 2px solid Highlight; } .pn-hl-focus, .pn-hl-comment { border-color: Highlight; } }',
      '@keyframes pn-marker-in { from { opacity: 0; } to { opacity: 1; } }',
      '@media (prefers-reduced-motion: reduce) { .pn-marker { animation: none; } }',
      ':host([data-pn-hittest]) .pn-marker, [data-plannotator-overlay-host][data-pn-hittest] .pn-marker { pointer-events: none !important; }',
@@ -213,7 +213,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
 
    var overlayHostEl = null;
    var overlayRootEl = null; // shadow root, or the host itself when unavailable
-@@ -1997,9 +2023,14 @@
+@@ -1997,9 +2023,34 @@
      var dx = rawX < visLeft ? visLeft - rawX : rawX > visRight ? rawX - visRight : 0;
      var dy = rawY < visTop ? visTop - rawY : rawY > visBottom ? rawY - visBottom : 0;
      if (dx > MARKER_ASSOC_TOLERANCE || dy > MARKER_ASSOC_TOLERANCE) return null;
@@ -223,14 +223,34 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
 +    // Keep the target association checks above. Only move the control after
 +    // the saved point is proved visible, and never change the saved point.
 +    var rightGap = vw - visRight;
-+    var left = rightGap < 34 && visLeft > rightGap;
++    var left = rightGap < 40 && visLeft > rightGap;
 +    var gap = left ? visLeft : rightGap;
-+    var inset = Math.min(MARKER_EDGE_INSET, Math.max(5, gap / 2));
-+    return { x: left ? inset : vw - inset, y: y, edge: gap < 34, side: left ? -1 : 1 };
++    var edge = gap < 40;
++    var inset = edge ? Math.max(2, (gap - 8) / 2) : Math.min(MARKER_EDGE_INSET, gap / 2);
++    var x = left ? inset : vw - inset;
++    // A centered column can leave hundreds of pixels of unused margin.
++    // Stay by the target only in clear space. Never put the badge over a
++    // neighboring control or another column for the sake of alignment.
++    if (gap > 74) {
++      var near = left ? visLeft - 28 : visRight + 28;
++      if (clearMarkerMargin(near, y)) x = near;
++    }
++    return { x: x, y: y, edge: edge, side: left ? -1 : 1 };
++  }
++
++  function clearMarkerMargin(x, y) {
++    for (var i = -1; i <= 1; i++) {
++      for (var j = -1; j <= 1; j++) {
++        var node = document.elementFromPoint(x + i * 20, y + j * 16);
++        if (node !== document.body && node !== document.documentElement && node !== overlayHostEl &&
++            !(node && node.matches('main, article, [role=main]'))) return false;
++      }
++    }
++    return true;
    }
 
    // Containment filter: Range.getClientRects() returns BOTH a fully-contained
-@@ -2242,6 +2273,8 @@
+@@ -2242,6 +2293,8 @@
    }
 
    document.addEventListener('mouseleave', function() {
@@ -239,7 +259,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
      clearHoverHighlight();
    });
 
-@@ -2251,41 +2284,79 @@
+@@ -2251,41 +2304,107 @@
      btn.className = 'pn-marker';
      btn.setAttribute('data-plannotator-marker', '');
      btn.setAttribute('data-annotation-id', annId);
@@ -270,13 +290,42 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
 +    previous.list.remove();
 +  }
 +
++  function positionMarkerChoices(btn, list) {
++    var rect = btn.getBoundingClientRect();
++    var width = list.offsetWidth;
++    var height = list.offsetHeight;
++    var x = Math.min(rect.left, window.innerWidth - width - 4);
++    var y = rect.bottom + 6;
++    if (y + height > window.innerHeight - 4) {
++      if (rect.top >= height + 10) {
++        y = rect.top - height - 6;
++      } else {
++        x = rect.left > width + 10 ? rect.left - width - 6 : rect.right + 6;
++        y = Math.min(rect.top, window.innerHeight - height - 4);
++      }
++    }
++    list.style.left = Math.max(4, Math.min(x, window.innerWidth - width - 4)) + 'px';
++    list.style.top = Math.max(4, y) + 'px';
++  }
++
 +  function showMarkerChoices(btn) {
 +    dismissMarkerChoices();
 +    var list = document.createElement('div');
 +    list.className = 'pn-group';
 +    list.setAttribute('role', 'group');
 +    list.setAttribute('aria-label', 'Comments here');
-+    list.setAttribute('popover', 'auto');
++    if (list.showPopover) list.setAttribute('popover', 'auto');
++    list.addEventListener('keydown', function(event) {
++      var item = event.target;
++      if (event.key === 'ArrowDown') item = item.nextElementSibling || list.firstElementChild;
++      else if (event.key === 'ArrowUp') item = item.previousElementSibling || list.lastElementChild;
++      else if (event.key === 'Home') item = list.firstElementChild;
++      else if (event.key === 'End') item = list.lastElementChild;
++      else return;
++      event.preventDefault();
++      event.stopPropagation();
++      item.focus();
++    });
 +    btn._group.forEach(function(item) {
 +      var option = document.createElement('button');
 +      option.type = 'button';
@@ -297,9 +346,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
 +      if (event.newState === 'closed' && markerChoices && markerChoices.list === list) dismissMarkerChoices();
 +    });
 +    btn.setAttribute('aria-expanded', 'true');
-+    var rect = btn.getBoundingClientRect();
-+    list.style.left = Math.max(4, Math.min(rect.left, window.innerWidth - list.offsetWidth - 4)) + 'px';
-+    list.style.top = Math.max(4, Math.min(rect.bottom + 4, window.innerHeight - list.offsetHeight - 4)) + 'px';
++    positionMarkerChoices(btn, list);
 +    list.firstChild.focus({ preventScroll: true });
 +  }
 +
@@ -329,21 +376,22 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
 -        if (vw) spreadX = Math.max(MARKER_SPREAD_EDGE, Math.min(spreadX, vw - MARKER_SPREAD_EDGE));
 -        group[gi].x = spreadX;
 +    var spacing = window.matchMedia('(any-pointer: coarse)').matches ? 44 : MARKER_SPACING;
-+    var lanes = new Map();
++    var nearby = [];
 +    markers.filter(function(m) { return !m.hidden; }).sort(function(a, b) {
 +      return a.y - b.y || a.number - b.number;
 +    }).forEach(function(m) {
-+      var head = lanes.get(m.side);
-+      if (!head || m.y - head.y >= spacing) {
++      nearby = nearby.filter(function(other) { return m.y - other.y < spacing; });
++      var head = nearby.find(function(other) { return Math.abs(m.x - other.x) < 48; });
++      if (!head) {
 +        m.group = [m];
-+        lanes.set(m.side, m);
++        nearby.push(m);
 +      } else {
 +        m.hidden = true;
 +        if (!head.group.some(function(entry) { return entry.id === m.id; })) head.group.push(m);
        }
      });
      var usedKeys = {};
-@@ -2307,10 +2378,28 @@
+@@ -2307,10 +2426,30 @@
        btn.style.display = 'flex';
        btn.style.left = marker.x + 'px';
        btn.style.top = marker.y + 'px';
@@ -371,11 +419,13 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
 +      if (!trigger.isConnected || trigger.style.display === 'none' || trigger._group.length !== ids.length ||
 +          trigger._group.some(function(m, index) { return ids[index] !== m.id || !usedKeys[m.key]; })) {
 +        dismissMarkerChoices();
++      } else {
++        positionMarkerChoices(trigger, markerChoices.list);
 +      }
      }
      markerButtons.forEach(function(btn, key) {
        if (usedKeys[key]) return;
-@@ -2398,8 +2487,9 @@
+@@ -2398,8 +2537,9 @@
            if (placed && seenRecordElements.indexOf(el) >= 0) placed = null;
            if (placed) {
              seenRecordElements.push(el);
@@ -387,7 +437,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
                // The focus flash is a painted rect too: clip-test it like
                // every other highlight so it never flashes over content
                // outside the target's scroll container.
-@@ -2441,7 +2531,7 @@
+@@ -2441,7 +2581,7 @@
                );
              }
              if (rangePlaced) {
@@ -396,7 +446,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
              } else {
                markers.push({ key: markerKey, id: record.id, number: number, hidden: true });
              }
-@@ -2511,7 +2601,7 @@
+@@ -2511,7 +2651,7 @@
        }
      }
      if (scrollEl) {
@@ -405,7 +455,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
      }
      focusAnnotationRecord(id, true);
    }
-@@ -2693,6 +2783,7 @@
+@@ -2693,6 +2833,7 @@
      pendingPinPoint = null;
      pendingPinViaPinpoint = false;
      multiSelectArmed = false;
@@ -413,7 +463,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
      hidePinpointBox();
    }
 
-@@ -2961,6 +3052,7 @@
+@@ -2961,6 +3102,7 @@
      // drafts (comment -> quick label) leaves a stale arm and the bridge
      // accumulates pins the saved annotation will not carry.
      multiSelectArmed = false;
@@ -421,7 +471,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
      pendingPinEl = el;
      pendingPinAnchor = buildElementAnchor(el);
      pendingPinKey = makeTargetKey();
-@@ -3040,13 +3132,18 @@
+@@ -3040,13 +3182,18 @@
      // in/out of the SAME draft comment instead of replacing the selection.
      // Unarmed drafts (modes the parent does not mirror, e.g. quickLabel)
      // treat shift-click exactly like a plain click.
@@ -443,7 +493,7 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
        return;
      }
      // Click what the hover box shows: the currently hovered element is the
-@@ -3078,6 +3175,12 @@
+@@ -3078,6 +3225,12 @@
    }
    document.addEventListener('keydown', function(e) {
      if (e.key !== 'Escape' || vimEnabled) return;
