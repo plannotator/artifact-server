@@ -1473,6 +1473,7 @@ function ArtifactReview({
                 </header>
                 <div className="as-focus-comments__body">
                   <ReviewCommentsInspector
+                    key={selectedVersionId}
                     editor={editor}
                     canComment={canComment}
                     canDeleteAny={canDeleteAnyComment}
@@ -1796,6 +1797,7 @@ function ArtifactReview({
               />
             ) : inspectorTab === "comments" ? (
               <ReviewCommentsInspector
+                key={selectedVersionId}
                 editor={editor}
                 canComment={canComment}
                 canDeleteAny={canDeleteAnyComment}

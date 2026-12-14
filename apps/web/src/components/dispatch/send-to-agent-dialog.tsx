@@ -4,7 +4,7 @@ import {ArrowDown01Icon} from "@hugeicons/core-free-icons";
 import {HugeiconsIcon} from "@hugeicons/react";
 
 import {api, type AgentDispatch, type AgentPresence} from "@/api/client";
-import type {DispatchBundle} from "@/components/dispatch/dispatch-bundle";
+import {bundleOf, type DispatchBundle} from "@/components/dispatch/dispatch-bundle";
 import {
   maximumDispatchBundleSize,
   maximumDispatchNoteCharacters,
@@ -153,32 +153,6 @@ export function SendToAgentControl({
   const connectedDialogAgents = dialogAgents.filter((agent) => agent.connected);
   const threadIds = bundle?.threadIds ?? [];
 
-  const reportAttempt = async (
-    agent: AgentPresence,
-    resolved: DispatchBundle,
-    result: DispatchAttemptResult,
-  ): Promise<void> => {
-    if (result.dispatches.length > 0) {
-      destination.remember(agent);
-      const sentCount = result.dispatches.reduce(
-        (count, dispatch) => count + dispatch.threadIds.length,
-        0,
-      );
-      if (result.failure === null) {
-        feedback.sent({agent, dispatches: result.dispatches});
-      } else {
-        feedback.sent({
-          agent,
-          dispatches: result.dispatches,
-          incompleteCount: resolved.threadIds.length - sentCount,
-        });
-      }
-      await onRefresh();
-      return;
-    }
-    throw result.failure ?? new Error("Sending failed.");
-  };
-
   const dispatchTo = async (
     agent: AgentPresence,
     resolved: DispatchBundle,
@@ -203,7 +177,23 @@ export function SendToAgentControl({
       dispatchBatches(resolved.threadIds),
       keys,
     );
-    await reportAttempt(agent, resolved, result);
+    if (result.dispatches.length === 0) throw result.failure ?? new Error("Sending failed.");
+    destination.remember(agent);
+    const sentCount = result.dispatches.reduce((count, dispatch) => count + dispatch.threadIds.length, 0);
+    const remaining = resolved.threadIds.slice(sentCount);
+    if (remaining.length === 0) {
+      feedback.sent({agent, dispatches: result.dispatches});
+    } else {
+      feedback.sent({
+        agent,
+        dispatches: result.dispatches,
+        remaining: {
+          ids: remaining,
+          retry: () => dispatchTo(agent, bundleOf(remaining), dispatchNote, keys.slice(result.dispatches.length)),
+        },
+      });
+    }
+    await onRefresh();
     return null;
   };
 

@@ -13,18 +13,15 @@ import {HugeiconsIcon} from "@hugeicons/react";
 
 import {
   api,
-  type AgentDispatch,
   type AgentPresence,
-  type CommentReply,
   type CommentThread,
 } from "@/api/client";
 import {useCommentPoll} from "@/components/comments/comment-poll";
 import {formatTimestamp} from "@/lib/presentation";
 import {bundleOfThreads} from "@/components/dispatch/dispatch-bundle";
-import {loadDispatchIndex} from "@/components/dispatch/dispatch-index";
 import {
   dispatchIsCancelable,
-  DispatchStateChip,
+  DispatchReceipt,
 } from "@/components/dispatch/dispatch-state";
 import {useDispatchUndo} from "@/components/dispatch/dispatch-toast";
 import {PresenceAvatar} from "@/components/dispatch/presence-avatar";
@@ -35,7 +32,8 @@ import {reviewAnchorSchema} from "@/review-frame/protocol";
 import {ReviewReply} from "./review-reply.tsx";
 import {ReviewDraftComposer} from "./review-draft-composer.tsx";
 import {SelectionComposer, type SelectionEditor} from "./review-selection.tsx";
-import {loadAllThreads, loadConversations, type ReviewCommentSession} from "./use-review-comments.ts";
+import type {ReviewCommentSession} from "./use-review-comments.ts";
+import {useSentComments} from "./use-sent-comments.ts";
 
 function agentPresenceSummary(agents: readonly AgentPresence[] | null): string {
   if (agents === null) return "Checking presence…";
@@ -81,18 +79,14 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
   const destination = useAgentDestination(agents ?? [], principalId, session.projectId, agents !== null);
   const presenceRequest = useRef(0);
   const [view, setView] = useState<CommentView>("open");
-  const [sentThreads, setSentThreads] = useState<readonly CommentThread[]>([]);
-  const [sentReplies, setSentReplies] = useState<ReadonlyMap<
-    string,
-    readonly CommentReply[]
-  >>(new Map());
-  const [dispatchByThread, setDispatchByThread] = useState<ReadonlyMap<
-    string,
-    AgentDispatch
-  >>(new Map());
-  const [sentLoading, setSentLoading] = useState(false);
-  const [sentError, setSentError] = useState<Error | null>(null);
-  const sentRequest = useRef(0);
+  const {
+    error: sentError,
+    load: loadSent,
+    loading: sentLoading,
+    receipts,
+    replies: sentReplies,
+    threads: sentThreads,
+  } = useSentComments(session, versionId, view === "sent");
   const selectedCard = useRef<HTMLElement>(null);
   const commentsRoot = useRef<HTMLDivElement>(null);
   const filter = useRef<HTMLSelectElement>(null);
@@ -112,42 +106,6 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
     }
   }, []);
 
-  const loadSent = useCallback(async (): Promise<void> => {
-    const request = ++sentRequest.current;
-    if (session.artifactId === null || session.projectId === "" || versionId === null) {
-      setSentThreads([]);
-      setSentReplies(new Map());
-      setDispatchByThread(new Map());
-      return;
-    }
-    setSentLoading(true);
-    try {
-      const listed = await loadAllThreads(
-        session.projectId,
-        session.artifactId,
-        versionId,
-        null,
-        "only",
-      );
-      const [conversations, index] = await Promise.all([
-        loadConversations(session.projectId, session.artifactId, listed),
-        loadDispatchIndex(session.projectId, listed.map((thread) => thread.id)),
-      ]);
-      if (sentRequest.current !== request) return;
-      setSentError(null);
-      setSentThreads(conversations.map(({thread}) => thread));
-      setSentReplies(new Map(
-        conversations.map(({replies, thread}) => [thread.id, replies]),
-      ));
-      setDispatchByThread(index);
-    } catch (caught) {
-      if (sentRequest.current !== request) return;
-      setSentError(caught instanceof Error ? caught : new Error("Sent comments failed."));
-    } finally {
-      if (sentRequest.current === request) setSentLoading(false);
-    }
-  }, [session.artifactId, session.projectId, versionId]);
-
   const reloadDispatchSurface = useCallback(async (): Promise<void> => {
     await Promise.all([session.reload(), loadSent(), loadAgents()]);
   }, [loadAgents, loadSent, session.reload]);
@@ -160,23 +118,36 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
     },
     reload: reloadDispatchSurface,
   }), [reloadDispatchSurface]);
-  const dispatchUndo = useDispatchUndo(session.projectId, reloadDispatchSurface);
-
   useEffect(() => {
-    setSentThreads([]);
-    setSentReplies(new Map());
-    setSentError(null);
-    setDispatchByThread(new Map());
-    void Promise.all([loadAgents(), loadSent()]);
-    return () => { sentRequest.current += 1; };
-  }, [loadAgents, loadSent]);
+    void loadAgents();
+    return () => { presenceRequest.current += 1; };
+  }, [loadAgents]);
   useCommentPoll(loadAgents, session.projectId !== "");
-  useCommentPoll(
-    loadSent,
-    view === "sent" && session.artifactId !== null && versionId !== null,
-  );
 
   const openThreads = session.threads.filter((thread) => thread.state === "open");
+  const showSent = () => {
+    setView("sent");
+    setResolved(null);
+    filter.current?.focus();
+  };
+  const dispatchUndo = useDispatchUndo({
+    busy: destination.busy,
+    canCancel: canDispatch,
+    canRetry: (ids) => {
+      if (!canDispatch || session.loadError !== null || agentError !== null) return false;
+      const open = new Set(openThreads.map(({id}) => id));
+      return ids.every((id) => open.has(id));
+    },
+    onSent: () => setResolved(null),
+    projectId: session.projectId,
+    receipts,
+    refresh: reloadDispatchSurface,
+    showSent,
+  });
+  const returned = openThreads.filter(({id}) => {
+    const state = receipts.get(id)?.state;
+    return state === "canceled" || state === "failed";
+  });
   const resolvedThreads = session.threads.filter((thread) => thread.state === "resolved");
   const visibleThreads = view === "sent"
     ? sentThreads
@@ -190,7 +161,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
   const visibleError = view === "sent" ? sentError : session.loadError;
   const now = Date.now();
   const hasDestination = destination.connected.length > 0;
-  const canSend = canDispatch && agentError === null && session.loadError === null;
+  const canSend = canDispatch && !dispatchUndo.pending && agentError === null && session.loadError === null;
 
   useEffect(() => {
     if (session.selectedThreadId === null) return undefined;
@@ -226,16 +197,6 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
     });
   };
 
-  const cancelDispatch = async (dispatch: AgentDispatch): Promise<void> => {
-    setSentError(null);
-    try {
-      await api.cancelAgentDispatch(session.projectId, dispatch.id);
-      await reloadDispatchSurface();
-    } catch (caught) {
-      setSentError(caught instanceof Error ? caught : new Error("Cancel failed."));
-    }
-  };
-
   return (
     <div className="as-comments" ref={commentsRoot}>
       {dispatchUndo.element}
@@ -261,7 +222,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
           </select>
         </label>
         {sentThreads.length > 0 && view !== "sent" ? (
-          <button className="as-button as-comments__sent" onClick={() => setView("sent")} type="button">
+          <button className="as-button as-comments__sent" onClick={showSent} type="button">
             Sent ({sentThreads.length})
           </button>
         ) : null}
@@ -315,7 +276,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
           {agentError.message} <button onClick={() => void loadAgents()} type="button">Retry connection</button>
         </p>
       )}
-      {canSend && hasDestination ? (
+      {canSend && hasDestination && (view === "open" || view === "all") ? (
         <div className="as-comments__send-all">
           <SendToAgentControl
             destination={destination}
@@ -383,10 +344,25 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
       {view === "sent" && sentThreads.length > 0 ? (
         <p className="as-comments__read-only">Sent comments stay out of Open while held for delivery.</p>
       ) : null}
+      {view === "sent" && returned.length > 0 ? (
+        <div className="as-comments__read-only">
+          {returned.length === 1 ? "1 comment returned to Open." : `${returned.length} comments returned to Open.`}
+          <button
+            className="as-button"
+            onClick={() => {
+              setView("open");
+              filter.current?.focus();
+            }}
+            type="button"
+          >
+            View open
+          </button>
+        </div>
+      ) : null}
       {visibleError === null && loadingVisible && visibleThreads.length === 0 ? (
         <p className="as-inspector-empty">Loading comments…</p>
       ) : null}
-      {visibleError === null && !loadingVisible && visibleThreads.length === 0 ? (
+      {visibleError === null && !loadingVisible && visibleThreads.length === 0 && (view !== "sent" || returned.length === 0) ? (
         <p className="as-inspector-empty">
           {view === "all"
             ? "No comments on this version yet."
@@ -399,7 +375,10 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
       ) : null}
       <ol className="as-comment-list">
         {visibleThreads.map((thread) => {
-          const sentDispatch = view === "sent" ? dispatchByThread.get(thread.id) : undefined;
+          const receipt = receipts.get(thread.id);
+          const sentDispatch = view === "sent" ? receipt : undefined;
+          const recipient = receipt && agents?.find(({id}) => id === receipt.agentId);
+          const showReceipt = receipt && (view === "sent" || receipt.state === "failed" || receipt.state === "canceled");
           const replies = visibleReplies.get(thread.id) ?? [];
           const parsed = reviewAnchorSchema.safeParse(thread.anchor);
           const target = parsed.success && thread.path !== null ? parsed.data : null;
@@ -425,9 +404,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
                   <time dateTime={thread.updatedAt} title={formatTimestamp(thread.updatedAt)}>
                     {updated.toLocaleTimeString(undefined, {hour: "numeric", minute: "2-digit"})}
                   </time>
-                  {sentDispatch === undefined
-                    ? <span className={thread.state === "open" ? "as-visually-hidden" : undefined} data-state={thread.state}>{thread.state}</span>
-                    : <DispatchStateChip state={sentDispatch.state} />}
+                  <span className={thread.state === "open" ? "as-visually-hidden" : undefined} data-state={thread.state}>{thread.state}</span>
                 </header>
                 <div className="as-comment-card__body">
                   {target === null ? null : (
@@ -466,6 +443,14 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
 
                   </footer>
                 </div>
+                {showReceipt ? (
+                  <DispatchReceipt
+                    agent={recipient}
+                    directory={recipient && destination.ambiguous(recipient) ? destination.directory(recipient) : null}
+                    dispatch={receipt}
+                    hasReplies={replies.length > 0}
+                  />
+                ) : null}
                 {replies.length === 0 ? null : (
                   <section
                     aria-label={`${replies.length} ${replies.length === 1 ? "reply" : "replies"}`}
@@ -480,8 +465,16 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
                           canDeleteAny={canDeleteAny}
                           canMutate={canComment}
                           key={reply.id}
-                          onDelete={session.deleteReply}
-                          onUpdate={session.updateReply}
+                          onDelete={async (item) => {
+                            const removed = await session.deleteReply(item);
+                            if (removed && view === "sent") await loadSent();
+                            return removed;
+                          }}
+                          onUpdate={async (item, body) => {
+                            const updatedReply = await session.updateReply(item, body);
+                            if (updatedReply && view === "sent") await loadSent();
+                            return updatedReply;
+                          }}
                           principalId={principalId}
                           reply={reply}
                         />
@@ -499,8 +492,15 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
                 ) : null}
                 {view === "sent" ? (
                   canDispatch && sentDispatch !== undefined && dispatchIsCancelable(sentDispatch.state) ? (
-                    <button className="as-button" onClick={() => void cancelDispatch(sentDispatch)} type="button">
-                      Cancel send
+                    <button
+                      className="as-button"
+                      disabled={dispatchUndo.pending || destination.busy}
+                      onClick={() => void dispatchUndo.cancel([sentDispatch])}
+                      type="button"
+                    >
+                      {sentDispatch.threadIds.length > 1
+                        ? `Cancel send (${sentDispatch.threadIds.length} comments)`
+                        : "Cancel send"}
                     </button>
                   ) : null
                 ) : (

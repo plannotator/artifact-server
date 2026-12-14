@@ -105,7 +105,105 @@
   unicode-bidi: isolate;
 }
 
+.as-dispatch-receipt {
+  border-inline-start: 2px solid var(--as-iris);
+  color: var(--as-subtle);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  margin-block: 0.75rem 0.5rem;
+  overflow-wrap: anywhere;
+  padding-inline-start: 0.625rem;
+}
+
+.as-dispatch-receipt[data-state="failed"] {
+  border-color: var(--as-love);
+}
+
+.as-dispatch-receipt:is([data-state="canceled"], [data-state="addressed"]) {
+  border-color: var(--as-muted);
+}
+
+.as-dispatch-receipt__heading {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.375rem;
+}
+
+.as-dispatch-receipt__heading strong {
+  color: var(--as-text);
+  font-weight: 600;
+  min-width: 0;
+}
+
+.as-dispatch-receipt__heading time {
+  color: var(--as-muted);
+  margin-inline-start: auto;
+}
+
+.as-dispatch-receipt p {
+  margin: 0.375rem 0 0;
+}
+
+.as-dispatch-feedback {
+  align-items: center;
+  background: var(--as-surface-raised);
+  border-radius: 0.625rem;
+  color: var(--as-text);
+  display: grid;
+  flex: none;
+  font-size: 0.875rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+  line-height: 1.4;
+  margin: 0.5rem;
+  max-height: min(12rem, 34vh);
+  overflow: auto;
+  padding: 0.375rem 0.375rem 0.375rem 0.75rem;
+}
+
+.as-dispatch-feedback p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.as-dispatch-feedback [role="alert"] {
+  color: var(--as-love);
+  grid-column: 1 / -1;
+  margin-block: 0.25rem;
+}
+
+.as-comments__read-only > .as-button {
+  color: var(--as-iris);
+  min-height: 2.75rem;
+}
+
+.as-dispatch-feedback > .as-icon-button {
+  align-self: start;
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.as-dispatch-feedback__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+}
+
+.as-dispatch-feedback__actions .as-button:last-child {
+  color: var(--as-iris);
+  font-weight: 600;
+}
+
 @media (any-pointer: coarse) {
+  .as-dispatch-feedback button,
+  .as-comment-card__actions > button,
+  .as-comment-reply-trigger {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
   .as-agent-options button,
   .as-comments .as-send-to-agent__buttons > button {
     min-height: 44px;

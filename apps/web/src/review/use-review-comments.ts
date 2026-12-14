@@ -80,9 +80,11 @@ export async function loadConversations(
   artifactId: string,
   threads: readonly CommentThread[],
 ): Promise<readonly CommentThreadDetails[]> {
+  // The listing already has the entire conversation for roots without replies.
+  const withReplies = threads.filter((thread) => thread.replyCount > 0);
   const conversations = new Map<string, CommentThreadDetails>();
   const worker = async (index: number): Promise<void> => {
-    const thread = threads[index];
+    const thread = withReplies[index];
     if (thread === undefined) return;
     const details = await api.comment(projectId, artifactId, thread.id);
     conversations.set(thread.id, details);
@@ -90,14 +92,11 @@ export async function loadConversations(
   };
   await Promise.all(
     Array.from(
-      {length: Math.min(conversationLoadConcurrency, threads.length)},
+      {length: Math.min(conversationLoadConcurrency, withReplies.length)},
       (_, index) => worker(index),
     ),
   );
-  return threads.flatMap((thread) => {
-    const details = conversations.get(thread.id);
-    return details === undefined ? [] : [details];
-  });
+  return threads.map((thread) => conversations.get(thread.id) ?? {thread, replies: []});
 }
 
 export interface ReviewCommentSession {
