@@ -2,8 +2,6 @@
 @import "./review-share.css";
 @import "./review-delivery.css";
 @import "./review-files.css";
-@import "./review-settings.css";
-@import "./review-public-links.css";
 @import "@fontsource/atkinson-hyperlegible-next/latin-400.css";
 @import "@fontsource/atkinson-hyperlegible-next/latin-500.css";
 @import "@fontsource/atkinson-hyperlegible-next/latin-600.css";
@@ -3702,6 +3700,16 @@ select:focus-visible {
   overflow-wrap: anywhere;
   padding: clamp(1rem, 5vw, 2rem);
   width: 100%;
+}
+
+.as-gate__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.as-gate__actions .as-button {
+  min-height: 2.75rem;
 }
 
 .as-gate__mark {

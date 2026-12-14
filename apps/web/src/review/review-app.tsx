@@ -67,8 +67,14 @@ import {
 import {CompareVersions, useVersionComparison} from "./review-comparison.tsx";
 import {ReviewPreview} from "./review-preview.tsx";
 import {ReviewProjectPicker} from "./review-project-picker.tsx";
-import {isSettingsPath, readReviewLocation, rememberReview, reviewHref} from "./review-routes.ts";
-import {ReviewSettings} from "./review-settings.tsx";
+import {
+  isSettingsPath,
+  readReviewLocation,
+  rememberReview,
+  reviewDestination,
+  reviewHref,
+} from "./review-routes.ts";
+import type {ReviewSettings as SettingsScreen} from "./review-settings.tsx";
 import {ReviewSidePanel} from "./review-side-panel.tsx";
 import {FilesInspector, reviewDownload, ReviewDownloadControl} from "./review-files.tsx";
 import {DetailsInspector} from "./review-details.tsx";
@@ -98,6 +104,8 @@ const markdownSourceAnnotationLabel = "Comments are paused while Source is shown
 
 /** Start the artifact-first Artifact Server review application. */
 export function ReviewApp() {
+  const inSettings = isSettingsPath(window.location.pathname);
+  const [ReviewSettings, setReviewSettings] = useState<typeof SettingsScreen | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   useEffect(() => {
     setDraftPrincipal(session?.principal.id ?? null);
@@ -138,7 +146,12 @@ export function ReviewApp() {
       } else {
         throw initialSession.cause;
       }
-      const loadedProjects = await api.projects();
+      // On Settings routes, fetch the screens and their styles alongside the project list.
+      const [loadedProjects, screens] = await Promise.all([
+        api.projects(),
+        inSettings ? import("./review-settings.tsx").catch(() => null) : null,
+      ]);
+      setReviewSettings(() => screens?.ReviewSettings ?? null);
       setSession(loadedSession);
       setProjects(loadedProjects);
       setSessionState("ready");
@@ -157,7 +170,7 @@ export function ReviewApp() {
     } finally {
       bootstrapInFlightRef.current = false;
     }
-  }, []);
+  }, [inSettings]);
 
   useEffect(() => {
     void bootstrap();
@@ -194,7 +207,12 @@ export function ReviewApp() {
   }, []);
 
   if (sessionState === "loading") {
-    return <ReviewGate description="Opening the local artifact catalog." title="Loading Artifact Server" />;
+    return (
+      <ReviewGate
+        description="Checking your session and loading your projects."
+        title={inSettings ? "Opening Settings" : "Opening Review"}
+      />
+    );
   }
   if (sessionState === "unauthenticated") {
     const returnTo = `${window.location.pathname}${window.location.search}`;
@@ -221,7 +239,25 @@ export function ReviewApp() {
   }
   if (session === null) return null;
 
-  if (isSettingsPath(window.location.pathname)) {
+  if (inSettings) {
+    if (ReviewSettings === null) {
+      // A failed module download can stay cached until the document reloads.
+      const {href} = reviewDestination(session.principal.id, projects);
+      return (
+        <ReviewGate
+          action={(
+            <div className="as-gate__actions">
+              <button className="as-button as-button--primary" onClick={() => window.location.reload()} type="button">
+                Reload settings
+              </button>
+              <a className="as-button as-button--secondary" href={href}>Back to review</a>
+            </div>
+          )}
+          description="This page couldn’t finish loading. Reload to try again or go back to your review."
+          title="Settings unavailable"
+        />
+      );
+    }
     return (
       <ReviewSettings
         onProjectsChanged={loadProjects}

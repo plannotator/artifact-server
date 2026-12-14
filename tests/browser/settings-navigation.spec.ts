@@ -177,3 +177,39 @@ test("ADM-006-F: a team member cannot inherit an administrator’s navigation or
     await removeTestInstallation(installation);
   }
 });
+
+test("ADM-001-B ADM-006-F: Review works without Settings assets and a reload recovers the requested section", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page, server} = fixture;
+  try {
+    const guide = await publishFiles(fixture, [htmlFile("index.html", "East bay")]);
+    const requested: string[] = [];
+    const settingsScript = /\/assets\/review-settings-[^/]+\.js$/u;
+    await page.route(settingsScript, async (route) => {
+      requested.push(route.request().url());
+      await route.abort("failed");
+    });
+    await page.goto(guide.links.review);
+    await expect(page.frameLocator(".as-artifact-frame").frameLocator("iframe")
+      .getByRole("heading", {name: "East bay"})).toBeVisible();
+    const original = page.url();
+    expect(requested).toHaveLength(0);
+
+    const section = `${server.baseUrl}/review/settings/members`;
+    await page.setViewportSize({width: 320, height: 640});
+    await page.goto(section);
+    await expect(page.getByRole("heading", {name: "Settings unavailable"})).toBeVisible();
+    expect(requested).toHaveLength(1);
+    const back = page.getByRole("link", {name: "Back to review"});
+    await expect(back).toHaveAttribute("href", original.slice(server.baseUrl.length));
+    await expect(back).toBeInViewport({ratio: 1});
+    await page.unroute(settingsScript);
+    await page.getByRole("button", {name: "Reload settings"}).press("Enter");
+    await expect(page.getByRole("combobox", {name: "Settings section"})).toHaveValue("/review/settings/members");
+    await expect(page).toHaveURL(section);
+    await back.click();
+    await expect(page).toHaveURL(original);
+  } finally {
+    await stopBrowserFixture(fixture);
+  }
+});

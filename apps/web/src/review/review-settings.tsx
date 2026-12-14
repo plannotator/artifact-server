@@ -14,6 +14,8 @@ import {MembersScreen} from "./settings-members.tsx";
 import {SettingsProject, SettingsProjects} from "./settings-projects.tsx";
 import {PublicLinksScreen} from "./settings-public-links.tsx";
 import {WebmcpScreen} from "./settings-webmcp.tsx";
+import "./review-settings.css";
+import "./review-public-links.css";
 
 interface ReviewSettingsProps {
   readonly onProjectsChanged: () => Promise<readonly Project[]>;
