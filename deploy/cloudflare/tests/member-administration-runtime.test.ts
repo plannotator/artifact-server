@@ -23,6 +23,17 @@ const memberSchema = z.object({
 }).loose();
 const memberEnvelopeSchema = z.object({member: memberSchema});
 const memberListSchema = z.object({members: z.array(memberSchema)});
+const apiKeySchema = z.object({
+  id: z.string(),
+  principalId: z.string(),
+  revokedAt: z.string().nullable(),
+  rotatedFromId: z.string().nullable(),
+}).loose();
+const issuedKeySchema = z.object({
+  apiKey: apiKeySchema,
+  token: z.string().startsWith("as_key_"),
+});
+const apiKeyListSchema = z.object({apiKeys: z.array(apiKeySchema)});
 
 interface SeededMember {
   readonly csrf: string;
@@ -175,6 +186,54 @@ describe("Cloudflare D1 member administration", () => {
     ) => role === "administrator" && status === "active");
     expect(administrators.map(({id}) => id)).toEqual([firstAdministrator.id]);
   });
+
+  it("lets a signed-in member rotate only their own API keys, never through an API key", async () => {
+    const issue = async (body: Record<string, string>) => {
+      const response = await mutate(firstAdministrator, "/api/v1/api-keys", {
+        capabilities: ["artifact:read"],
+        expiresAt: "2099-01-01T00:00:00.000Z",
+        ...body,
+      });
+      expect(response.status).toBe(201);
+      return issuedKeySchema.parse(await response.json());
+    };
+    const ownKey = await issue({memberId: plainMember.id, name: "Plain laptop"});
+    const otherKey = await issue({memberId: firstAdministrator.id, name: "Admin laptop"});
+    const serviceKey = await issue({name: "Release bot"});
+
+    expect((await listApiKeys(plainMember)).map(({id}) => id))
+      .toEqual([ownKey.apiKey.id]);
+    const hiddenKeys = [otherKey.apiKey.id, serviceKey.apiKey.id];
+    expect(await Promise.all(hiddenKeys.map(async (keyId) =>
+      (await mutate(plainMember, `/api/v1/api-keys/${keyId}/rotate`)).status
+    ))).toEqual([404, 404]);
+    const selfRotation = await worker.fetch(
+      `${origin}/api/v1/api-keys/${ownKey.apiKey.id}/rotate`,
+      {headers: {Authorization: `Bearer ${ownKey.token}`}, method: "POST"},
+    );
+    expect(selfRotation.status).toBe(403);
+
+    const rotated = await mutate(
+      plainMember,
+      `/api/v1/api-keys/${ownKey.apiKey.id}/rotate`,
+    );
+    expect(rotated.status).toBe(201);
+    const replacement = issuedKeySchema.parse(await rotated.json());
+    expect(replacement.apiKey).toMatchObject({
+      principalId: plainMember.id,
+      revokedAt: null,
+      rotatedFromId: ownKey.apiKey.id,
+    });
+    expect(await bearerStatus(ownKey.token)).toBe(401);
+    expect(await bearerStatus(replacement.token)).toBe(200);
+    expect((await listApiKeys(firstAdministrator)).map(({id}) => id).toSorted())
+      .toEqual([
+        otherKey.apiKey.id,
+        ownKey.apiKey.id,
+        replacement.apiKey.id,
+        serviceKey.apiKey.id,
+      ].toSorted());
+  });
 });
 
 function seededMember(id: string): SeededMember {
@@ -245,6 +304,23 @@ async function sessionStatus(member: SeededMember): Promise<number> {
   return response.status;
 }
 
+async function listApiKeys(
+  member: SeededMember,
+): Promise<z.infer<typeof apiKeySchema>[]> {
+  const response = await worker.fetch(`${origin}/api/v1/api-keys`, {
+    headers: {Cookie: sessionCookie(member)},
+  });
+  expect(response.status).toBe(200);
+  return apiKeyListSchema.parse(await response.json()).apiKeys;
+}
+
+async function bearerStatus(token: string): Promise<number> {
+  const response = await worker.fetch(`${origin}/api/v1/artifacts`, {
+    headers: {Authorization: `Bearer ${token}`},
+  });
+  return response.status;
+}
+
 async function listMembers(
   member: SeededMember,
 ): Promise<z.infer<typeof memberSchema>[]> {
@@ -258,7 +334,7 @@ async function listMembers(
 function mutate(
   member: SeededMember,
   path: string,
-  body?: Record<string, string>,
+  body?: Readonly<Record<string, string | readonly string[]>>,
   method: "PATCH" | "POST" = "POST",
 ) {
   const headers = {

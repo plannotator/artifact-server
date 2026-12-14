@@ -21,17 +21,16 @@
       "@prisma/dev>@hono/node-server": "1.19.18",
       "@prisma/dev>hono": "4.13.16",
       "js-yaml@>=4.0.0 <4.3.2": "4.3.2",
-      "sharp@<0.35.4": "0.35.4",
+      "sharp@<0.35.6": "0.35.6",
       "@prisma/dev>valibot": "1.4.2",
       "chevrotain@10.5.0>lodash": "4.18.0",
-      "fast-uri": "3.1.6",
-      "qs": "6.16.0",
+      "fast-uri": "3.1.9",
+      "qs": "6.16.1",
       "gaxios>uuid": "11.1.1",
       "katex@<0.18.2": "0.18.2",
-      "vite@<8.2.4": "8.2.4"
-    },
-    "patchedDependencies": {
-      "undici@7.29.0": "patches/undici@7.29.0.patch"
+      "vite@<8.4.2": "8.4.2",
+      "undici@7.29.0": "7.30.5",
+      "ws@8.21.0": "8.23.1"
     }
   },
   "scripts": {
@@ -129,14 +128,14 @@
     "@plannotator/agent-bridge": "^0.1.1",
     "@playwright/test": "1.62.1",
     "@types/node": "26.6.0",
-    "@vitest/coverage-v8": "4.1.11",
+    "@vitest/coverage-v8": "4.1.12",
     "fflate": "0.8.3",
     "node-pty": "1.1.0",
     "oxlint": "1.78.0",
     "oxlint-tsgolint": "7.0.2001",
     "tsx": "4.23.12",
     "typescript": "7.0.2",
-    "vitest": "4.1.11"
+    "vitest": "4.1.12"
   },
   "license": "(MIT OR Apache-2.0)"
 }
