@@ -1983,7 +1983,7 @@ requirements:
       failure: {id: VIS-002-F, description: "Another member and a service key with every capability never see the restricted artifact in listings, search, tag filters, or sort-by-comments; every HTTP read route, every mutation including the owner handover, and every MCP read tool answers byte for byte as for an unknown artifact; an idempotent replay and a dispatch of its thread answer like unknown ones; an anonymous request answers like an account_required artifact; only the owner or an administrator can restrict; a service key cannot publish one restricted."}
     deployments: *all
     status: implementing
-    proof_gap: VIS-002-B and VIS-002-F run against the local SQLite server. The D1 runtime test proves a restricted artifact answers not found to a member and is listed for its owner, and the Postgres runtime test proves the listing filter in CI; neither is recorded as deployment evidence. The web share dialog has no browser test.
+    proof_gap: VIS-002-B and VIS-002-F run against the local SQLite server. The D1 runtime test proves a restricted artifact answers not found to a member and is listed for its owner, and the Postgres runtime test proves the listing filter in CI; neither is recorded as deployment evidence. The Review share dialog is proved by VIS-006.
     depends_on: [AUTH-002, VIS-001, AUTH-008, SCP-008]
     evidence: []
 
@@ -2025,8 +2025,22 @@ requirements:
       failure: {id: VIS-005-F, description: "The owner and other members cannot hand an artifact over; an administrator cannot hand it to a service principal, an inactive member, or an unknown id; after deactivation members still cannot see it and the owner's content session stops serving; a former owner reactivated after the handover sees nothing."}
     deployments: *all
     status: implementing
-    proof_gap: VIS-005-B and VIS-005-F run against the local SQLite server. The D1 runtime test proves the handover and its refusals on D1, and the Postgres runtime test proves the repository handover in CI; neither is recorded as deployment evidence. There is no web interface for the handover yet.
+    proof_gap: VIS-005-B and VIS-005-F run against the local SQLite server. The D1 runtime test proves the handover and its refusals on D1, and the Postgres runtime test proves the repository handover in CI; neither is recorded as deployment evidence. The Review handover control is proved by VIS-006.
     depends_on: [VIS-002, AUTH-028, AUTH-030]
+    evidence: []
+
+  - id: VIS-006
+    kind: behavior
+    behavior: Review offers the restricted setting only to the principals the server lets restrict an artifact, its owner and administrators acting directly, and shows every viewer the artifact's owner; administrators hand an artifact to another active member from its Details panel and see the server's answer, including a refusal, in plain words.
+    owner: authorization
+    source: {file: decisions/0035-artifact-owner-and-restricted-access.md, anchor: owners-who-leave}
+    acceptance:
+      behavior: {id: VIS-006-B, description: "The owner sees Only me in Share and their own ownership in Details; an administrator sees the restricted option for another member's artifact, restricts it, and hands it to another active member from Details, after which Details shows the new owner the server returned and the new owner reaches the artifact."}
+      failure: {id: VIS-006-F, description: "A member who does not own an artifact is offered no restricted option, with no gap where it would be, and no handover control; when the chosen member is deactivated or the artifact moves to another version before the administrator confirms, the dialog states the refusal plainly, nothing changes, and a retry after the reload succeeds."}
+    deployments: *all
+    status: implementing
+    proof_gap: VIS-006-B and VIS-006-F run in Chromium against the local SQLite server. Review is the same bundle on every deployment, but no deployment evidence is recorded.
+    depends_on: [VIS-002, VIS-005, CMT-015]
     evidence: []
 
   - id: SEC-001

@@ -1,5 +1,7 @@
 import {useState} from "react";
+
 import {api, ApiError, type AccessSetting, type ArtifactDetails, type Principal} from "@/api/client";
+import {mayChangeRestriction, ownsArtifact} from "./artifact-ownership.ts";
 
 interface AccessChoice {
   readonly versionId: string;
@@ -20,12 +22,8 @@ export function ShareAccess({
   readonly onSaved: (artifact: ArtifactDetails["artifact"], notice: string) => void;
 }) {
   const {artifact, current} = details;
-  const owner = principal.kind === "human" && principal.id === artifact.ownerPrincipalId;
-  const canRestrict = owner || (
-    principal.kind === "human"
-    && principal.authorizedByPrincipalId === null
-    && principal.membershipRole === "administrator"
-  );
+  const owner = ownsArtifact(principal, artifact);
+  const canRestrict = mayChangeRestriction(principal, artifact);
   const [choice, setChoice] = useState<AccessChoice | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [needsRefresh, setNeedsRefresh] = useState(false);
@@ -92,7 +90,7 @@ export function ShareAccess({
             description={owner
               ? "Only you and installation administrators can find this artifact and open its files or comments."
               : "Other members can’t find or open this artifact. The owner and installation administrators keep access."}
-            label={owner ? "Only me" : "Owner and admins"}
+            label={owner ? "Only me" : "Only the owner"}
             onChange={() => choose("restricted")}
             value="restricted"
           />

@@ -731,6 +731,35 @@ function ArtifactReview({
     setVersions(history);
     updateArtifact(latest.artifact);
   };
+  const transferOwnership = async (ownerPrincipalId: string): Promise<void> => {
+    if (details === null) return;
+    const {artifact} = details;
+    try {
+      const changed = await api.transferOwnership(
+        artifact.projectId, artifact.id, artifact.currentVersionId, ownerPrincipalId, crypto.randomUUID(),
+      );
+      updateArtifact(changed.artifact);
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.code === "IDENTITY_NOT_FOUND") {
+        throw new Error(
+          "That person is no longer an active member, so they cannot own this artifact. Choose another member.",
+          {cause: caught},
+        );
+      }
+      if (caught instanceof ApiError && caught.status === 409) {
+        try {
+          await refreshRelease();
+        } catch (failure) {
+          throw new Error("The artifact changed. We couldn’t reload it. Refresh the page before changing the owner.", {cause: failure});
+        }
+        throw new Error(
+          "This artifact changed while you were choosing. Review the latest version and try again.",
+          {cause: caught},
+        );
+      }
+      throw caught;
+    }
+  };
   const share = {
     canManageAccess,
     principal: session.principal,
@@ -1796,7 +1825,9 @@ function ArtifactReview({
                 onOpenLive={openLinkedArtifact}
                 onTagsChange={changeTags}
                 onTombstone={tombstoneArtifact}
+                onTransferOwner={transferOwnership}
                 version={selectedVersion}
+                viewer={session.principal}
               />
             ) : inspectorTab === "comments" ? (
               <ReviewCommentsInspector

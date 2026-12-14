@@ -1043,6 +1043,22 @@ export const api = {
       method: "PATCH",
     },
   ),
+  /** Hand one artifact to another active member. Administrators only. */
+  transferOwnership: (
+    projectId: string,
+    artifactId: string,
+    expectedCurrentVersionId: string,
+    ownerPrincipalId: string,
+    idempotencyKey: string,
+  ) => request(
+    artifactStateSchema,
+    `/api/v1/artifacts/${encodeURIComponent(artifactId)}/owner?${projectQuery(projectId)}`,
+    {
+      body: JSON.stringify({ expectedCurrentVersionId, ownerPrincipalId }),
+      headers: mutationHeaders(idempotencyKey),
+      method: "PUT",
+    },
+  ),
   changeTags: (
     projectId: string,
     artifactId: string,

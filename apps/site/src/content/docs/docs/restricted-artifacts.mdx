@@ -17,13 +17,15 @@ The owner is the person who published the first version of the artifact. Artifac
 
 Use one of these methods:
 
-- In Review, select **Share**, then **Only me**.
+- In Review, select **Share**, then **Manage access**, then **Only me**.
 - With MCP, call `artifact_set_visibility` with `accessSetting: "restricted"`.
 - With the HTTP API, send `PATCH /api/v1/artifacts/<id>/access` with `{"accessSetting": "restricted", "expectedCurrentVersionId": "<version>"}`.
 
 To publish a new artifact as restricted, set `accessSetting` to `restricted` when you commit the upload.
 
-Only the owner or an administrator can change an artifact to or from restricted. A member who can manage other artifacts cannot do it for an artifact that they do not own.
+Only the owner or an administrator can change an artifact to or from restricted. A member who can manage other artifacts cannot do it for an artifact that they do not own. Review shows the option only to the owner and to administrators. For an administrator who is not the owner, the option is **Only the owner**.
+
+In Review, the **Details** tab shows the owner of the artifact.
 
 ## Who sees a restricted artifact
 
@@ -68,7 +70,17 @@ When you restrict an artifact that was already copied, Artifact Server deletes i
 
 When an administrator deactivates the owner, the artifact stays restricted. Members still cannot see it. The former owner's API keys and open content sessions stop working.
 
-Administrators still see the artifact. An administrator can change its access setting, delete it, or give it to another active member:
+Administrators still see the artifact. An administrator can change its access setting, delete it, or give it to another active member.
+
+To give the artifact to another member in Review:
+
+1. Open the artifact and select the **Details** tab.
+2. In the **owner** row, select **Change**.
+3. Select the new owner, then select **Change owner**.
+
+The list shows only active members. If the member is deactivated, or the artifact gets a new current version before you confirm, Review shows why and changes nothing. Try again after Review reloads the artifact.
+
+With the HTTP API:
 
 ```http
 PUT /api/v1/artifacts/<id>/owner

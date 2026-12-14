@@ -28,7 +28,7 @@ test("VIS-002-B VIS-002-F ADM-005-F: an older Public links confirmation cannot w
     await share.getByRole("button", {name: "Manage access"}).tap();
     await expect(share.getByRole("radio")).toHaveCount(3);
     await expect(share.getByRole("radio", {name: /Only me/u})).toHaveCount(0);
-    await share.getByRole("radio", {name: /Owner and admins/u}).check();
+    await share.getByRole("radio", {name: /^Only the owner/u}).check();
     await share.getByRole("button", {name: "Save access for v1"}).tap();
     await expect(share).toContainText("Restricted files");
     await expect(share).toContainText("Only the owner and installation administrators can open this discussion.");

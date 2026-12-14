@@ -1,10 +1,11 @@
 import {Dialog} from "@base-ui/react/dialog";
 import {useEffect, useRef, useState, type ReactNode} from "react";
 
-import type {ArtifactDetails, ArtifactVersion} from "@/api/client";
+import type {ArtifactDetails, ArtifactVersion, Principal} from "@/api/client";
 import {formatTimestamp, sourceDriftDescription, sourceFreshnessLabel} from "@/lib/presentation";
 import {CopyField} from "./copy-field.tsx";
 import {InspectorSection} from "./inspector-section.tsx";
+import {ArtifactOwner} from "./review-owner.tsx";
 
 export function DetailsInspector({
   canManage,
@@ -14,7 +15,9 @@ export function DetailsInspector({
   onOpenLive,
   onTagsChange,
   onTombstone,
+  onTransferOwner,
   version,
+  viewer,
 }: {
   readonly canManage: boolean;
   readonly details: ArtifactDetails;
@@ -23,7 +26,9 @@ export function DetailsInspector({
   readonly onOpenLive: () => Promise<void>;
   readonly onTagsChange: (tags: readonly string[]) => Promise<void>;
   readonly onTombstone: () => Promise<boolean>;
+  readonly onTransferOwner: (ownerPrincipalId: string) => Promise<void>;
   readonly version: ArtifactVersion;
+  readonly viewer: Principal;
 }) {
   const linkedDriftDescription = details.sourceBinding === undefined
     ? null
@@ -39,6 +44,17 @@ export function DetailsInspector({
       </InspectorSection>
       <InspectorSection title="Artifact">
         <InspectorRow label="Name" value={details.artifact.name} />
+        <InspectorRow
+          label="Owner"
+          value={(
+            <ArtifactOwner
+              artifact={details.artifact}
+              key={details.artifact.id}
+              onTransfer={onTransferOwner}
+              viewer={viewer}
+            />
+          )}
+        />
         <InspectorRow label="Created" value={formatTimestamp(details.artifact.createdAt)} />
         <InspectorRow label="Release access" value={<AccessPill access={details.artifact.accessSetting} />} />
         <InspectorRow label="Default mode" value={details.artifact.reviewMode === "interact" ? "Interact" : "Annotate"} />
