@@ -10,23 +10,14 @@
   color: var(--as-settings-accent);
 }
 
-/* Review resets native controls outside the Tailwind layers. Preserve contrast
- * on Settings actions, including the dialogs rendered at the document root. */
+/* Dialogs are rendered at the document root, outside Settings. */
 body:has(.as-settings) {
   --muted-foreground: var(--as-subtle);
   --destructive: var(--as-love);
 }
 
-body:has(.as-settings) .text-primary-foreground {
-  color: var(--primary-foreground);
-}
-
 body:has(.as-settings) button.text-destructive {
   color: var(--as-love);
-}
-
-body:has(.as-settings) .bg-primary.text-primary-foreground:hover {
-  background-color: color-mix(in oklab, var(--primary) 90%, black);
 }
 
 body:has(.as-settings) button.text-destructive:hover {

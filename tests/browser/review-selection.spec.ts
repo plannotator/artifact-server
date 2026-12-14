@@ -1,3 +1,4 @@
+import {AxeBuilder} from "@axe-core/playwright";
 import {expect, test} from "@playwright/test";
 
 import {MutableClock} from "../support/agent-dispatch.js";
@@ -176,6 +177,9 @@ test("CMT-015-B: tapping a lower illustration leaves the target above its phone 
     const {body} = await publishNew(fixture.server, fixture.installation, {
       accessSetting: "account_required", content: sample, idempotencyKey: "selection-phone-lower",
     });
+    await page.goto(new URL("/review", body.links.review).href);
+    await page.getByRole("button", {name: "Use light theme"}).click();
+    await expect(page.getByRole("button", {name: "Use dark theme"})).toBeVisible();
     await page.setViewportSize({width: 390, height: 844});
     await page.goto(body.links.review);
     const document = page.frameLocator(".as-artifact-frame").frameLocator("iframe");
@@ -212,6 +216,11 @@ test("CMT-015-B: tapping a lower illustration leaves the target above its phone 
     };
     await checkDraft(375, 564);
     await checkDraft(568, 320);
+    // With text entered, Post becomes enabled and Discard appears just
+    // below the second target. Exercise both in the smallest layout.
+    const accessibility = await new AxeBuilder({page}).include(".as-selection")
+      .withRules(["color-contrast", "target-size"]).analyze();
+    expect(accessibility.violations).toEqual([]);
     await checkDraft(844, 390);
     await page.getByRole("button", {name: "Discard"}).tap();
     await expect(page.getByRole("complementary", {name: "Comments"})).toBeHidden();
