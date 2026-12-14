@@ -355,6 +355,10 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
       await database.run(Effect.gen(function*() {
         const sql = yield* SqlClient;
         yield* sql.withTransaction(Effect.gen(function*() {
+          // Migration 14 (artifact owners) follows review mode, so roll it back first.
+          yield* sql.unsafe("DROP INDEX artifacts_project_owner_active_created");
+          yield* sql.unsafe("ALTER TABLE artifacts DROP COLUMN owner_principal_id, DROP COLUMN restricted");
+          yield* sql.unsafe("ALTER TABLE idempotency_records DROP COLUMN restricted");
           yield* sql.unsafe("ALTER TABLE artifacts DROP COLUMN review_mode");
           yield* sql.unsafe("ALTER TABLE idempotency_records DROP COLUMN review_mode");
           yield* sql.unsafe(`ALTER TABLE idempotency_records
@@ -369,7 +373,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
               'comment_create', 'comment_reply', 'comment_update', 'comment_resolve',
               'comment_reopen', 'comment_delete'
             ))`);
-          yield* sql.unsafe("DELETE FROM artifact_server_postgres_migrations WHERE migration_id = 13");
+          yield* sql.unsafe("DELETE FROM artifact_server_postgres_migrations WHERE migration_id >= 13");
         }));
       }));
     } finally {await database.close();}
