@@ -40,7 +40,7 @@ That is a security boundary, not a second application.
 | `/review/settings/projects/:projectId` | Rename, archive or unarchive, and manage optional Git history for one project. | Admitted humans and principals with `project:manage`. |
 | `/review/settings/mcp` | Show the exact MCP address, local connection and diagnostic commands, agent-skill setup, and the per-browser WebMCP preference. | Admitted users. |
 | `/review/settings/members` | List, admit, and deactivate installation members. | Installation administrators. |
-| `/review/settings/api-keys` | Issue, rotate, and revoke scoped API keys. | Installation administrators. |
+| `/review/settings/api-keys` | Issue, rotate, and revoke scoped API keys; a member lists and rotates only the keys issued to them. | Installation administrators; members signed in through the browser for their own keys. |
 | `/review/settings/public-links` | Inventory active public links and make selected links account-required. | Installation administrators. |
 
 `/review/settings` redirects to `/review/settings/projects`. Unknown settings
@@ -60,9 +60,10 @@ The existing **New project** action remains in the picker.
 
 A compact settings entry in the Review header opens the settings shell. It
 does not add a permanent sidebar to Review. Installation-administration links
-are shown only to an installation administrator. The MCP connection page is
-available to every admitted user. Hidden navigation is not an authorization
-boundary.
+are shown only to an installation administrator, except that a member signed in
+through the browser also sees **API keys** for their own keys. The MCP
+connection page is available to every admitted user. Hidden navigation is not
+an authorization boundary.
 
 Settings uses a simple page shell with:
 
@@ -142,6 +143,22 @@ An administrator can:
   explicit capabilities and a required future expiration;
 - rotate an active key;
 - revoke an active key after confirmation.
+
+A member who is not an administrator sees the same page with only the keys
+issued to them. They can rotate one of their own active keys, with the same
+result as an administrator's rotation: a new secret shown once, the old key
+revoked at once, and the name, owner, capabilities, expiration, and original
+authorizer kept. They cannot issue or revoke keys, and they never see service
+keys or another member's keys; rotating one answers as if the key did not
+exist. When they have no keys, the page says that an administrator issues
+keys.
+
+Self-rotation requires the member's interactive browser session. A request
+authenticated by an API key, including the key being rotated, or by any other
+bearer token cannot list or rotate keys as that member, so a leaked key cannot
+replace itself and lock its owner out. The service re-reads the member before
+it lists or rotates, so a member deactivated on another replica is refused even
+while this process still trusts their cached session.
 
 The complete secret is displayed once after issue or rotation. Closing that
 dialog discards the secret from frontend state. The interface never offers to
