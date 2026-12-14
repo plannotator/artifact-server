@@ -191,6 +191,20 @@ test("DRF-001-B CMT-015-F: Back closes a phone discussion without losing the rep
     const before = await offset();
     expect(before).toBeGreaterThan(500);
     const exact = page.url();
+    // Some browsers shrink the page for the keyboard. Keep the active field
+    // and both ways out reachable before and after a change of orientation.
+    const checkReply = async (width: number, height: number): Promise<void> => {
+      await page.setViewportSize({width, height});
+      await expect(reply).toBeFocused();
+      await expect(reply).toBeInViewport({ratio: 1});
+      await expect(sheet.getByRole("button", {name: "Post reply"})).toBeInViewport({ratio: 1});
+      await expect(sheet.getByRole("button", {name: "Close comments"})).toBeInViewport({ratio: 1});
+    };
+    await checkReply(390, 395);
+    await checkReply(320, 342);
+    await checkReply(740, 320);
+    await checkReply(390, 844);
+    await expect(reply).toHaveValue("Keep the dock visible");
     await page.goBack();
     await expect(sheet).toBeHidden();
     await expect(page).toHaveURL(exact);

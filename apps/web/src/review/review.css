@@ -4026,6 +4026,42 @@ select:focus-visible {
   }
 }
 
+/* The keyboard overlays the layout in iOS Safari. Keep the active editor and
+   its own actions above it without shrinking or remounting the preview. */
+@media (max-width: 1180px) {
+  .as-app .as-panel-assembly[data-side="right"][data-keyboard],
+  .as-app .as-focus-comments[data-open="true"][data-keyboard] {
+    border-radius: 0;
+    bottom: auto;
+    box-shadow: 0 calc(0px - var(--as-keyboard-height)) var(--as-canvas), 0 var(--as-keyboard-height) var(--as-canvas);
+    grid-row: 1 / -1;
+    height: var(--as-keyboard-height);
+    padding-bottom: 0;
+    top: var(--as-keyboard-top);
+    z-index: 22;
+  }
+
+  [data-keyboard] .as-comments__conversation {
+    flex: 1 1 auto;
+  }
+
+  [data-keyboard] .as-comments :is(.as-comments__tools, .as-comments__agents, .as-comments__send-all),
+  [data-keyboard="reply"] .as-comments > [data-new-thread-composer] {
+    display: none;
+  }
+}
+
+@media (max-width: 68rem) and (max-height: 34rem) {
+  .as-comments:has(.as-comments__conversation .as-comment-composer:is(:focus-within, :active)) > [data-new-thread-composer],
+  .as-comments:has(.as-comment-composer:is(:focus-within, :active)) > :is(.as-comments__tools, .as-comments__agents, .as-comments__send-all) {
+    display: none;
+  }
+
+  .as-comments:has(.as-comment-composer:is(:focus-within, :active)) .as-comments__conversation {
+    flex: 1 1 auto;
+  }
+}
+
 @container preview-panel (max-width: 26rem) {
   .as-focus-controls__mode svg,
   .as-focus-controls__comments svg,

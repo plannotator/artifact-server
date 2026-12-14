@@ -17,7 +17,6 @@ import {
   type CommentThread,
 } from "@/api/client";
 import {useCommentPoll} from "@/components/comments/comment-poll";
-import {formatTimestamp} from "@/lib/presentation";
 import {bundleOfThreads} from "@/components/dispatch/dispatch-bundle";
 import {
   dispatchIsCancelable,
@@ -27,11 +26,13 @@ import {useDispatchUndo} from "@/components/dispatch/dispatch-toast";
 import {PresenceAvatar} from "@/components/dispatch/presence-avatar";
 import {SendToAgentControl} from "@/components/dispatch/send-to-agent-dialog";
 import {useAgentDestination} from "@/components/dispatch/use-agent-destination";
+import {formatTimestamp} from "@/lib/presentation";
 import {reviewAnchorSchema} from "@/review-frame/protocol";
 
 import {ReviewReply} from "./review-reply.tsx";
 import {ReviewDraftComposer} from "./review-draft-composer.tsx";
 import {SelectionComposer, type SelectionEditor} from "./review-selection.tsx";
+import {useCommentViewport} from "./use-comment-viewport.ts";
 import type {ReviewCommentSession} from "./use-review-comments.ts";
 import {useSentComments} from "./use-sent-comments.ts";
 
@@ -89,6 +90,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
   } = useSentComments(session, versionId, view === "sent");
   const selectedCard = useRef<HTMLElement>(null);
   const commentsRoot = useRef<HTMLDivElement>(null);
+  useCommentViewport(commentsRoot);
   const filter = useRef<HTMLSelectElement>(null);
   const [changing, setChanging] = useState<string | null>(null);
   const [resolved, setResolved] = useState<CommentThread | null>(null);
