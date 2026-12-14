@@ -53,7 +53,6 @@ import {
   type ArtifactDetails,
   type ArtifactVersion,
   type Project,
-  type ReviewMode,
   type Session,
 } from "@/api/client";
 import {CatalogBrowser, InlineState} from "./review-catalog.tsx";
@@ -68,7 +67,7 @@ import {
 import {CompareVersions, useVersionComparison} from "./review-comparison.tsx";
 import { ReviewPreview } from "./review-preview.tsx";
 import {ReviewProjectPicker} from "./review-project-picker.tsx";
-import {isSettingsPath} from "./review-routes.ts";
+import {isSettingsPath, readReviewLocation, rememberReview, reviewHref} from "./review-routes.ts";
 import {ReviewSettings} from "./review-settings.tsx";
 import {ReviewPanelEdge} from "./review-panel-edge.tsx";
 import {FilesInspector, reviewDownload, ReviewDownloadControl} from "./review-files.tsx";
@@ -96,15 +95,6 @@ const catalogMaximumWidth = 520;
 const inspectorMinimumWidth = 240;
 const inspectorMaximumWidth = 480;
 const markdownSourceAnnotationLabel = "Comments are paused while Source is shown. Switch to Preview to comment.";
-
-interface ReviewLocation {
-  readonly artifactId: string | null;
-  readonly mode: ReviewMode | null;
-  readonly path: string | null;
-  readonly projectId: string | null;
-  readonly versionId: string | null;
-  readonly view: "focus" | null;
-}
 
 /** Start the artifact-first Artifact Server review application. */
 export function ReviewApp() {
@@ -562,8 +552,19 @@ function ArtifactReview({
       view: focusMode ? "focus" : null,
     });
     window.history.replaceState(window.history.state, "", href);
-    window.sessionStorage.setItem("artifact-review-return-url", href);
-  }, [focusMode, modeOverride, projectId, selectedArtifactId, selectedPath, selectedVersionId]);
+    // A failed or incomplete navigation must not displace the last usable return link.
+    if (selectedArtifactId !== null && selectedVersion === null) return;
+    if (selectedPath !== null && !selectedVersion?.manifest.entries.some(({path}) => path === selectedPath)) return;
+    rememberReview({
+      file: activePath,
+      href,
+      number: selectedVersion?.version.number ?? null,
+      principalId: session.principal.id,
+    });
+  }, [
+    activePath, focusMode, modeOverride, projectId, selectedArtifactId, selectedPath, selectedVersion,
+    selectedVersionId, session.principal.id,
+  ]);
 
   // A phone's Back gesture dismisses a discussion before leaving its target.
   // Keep these entries local to browser history so copying a link still opens
@@ -2002,32 +2003,6 @@ function readInitialTheme(): ReviewTheme {
   return window.localStorage.getItem("artifact-review-theme") === "dawn"
     ? "dawn"
     : "moon";
-}
-
-function readReviewLocation(): ReviewLocation {
-  const search = new URLSearchParams(window.location.search);
-  const mode = search.get("mode");
-  return {
-    artifactId: search.get("artifact"),
-    mode: mode === "annotate" || mode === "interact" ? mode : null,
-    path: search.get("path"),
-    projectId: search.get("project"),
-    versionId: search.get("version"),
-    view: search.get("view") === "focus" ? "focus" : null,
-  };
-}
-
-function reviewHref(location: ReviewLocation): string {
-  const search = new URLSearchParams();
-  if (location.projectId !== null && location.projectId !== "") {
-    search.set("project", location.projectId);
-  }
-  if (location.artifactId !== null) search.set("artifact", location.artifactId);
-  if (location.mode !== null) search.set("mode", location.mode);
-  if (location.versionId !== null) search.set("version", location.versionId);
-  if (location.path !== null) search.set("path", location.path);
-  if (location.view !== null) search.set("view", location.view);
-  return search.size === 0 ? "/review" : `/review?${search}`;
 }
 
 function reviewPreviewKind(

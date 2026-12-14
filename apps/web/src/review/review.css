@@ -2,6 +2,7 @@
 @import "./review-share.css";
 @import "./review-delivery.css";
 @import "./review-files.css";
+@import "./review-settings.css";
 @import "@fontsource/atkinson-hyperlegible-next/latin-400.css";
 @import "@fontsource/atkinson-hyperlegible-next/latin-500.css";
 @import "@fontsource/atkinson-hyperlegible-next/latin-600.css";
@@ -3718,156 +3719,6 @@ select:focus-visible {
   }
 }
 
-.as-settings {
-  --as-header-height: 3rem;
-  --as-settings-accent: color-mix(in oklab, var(--as-iris) 72%, var(--as-text));
-  background: var(--as-canvas);
-  color: var(--as-text);
-  min-height: 100dvh;
-}
-
-.as-settings .text-primary {
-  color: var(--as-settings-accent);
-}
-
-html:has(.as-settings),
-body:has(.as-settings),
-#review-root:has(.as-settings) {
-  height: auto;
-  min-height: 100%;
-  overflow: auto;
-}
-
-.as-settings .font-heading {
-  font-family: inherit;
-}
-
-body:has(.as-settings) [data-slot="button"],
-body:has(.as-settings) [data-slot="button-link"],
-body:has(.as-settings) [data-slot="dialog-trigger"] {
-  letter-spacing: 0.02em;
-  text-transform: none;
-  transition-duration: 140ms;
-  transition-property: background-color, border-color, color, opacity, transform;
-}
-
-body:has(.as-settings) [data-slot="button"]:active:not(:disabled),
-body:has(.as-settings) [data-slot="button-link"]:active,
-body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
-  transform: scale(0.96);
-  translate: none;
-}
-
-@media (pointer: fine) {
-  body:has(.as-settings) [data-slot="button"],
-  body:has(.as-settings) [data-slot="button-link"],
-  body:has(.as-settings) [data-slot="dialog-trigger"] {
-    font-size: 0.72rem;
-    height: 1.875rem;
-    min-height: 1.875rem;
-    padding-inline: 0.7rem;
-  }
-}
-
-.as-settings__header {
-  background: color-mix(in oklab, var(--as-surface) 96%, transparent);
-  border-bottom: 1px solid var(--as-border);
-  position: sticky;
-  top: 0;
-  z-index: 20;
-}
-
-.as-settings__header-inner {
-  align-items: center;
-  display: flex;
-  gap: 1rem;
-  justify-content: space-between;
-  margin: 0 auto;
-  max-width: 82rem;
-  min-height: var(--as-header-height);
-  padding: 0.35rem 1.25rem;
-}
-
-.as-settings__brand {
-  align-items: center;
-  color: inherit;
-  display: inline-flex;
-  font-size: 0.9rem;
-  font-weight: 600;
-  gap: 0.55rem;
-  text-decoration: none;
-}
-
-.as-settings__brand-mark {
-  align-items: center;
-  background: var(--as-action);
-  color: var(--as-on-action);
-  display: inline-flex;
-  height: 2rem;
-  justify-content: center;
-  width: 2rem;
-}
-
-.as-settings__mark {
-  height: 1.15rem;
-  width: 1.15rem;
-}
-
-.as-settings__header-actions {
-  align-items: center;
-  display: flex;
-  gap: 0.5rem;
-}
-
-.as-settings__layout {
-  display: grid;
-  gap: clamp(2rem, 5vw, 5rem);
-  grid-template-columns: 12rem minmax(0, 1fr);
-  margin: 0 auto;
-  max-width: 82rem;
-  min-width: 0;
-  padding: clamp(2rem, 5vw, 4.5rem) 1.25rem 5rem;
-}
-
-.as-settings__nav {
-  align-self: start;
-  display: grid;
-  gap: 0.2rem;
-  position: sticky;
-  top: 6rem;
-}
-
-.as-settings__nav > p {
-  color: var(--as-subtle);
-  font-family: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
-  font-size: 0.68rem;
-  letter-spacing: 0.15em;
-  margin: 0 0 0.55rem;
-  text-transform: uppercase;
-}
-
-.as-settings__nav > a {
-  border-left: 2px solid transparent;
-  color: var(--as-subtle);
-  font-size: 0.9rem;
-  padding: 0.5rem 0.7rem;
-  text-decoration: none;
-}
-
-.as-settings__nav > a:hover,
-.as-settings__nav > a[data-active="true"] {
-  background: var(--as-hover);
-  color: var(--as-text);
-}
-
-.as-settings__nav > a[data-active="true"] {
-  border-left-color: var(--as-iris);
-}
-
-.as-settings__content {
-  min-width: 0;
-}
-
 .as-public-links-inventory {
   container-name: public-links;
   container-type: inline-size;
@@ -4155,41 +4006,6 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
 }
 
 @media (max-width: 720px) {
-  .as-settings__header-inner {
-    padding-inline: 0.8rem;
-  }
-
-  .as-settings__brand-label {
-    display: none;
-  }
-
-  .as-settings__layout {
-    display: block;
-    padding: 1.25rem 0.8rem 3rem;
-  }
-
-  .as-settings__nav {
-    display: flex;
-    margin-bottom: 1.5rem;
-    overflow-x: auto;
-    padding-bottom: 0.3rem;
-    position: static;
-  }
-
-  .as-settings__nav > p {
-    display: none;
-  }
-
-  .as-settings__nav > a {
-    border-bottom: 2px solid transparent;
-    border-left: 0;
-    flex: 0 0 auto;
-  }
-
-  .as-settings__nav > a[data-active="true"] {
-    border-bottom-color: var(--as-iris);
-  }
-
   .as-app {
     display: block;
   }
@@ -4468,31 +4284,6 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
 }
 
 /* Browser agent tools preference on the WebMCP settings page. */
-.as-settings__webmcp {
-  display: flex;
-  gap: 0.6rem;
-  align-items: flex-start;
-  padding: 1rem;
-  border: 1px solid var(--as-border);
-  font-size: 0.8125rem;
-  cursor: pointer;
-}
-
-.as-settings__webmcp input {
-  margin-top: 0.2rem;
-}
-
-.as-settings__webmcp span {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.as-settings__webmcp small {
-  color: var(--as-muted);
-  line-height: 1.4;
-}
-
 /*
  * Markdown entries: a Preview / Source tab strip over two stacked panels.
  * Both panels keep their layout while hidden, so switching views is a
