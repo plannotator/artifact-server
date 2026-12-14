@@ -18,7 +18,7 @@ export interface BrowserFixture {
 
 export async function startBrowserFixture(
   browser: Browser,
-  options: {readonly timezoneId?: string} = {},
+  options: {readonly hasTouch?: boolean; readonly timezoneId?: string} = {},
 ): Promise<BrowserFixture> {
   const installation = await createTestInstallation();
   const server = await startTestServer(installation);

@@ -45,7 +45,7 @@ function toAnnotation(review: ReviewAnnotation): Annotation {
     originalText: review.anchor?.originalText ?? "",
     startOffset: 0,
     text: review.body,
-    type: "COMMENT",
+    type: review.anchor === null ? "GLOBAL_COMMENT" : "COMMENT",
   };
   const anchor = review.anchor;
   if (anchor === null) return annotation;
@@ -106,7 +106,7 @@ export function ReviewFrame(): React.ReactNode {
       if (message.type === "as-review-init") {
         applyTheme(message);
         paintedIdsRef.current = new Set(
-          message.annotations.map((annotation) => annotation.threadId),
+          message.annotations.filter((item) => item.anchor !== null).map((item) => item.threadId),
         );
         setSession(sessionFrom(message));
         return;
@@ -172,11 +172,12 @@ export function ReviewFrame(): React.ReactNode {
     const viewer = viewerRef.current;
     if (viewer === null || annotations === undefined) return;
     const painted = paintedIdsRef.current;
-    const next = new Set(annotations.map((annotation) => annotation.id));
+    const placed = annotations.filter((annotation) => annotation.type !== "GLOBAL_COMMENT");
+    const next = new Set(placed.map((annotation) => annotation.id));
     for (const id of painted) {
       if (!next.has(id)) viewer.removeHighlight(id);
     }
-    const added = annotations.filter(
+    const added = placed.filter(
       (annotation) => !painted.has(annotation.id),
     );
     if (added.length > 0) viewer.applySharedAnnotations(added);

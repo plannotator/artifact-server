@@ -106,10 +106,10 @@ test.describe("PRS-006 presence avatar", () => {
       const cards = page.getByRole("article");
       await expect(cards).toHaveCount(2);
 
-      // The primary compose action reads as a real input at rest: its label
-      // names the action plainly and the writing surface stays visibly
-      // bounded before focus instead of disappearing into the inspector.
-      const newCommentInput = page.getByLabel("Add a comment");
+      // Reading starts with the discussion. The dock expands on intent.
+      await expect(page.getByLabel("Add a comment")).toHaveCount(0);
+      await page.getByRole("button", {name: "Add a comment"}).click();
+            const newCommentInput = page.getByLabel("Add a comment");
       await expect(newCommentInput).toBeVisible();
       expect(await newCommentInput.evaluate((element) => {
         const style = getComputedStyle(element);
@@ -129,7 +129,7 @@ test.describe("PRS-006 presence avatar", () => {
       await expect(sendButton).toHaveCSS("text-transform", "none");
       expect(await sendButton.evaluate((element) => element.getBoundingClientRect().height))
         .toBeLessThanOrEqual(32);
-      expect(await page.getByRole("button", {exact: true, name: "All"}).evaluate((element) =>
+      expect(await page.getByRole("combobox", {name: "Comment filter"}).evaluate((element) =>
         element.getBoundingClientRect().height
       )).toBeLessThanOrEqual(32);
       const idleRing = sendButton.locator("[data-presence-ring=\"idle\"]");

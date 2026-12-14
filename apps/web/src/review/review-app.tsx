@@ -7,22 +7,28 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
+  ArrowDown01Icon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
   ArrowShrinkIcon,
   BookOpen01Icon,
   Cancel01Icon,
   Comment01Icon,
+  Cursor01Icon,
   Download04Icon,
   Edit02Icon,
   ExternalLinkIcon,
   File01Icon,
   FilterIcon,
   FullScreenIcon,
+  MoreHorizontalIcon,
   GithubIcon,
+  Globe02Icon,
   Home01Icon,
+  InformationCircleIcon,
   KeyboardIcon,
   LayoutLeftIcon,
   Link01Icon,
@@ -30,6 +36,7 @@ import {
   PanelRightIcon,
   RefreshIcon,
   Search01Icon,
+  SecurityLockIcon,
   Settings02Icon,
   Sun03Icon,
   Tick02Icon,
@@ -37,6 +44,7 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react";
 import {Dialog} from "@base-ui/react/dialog";
 import {Popover} from "@base-ui/react/popover";
+import {Tooltip} from "@base-ui/react/tooltip";
 import {motion} from "motion/react";
 
 import {setDraftPrincipal, writeDraft} from "@/components/comments/comment-drafts";
@@ -46,7 +54,6 @@ import {
   ApiError,
   type AccessContext,
   type ArtifactAction,
-  type ArtifactComparison,
   type ArtifactDetails,
   type ArtifactPage,
   type ArtifactVersion,
@@ -69,29 +76,35 @@ import {
   ReviewCommentsInspector,
   type ReviewCommentsInspectorHandle,
 } from "./review-comments.tsx";
+import {CompareVersions, useVersionComparison} from "./review-comparison.tsx";
 import { ReviewPreview } from "./review-preview.tsx";
 import {ReviewProjectPicker} from "./review-project-picker.tsx";
 import {isSettingsPath} from "./review-routes.ts";
 import {ReviewSettings} from "./review-settings.tsx";
 import {ReviewPanelEdge} from "./review-panel-edge.tsx";
 import {AgentLogos, ReviewShareControl} from "./review-share.tsx";
-import {useReviewPanelMotion} from "./use-review-panel-motion.ts";
 import {useReviewResizablePanel} from "./use-review-resizable-panel.ts";
 import {useWebmcp, type WebmcpBindings} from "./webmcp.tsx";
 
 type ReviewTheme = "dawn" | "moon";
-type InspectorTab = "activity" | "comments" | "compare" | "details" | "files" | "versions";
+type InspectorTab = "comments" | "details" | "files" | "history";
 type ArtifactListLoadResult = "failed" | "loaded" | "skipped";
 type CatalogCommentFilter = "all" | "with" | "without";
 type CatalogRefreshState = "complete" | "idle" | "loading";
 type CatalogSort = "comments" | "newest";
-const catalogDefaultWidth = 336;
+const wideScreen = window.matchMedia("(min-width: 1360px)");
+const phoneScreen = window.matchMedia("(max-width: 720px)");
+
+function subscribeToWidth(update: () => void): () => void {
+  wideScreen.addEventListener("change", update);
+  return () => wideScreen.removeEventListener("change", update);
+}
+
+const catalogDate = new Intl.DateTimeFormat(undefined, {day: "numeric", month: "short"});
 const catalogMinimumWidth = 240;
 const catalogMaximumWidth = 520;
-const inspectorDefaultWidth = 352;
 const inspectorMinimumWidth = 240;
 const inspectorMaximumWidth = 480;
-const inspectorGapPixels = 12;
 const catalogRefreshConfirmationMilliseconds = 1_600;
 const markdownSourceAnnotationLabel = "Comments are paused while Source is shown. Switch to Preview to comment.";
 
@@ -193,12 +206,13 @@ function CatalogFilters({
           <button
             aria-label={`Filter artifacts. ${activeFilterCount === 0 ? "No filters applied" : `${activeFilterCount} applied`}.`}
             className="as-catalog-filter-trigger"
+            title={triggerLabel}
             type="button"
           />
         )}
       >
         <HugeiconsIcon aria-hidden="true" icon={FilterIcon} strokeWidth={1.8} />
-        <span>{triggerLabel}</span>
+        <span>Filters</span>
         {activeFilterCount === 0 ? null : (
           <span aria-hidden="true" className="as-catalog-filter-trigger__count">
             {activeFilterCount}
@@ -336,6 +350,10 @@ function ReviewKeyboardShortcuts() {
                 <div>
                   <dt>Inspector or comments</dt>
                   <dd><kbd>]</kbd></dd>
+                </div>
+                <div>
+                  <dt>Add a comment</dt>
+                  <dd><kbd>C</kbd></dd>
                 </div>
                 <div>
                   <dt>Full screen</dt>
@@ -551,24 +569,24 @@ function ArtifactReview({
   );
   const [details, setDetails] = useState<ArtifactDetails | null>(null);
   const [versions, setVersions] = useState<readonly VersionListItem[]>([]);
-  const [actions, setActions] = useState<readonly ArtifactAction[]>([]);
-  const [actionNextCursor, setActionNextCursor] = useState<string | null>(null);
-  const [activityLoading, setActivityLoading] = useState(false);
-  const [activityError, setActivityError] = useState<Error | null>(null);
-  const [comparison, setComparison] = useState<ArtifactComparison | null>(null);
-  const [comparisonLoading, setComparisonLoading] = useState(false);
-  const [comparisonError, setComparisonError] = useState<Error | null>(null);
+  const comparison = useVersionComparison(
+    projectId, selectedArtifactId, versions, details?.artifact.currentVersionId,
+  );
+  const [historyView, setHistoryView] = useState<"versions" | "activity">("versions");
   const [selectedVersion, setSelectedVersion] = useState<ArtifactVersion | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<Error | null>(null);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("details");
-  const [catalogOpen, setCatalogOpen] = useState(true);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("comments");
+  const [catalogOpen, setCatalogOpen] = useState(
+    initialLocation.artifactId === null || !phoneScreen.matches,
+  );
   const [inspectorOpen, setInspectorOpen] = useState(readInitialInspectorOpen);
   const [opening, setOpening] = useState(false);
   const [focusMode, setFocusMode] = useState(initialLocation.view === "focus");
   const [focusCommentsOpen, setFocusCommentsOpen] = useState(false);
   const [focusControlsCollapsed, setFocusControlsCollapsed] = useState(false);
   const [focusControlsHoverArmed, setFocusControlsHoverArmed] = useState(true);
+  const [focusOptionsOpen, setFocusOptionsOpen] = useState(false);
   const [focusControlsInstant, setFocusControlsInstant] = useState(false);
   // Markdown Preview or Source; kept while moving between versions and files.
   const [markdownSourceView, setMarkdownSourceView] = useState(false);
@@ -610,11 +628,9 @@ function ArtifactReview({
   const commentsInspectorRef = useRef<ReviewCommentsInspectorHandle>(null);
   const catalogRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const catalogRequestGenerationRef = useRef(0);
-  const catalogWidthApplyRef = useRef<(width: number) => void>(() => undefined);
-  const inspectorWidthApplyRef = useRef<(width: number) => void>(() => undefined);
+  const wide = useSyncExternalStore(subscribeToWidth, () => wideScreen.matches);
   const catalogResize = useReviewResizablePanel({
-    apply: (width) => catalogWidthApplyRef.current(width),
-    defaultWidth: catalogDefaultWidth,
+    defaultWidth: wide ? 260 : 248,
     maxWidth: catalogMaximumWidth,
     minWidth: catalogMinimumWidth,
     onClick: () => setCatalogOpen(false),
@@ -624,8 +640,7 @@ function ArtifactReview({
     storageKey: "artifact-review-catalog-width",
   });
   const inspectorResize = useReviewResizablePanel({
-    apply: (width) => inspectorWidthApplyRef.current(width),
-    defaultWidth: inspectorDefaultWidth,
+    defaultWidth: wide ? 352 : 340,
     maxWidth: inspectorMaximumWidth,
     minWidth: inspectorMinimumWidth,
     onClick: () => setInspectorOpen(false),
@@ -634,23 +649,21 @@ function ArtifactReview({
     side: "right",
     storageKey: "artifact-review-inspector-width",
   });
-  const catalogMotion = useReviewPanelMotion(catalogOpen, catalogResize.width);
-  const inspectorMotion = useReviewPanelMotion(
-    inspectorOpen,
-    inspectorResize.width,
-    inspectorGapPixels,
-  );
-  useEffect(() => {
-    catalogWidthApplyRef.current = (width) => catalogMotion.width.set(width);
-    inspectorWidthApplyRef.current = (width) => inspectorMotion.width.set(width);
-  }, [catalogMotion.width, inspectorMotion.width]);
   const followCommentVersion = useCallback((versionId: string): void => {
     setDetailError(null);
     setSelectedVersionId(versionId);
     setSelectedPath(null);
   }, []);
+  const incrementCommentTotal = useCallback((artifactId: string) => {
+    setItems((current) => current.map((item) => item.artifact.id === artifactId
+      ? {...item, commentCount: item.commentCount + 1}
+      : item));
+  }, []);
   const comments = useReviewComments({
+    onCreated: incrementCommentTotal,
+    activePath: selectedPath ?? selectedVersion?.manifest.entryPath ?? null,
     artifactId: selectedArtifactId,
+    openPath: (path) => selectManifestPath(path),
     onVersionChanged: followCommentVersion,
     projectId,
     versionId: selectedVersionId,
@@ -702,7 +715,7 @@ function ArtifactReview({
   useWebmcp(webmcpRef);
 
   const selectedProject = projects.find((project) => project.id === projectId) ?? null;
-  const catalogItems = useMemo<ArtifactPage["artifacts"]>(() => {
+  const catalogItems = useMemo(() => {
     if (
       details === null
       || searchQuery !== ""
@@ -712,14 +725,13 @@ function ArtifactReview({
     ) return items;
     return [{
       artifact: details.artifact,
-      commentCount: comments.threads.length,
+      commentCount: null,
       links: details.links,
       versionCount: versions.length,
     }, ...items];
   }, [
     catalogCommentFilter,
     catalogTagFilters.length,
-    comments.threads.length,
     details,
     items,
     searchQuery,
@@ -811,16 +823,13 @@ function ArtifactReview({
     if (selectedArtifactId === null || projectId === "") {
       setDetails(null);
       setVersions([]);
-      setActions([]);
-      setActionNextCursor(null);
-      setComparison(null);
+
       setSelectedVersion(null);
       return undefined;
     }
     let current = true;
-    setActions([]);
-    setActionNextCursor(null);
-    setComparison(null);
+    setHistoryView("versions");
+
     setDetailLoading(true);
     setDetailError(null);
     void (async () => {
@@ -865,27 +874,6 @@ function ArtifactReview({
     refreshLinkedDetails,
     session.capabilities.linkedArtifacts && details?.sourceBinding !== undefined,
   );
-
-  const loadActions = useCallback(async (cursor: string | null): Promise<void> => {
-    if (selectedArtifactId === null || projectId === "") return;
-    setActivityLoading(true);
-    setActivityError(null);
-    try {
-      const page = await api.actions(projectId, selectedArtifactId, cursor);
-      setActions((current) => cursor === null ? page.actions : [...current, ...page.actions]);
-      setActionNextCursor(page.nextCursor);
-    } catch (caught) {
-      setActivityError(caught instanceof Error ? caught : new Error("Activity loading failed."));
-    } finally {
-      setActivityLoading(false);
-    }
-  }, [projectId, selectedArtifactId]);
-
-  useEffect(() => {
-    if (inspectorTab === "activity" && actions.length === 0 && !activityLoading) {
-      void loadActions(null);
-    }
-  }, [actions.length, activityLoading, inspectorTab, loadActions]);
 
   useEffect(() => {
     if (
@@ -1008,12 +996,14 @@ function ArtifactReview({
   const previewKind = reviewPreviewKind(selectedVersion, selectedPath);
   // Markdown Source shows the original text, which has no annotation surface.
   const annotationPaused = previewKind === "markdown" && markdownSourceView;
+  const canToggleMode = (previewKind === "html" || previewKind === "markdown") && canComment;
   const download = reviewDownload(
     projectId,
     selectedArtifactId,
     selectedVersion,
   );
   const selectArtifact = useCallback((artifactId: string, versionId?: string): void => {
+    if (phoneScreen.matches) setCatalogOpen(false);
     setDetailError(null);
     setSelectedArtifactId(artifactId);
     setSelectedVersionId(versionId ?? null);
@@ -1106,23 +1096,19 @@ function ArtifactReview({
       return false;
     }
   };
-  const compareVersions = async (fromVersionId: string, toVersionId: string): Promise<void> => {
-    if (details === null || fromVersionId === toVersionId) return;
-    setComparisonLoading(true);
-    setComparisonError(null);
-    try {
-      setComparison(await api.comparison(
-        details.artifact.projectId,
-        details.artifact.id,
-        fromVersionId,
-        toVersionId,
-      ));
-      setInspectorTab("compare");
-    } catch (caught) {
-      setComparisonError(caught instanceof Error ? caught : new Error("Version comparison failed."));
-    } finally {
-      setComparisonLoading(false);
-    }
+  const openHistoryFile = (versionId: string, path: string): void => {
+    window.history.pushState(null, "", reviewHref({
+      artifactId: selectedArtifactId,
+      mode: modeOverride,
+      path,
+      projectId,
+      versionId,
+      view: null,
+    }));
+    setDetailError(null);
+    setSelectedVersionId(versionId);
+    setSelectedPath(path);
+    if (window.matchMedia("(max-width: 1180px)").matches) setInspectorOpen(false);
   };
   const captureLinkedArtifact = async (): Promise<void> => {
     if (details === null) return;
@@ -1202,6 +1188,7 @@ function ArtifactReview({
     setFocusMode(true);
   }, [modeOverride, projectId, selectedArtifactId, selectedPath, selectedVersionId]);
   const exitFocusMode = useCallback((): void => {
+    if (phoneScreen.matches) setCatalogOpen(false);
     window.history.pushState(null, "", reviewHref({
       artifactId: selectedArtifactId,
       mode: modeOverride,
@@ -1233,6 +1220,18 @@ function ArtifactReview({
         return;
       }
 
+      if (key === "c" && canComment && selectedVersionId !== null) {
+        event.preventDefault();
+        setInspectorTab("comments");
+        if (focusMode) setFocusCommentsOpen(true);
+        else {
+          if (phoneScreen.matches) setCatalogOpen(false);
+          setInspectorOpen(true);
+        }
+        window.requestAnimationFrame(() => commentsInspectorRef.current?.compose());
+        return;
+      }
+
       if (key === "f" && selectedVersionId !== null) {
         event.preventDefault();
         if (focusMode) exitFocusMode();
@@ -1243,12 +1242,16 @@ function ArtifactReview({
       if (key === "]") {
         event.preventDefault();
         if (focusMode) setFocusCommentsOpen((current) => !current);
-        else setInspectorOpen((current) => !current);
+        else {
+          if (phoneScreen.matches) setCatalogOpen(false);
+          setInspectorOpen((current) => !current);
+        }
         return;
       }
 
       if (key === "[" && !focusMode) {
         event.preventDefault();
+        if (phoneScreen.matches) setInspectorOpen(false);
         setCatalogOpen((current) => !current);
         return;
       }
@@ -1270,6 +1273,7 @@ function ArtifactReview({
     window.addEventListener("keydown", handleReviewShortcut);
     return () => window.removeEventListener("keydown", handleReviewShortcut);
   }, [
+    canComment,
     catalogItems,
     changeHtmlAnnotateMode,
     enterFocusMode,
@@ -1282,8 +1286,14 @@ function ArtifactReview({
     selectedIndex,
     selectedVersionId,
   ]);
+  const closeFocusComments = useCallback((): void => {
+    setFocusCommentsOpen(false);
+    const trigger = focusControlsCollapsed ? focusControlsRestoreRef : focusCommentsButtonRef;
+    trigger.current?.focus({preventScroll: true});
+  }, [focusControlsCollapsed]);
   const hideFocusControls = (event: ReactMouseEvent<HTMLButtonElement>): void => {
     previewPanelRef.current?.focus({preventScroll: true});
+    setFocusOptionsOpen(false);
     setFocusControlsHoverArmed(event.detail === 0);
     setFocusControlsCollapsed(true);
     if (event.detail === 0) {
@@ -1339,6 +1349,7 @@ function ArtifactReview({
   };
 
   return (
+    <Tooltip.Provider delay={480} timeout={420}>
     <div
       className="as-app"
       data-catalog-open={catalogOpen}
@@ -1439,17 +1450,16 @@ function ArtifactReview({
         </Dialog.Portal>
       </Dialog.Root>
 
-      {!focusMode && catalogMotion.mounted ? (
+      {!focusMode && catalogOpen ? (
         <div className="as-panel-assembly" data-side="left">
-          <motion.div
+          <div
             className="as-panel-clip as-catalog-clip"
             data-side="left"
-            style={{width: catalogMotion.outerWidth}}
           >
             <motion.aside
               aria-label="Artifact catalog"
               className="as-catalog"
-              style={{width: catalogMotion.width}}
+              style={{width: catalogResize.liveWidth}}
             >
         <header className="as-pane-header as-catalog__header">
           <div className="as-catalog__context">
@@ -1471,22 +1481,6 @@ function ArtifactReview({
             />
           </div>
           <div className="as-catalog__header-actions">
-            <IconButton
-              label={theme === "moon" ? "Use light theme" : "Use dark theme"}
-              onClick={onThemeChange}
-            >
-              <HugeiconsIcon icon={theme === "moon" ? Sun03Icon : Moon02Icon} strokeWidth={1.8} />
-            </IconButton>
-            <a
-              aria-label="Open settings"
-              className="as-icon-button"
-              href={selectedProject === null
-                ? "/review/settings/projects"
-                : `/review/settings/projects/${encodeURIComponent(selectedProject.id)}`}
-              title="Open settings"
-            >
-              <HugeiconsIcon icon={Settings02Icon} strokeWidth={1.8} />
-            </a>
             <IconButton
               keyShortcuts="["
               label="Collapse artifact catalog"
@@ -1563,38 +1557,57 @@ function ArtifactReview({
             />
           ) : null}
           {catalogItems.map(({artifact, commentCount, versionCount}) => {
-            const displayedCommentCount = artifact.id === selectedArtifactId && !comments.loading
-              ? comments.threads.length
-              : commentCount;
+            const isPublic = artifact.accessSetting === "public_link";
+            const access = isPublic ? "Public link" : "Private";
+            const versionLabel = `${versionCount} version${versionCount === 1 ? "" : "s"}`;
+            const discussionLabel = commentCount === null
+              ? "Comment total unavailable"
+              : `${commentCount} comment${commentCount === 1 ? "" : "s"} across versions`;
             return (
               <button
                 aria-current={artifact.id === selectedArtifactId ? "true" : undefined}
+                aria-label={`${artifact.name} · ${access} · ${versionLabel} · ${discussionLabel}`}
                 className="as-artifact-card"
                 data-selected={artifact.id === selectedArtifactId}
                 key={artifact.id}
                 onClick={() => selectArtifact(artifact.id, artifact.currentVersionId)}
+                title={artifact.name}
                 type="button"
               >
                 <span className="as-artifact-card__title-row">
                   <strong>{artifact.name}</strong>
-                  <AccessPill access={artifact.accessSetting} />
+                  <span title={access}>
+                    <HugeiconsIcon aria-hidden="true" icon={isPublic ? Globe02Icon : SecurityLockIcon} size={15} strokeWidth={1.8} />
+                  </span>
                 </span>
                 <span className="as-artifact-card__meta">
                   <span className="as-artifact-card__history">
-                    <time dateTime={artifact.createdAt}>{formatTimestamp(artifact.createdAt)}</time>
+                    <time dateTime={artifact.createdAt} title={formatTimestamp(artifact.createdAt)}>
+                      {catalogDate.format(new Date(artifact.createdAt))}
+                    </time>
                     <span aria-hidden="true">·</span>
-                    <span>{versionCount} version{versionCount === 1 ? "" : "s"}</span>
+                    <span>{versionLabel}</span>
                   </span>
-                  <span className="as-artifact-card__counts">
-                    <span>
-                      <HugeiconsIcon aria-hidden="true" icon={Comment01Icon} strokeWidth={1.8} />
-                      {displayedCommentCount} comment{displayedCommentCount === 1 ? "" : "s"}
+                  {commentCount === 0 ? null : (
+                    <span className="as-artifact-card__counts" title={discussionLabel}>
+                      <HugeiconsIcon aria-hidden="true" icon={Comment01Icon} size={14} strokeWidth={1.8} />
+                      {commentCount ?? "–"}
                     </span>
-                  </span>
+                  )}
                 </span>
               </button>
             );
           })}
+          {nextCursor === null ? null : (
+            <button
+              className="as-button as-catalog__more"
+              disabled={listLoading}
+              onClick={() => void loadArtifacts(nextCursor, false)}
+              type="button"
+            >
+              {listLoading ? "Loading…" : "Load more"}
+            </button>
+          )}
         </div>
 
         <footer className="as-app-footer as-catalog__footer">
@@ -1630,24 +1643,33 @@ function ArtifactReview({
                 : ""}
           </span>
           <div className="as-catalog__footer-actions">
-            {nextCursor === null ? null : (
-              <button disabled={listLoading} onClick={() => void loadArtifacts(nextCursor, false)} type="button">
-                {listLoading ? "Loading…" : "Load more"}
-              </button>
-            )}
+            <IconButton
+              label={theme === "moon" ? "Use light theme" : "Use dark theme"}
+              onClick={onThemeChange}
+            >
+              <HugeiconsIcon icon={theme === "moon" ? Sun03Icon : Moon02Icon} strokeWidth={1.8} />
+            </IconButton>
             <ReviewKeyboardShortcuts />
+            <a
+              aria-label="Open settings"
+              className="as-icon-button"
+              href={selectedProject === null
+                ? "/review/settings/projects"
+                : `/review/settings/projects/${encodeURIComponent(selectedProject.id)}`}
+              title="Open settings"
+            >
+              <HugeiconsIcon icon={Settings02Icon} strokeWidth={1.8} />
+            </a>
           </div>
         </footer>
             </motion.aside>
-          </motion.div>
-          {catalogOpen ? (
+          </div>
             <ReviewPanelEdge
               label="Artifact catalog width"
               onCollapse={() => setCatalogOpen(false)}
               resize={catalogResize}
               side="left"
             />
-          ) : null}
         </div>
       ) : null}
 
@@ -1676,10 +1698,11 @@ function ArtifactReview({
                   inert={focusControlsCollapsed}
                   role="toolbar"
                 >
-                  {(previewKind === "html" || previewKind === "markdown") && canComment ? (
+                  {canToggleMode ? (
                     <button
+                      aria-label={htmlAnnotateModeActive ? "Annotate mode" : "Interact mode"}
                       aria-pressed={htmlAnnotateModeActive && !annotationPaused}
-                      className="as-button as-focus-controls__button"
+                      className="as-button as-focus-controls__button as-focus-controls__mode"
                       data-active={htmlAnnotateModeActive && !annotationPaused}
                       disabled={annotationPaused}
                       onClick={() => changeHtmlAnnotateMode((active) => !active)}
@@ -1691,14 +1714,15 @@ function ArtifactReview({
                       type="button"
                     >
                       <HugeiconsIcon aria-hidden="true" icon={Edit02Icon} strokeWidth={1.8} />
-                      {htmlAnnotateModeActive ? "Annotate mode" : "Interact mode"}
+                      <span>{htmlAnnotateModeActive ? "Annotate" : "Interact"}<span className="as-focus-controls__wide"> mode</span></span>
                     </button>
                   ) : null}
                   <button
                     aria-controls="review-focus-comments"
+                    aria-label={`Comments ${openCommentCount} open`}
                     aria-expanded={focusCommentsOpen}
                     aria-keyshortcuts="]"
-                    className="as-button as-focus-controls__button"
+                    className="as-button as-focus-controls__button as-focus-controls__comments"
                     data-active={focusCommentsOpen}
                     onClick={() => setFocusCommentsOpen((current) => !current)}
                     ref={focusCommentsButtonRef}
@@ -1715,21 +1739,59 @@ function ArtifactReview({
                     onArtifactChanged={updateArtifact}
                     selectedPath={selectedPath}
                     selectedVersion={selectedVersion}
-                    triggerClassName="as-button as-focus-controls__button"
+                    triggerClassName="as-button as-focus-controls__button as-focus-controls__share"
                   />
                   <ReviewDownloadControl
-                    className="as-button as-focus-controls__button"
+                    className="as-button as-focus-controls__button as-focus-controls__wide"
                     download={download}
                   />
+                  <Popover.Root open={focusOptionsOpen} onOpenChange={setFocusOptionsOpen}>
+                    <Popover.Trigger aria-label="More" className="as-button as-focus-controls__more">
+                      <HugeiconsIcon aria-hidden="true" icon={MoreHorizontalIcon} strokeWidth={1.8} />
+                    </Popover.Trigger>
+                    <Popover.Portal>
+                      <Popover.Positioner align="end" className="as-focus-options" side="top" sideOffset={10}>
+                        <Popover.Popup aria-label="Viewer options" className="as-focus-options__menu">
+                          {canToggleMode && !annotationPaused ? (
+                            <button
+                              onClick={() => {
+                                changeHtmlAnnotateMode((active) => !active);
+                                setFocusOptionsOpen(false);
+                              }}
+                              type="button"
+                            >
+                              Switch to {htmlAnnotateModeActive ? "Interact" : "Annotate"}
+                            </button>
+                          ) : null}
+                          <ReviewDownloadControl className="as-focus-options__download" download={download} />
+                          <button
+                            onClick={() => {
+                              setFocusOptionsOpen(false);
+                              exitFocusMode();
+                              setCatalogOpen(false);
+                              setInspectorOpen(true);
+                              setHistoryView("versions");
+                              setInspectorTab("history");
+                            }}
+                            type="button"
+                          >
+                            Version history
+                          </button>
+                          <button onClick={hideFocusControls} type="button">Hide viewer controls</button>
+                        </Popover.Popup>
+                      </Popover.Positioner>
+                    </Popover.Portal>
+                  </Popover.Root>
                   <button
                     aria-keyshortcuts="F"
-                    className="as-button as-focus-controls__button"
+                    aria-label="Exit full screen"
+                    className="as-button as-focus-controls__button as-focus-controls__exit"
                     onClick={exitFocusMode}
                     title="Exit full screen (F)"
                     type="button"
                   >
                     <HugeiconsIcon aria-hidden="true" icon={ArrowShrinkIcon} strokeWidth={1.8} />
-                    Exit full screen
+                    <span className="as-focus-controls__wide">Exit full screen</span>
                   </button>
                   <button
                     aria-label="Hide viewer controls"
@@ -1741,6 +1803,18 @@ function ArtifactReview({
                     <HugeiconsIcon aria-hidden="true" icon={ArrowRight01Icon} strokeWidth={1.8} />
                   </button>
                 </div>
+                {focusControlsCollapsed ? (
+                  <button
+                    aria-keyshortcuts="F"
+                    aria-label="Exit full screen"
+                    className="as-icon-button as-focus-controls__exit-edge"
+                    onClick={exitFocusMode}
+                    title="Exit full screen (F)"
+                    type="button"
+                  >
+                    <HugeiconsIcon aria-hidden="true" icon={ArrowShrinkIcon} strokeWidth={1.8} />
+                  </button>
+                ) : null}
                 <button
                   aria-hidden={!focusControlsCollapsed}
                   aria-keyshortcuts="Meta+\\ Control+\\"
@@ -1772,7 +1846,7 @@ function ArtifactReview({
                   <IconButton
                     keyShortcuts="] Escape"
                     label="Close comments"
-                    onClick={() => setFocusCommentsOpen(false)}
+                    onClick={closeFocusComments}
                     title="Close comments (] or Esc)"
                   >
                     <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.8} />
@@ -1797,70 +1871,99 @@ function ArtifactReview({
                 <IconButton
                   keyShortcuts="["
                   label="Open artifact catalog"
-                  onClick={() => setCatalogOpen(true)}
+                  onClick={() => {
+                    if (phoneScreen.matches) setInspectorOpen(false);
+                    setCatalogOpen(true);
+                  }}
                   title="Open artifact catalog ([)"
                 >
                   <HugeiconsIcon icon={LayoutLeftIcon} strokeWidth={1.8} />
                 </IconButton>
               ) : null}
-              <h1>{details?.artifact.name ?? selectedItem?.artifact.name ?? "Artifact Server"}</h1>
+              <h1 title={details?.artifact.name}>{details?.artifact.name ?? selectedItem?.artifact.name ?? "Artifact Server"}</h1>
+              {selectedVersion !== null && details !== null ? (
+                <>
+                  <button
+                    aria-label={`View history for v${selectedVersion.version.number}, ${selectedVersionId === details.artifact.currentVersionId ? "current" : "past version"}`}
+                    className="as-version-switch"
+                    data-past={selectedVersionId !== details.artifact.currentVersionId}
+                    onClick={() => {
+                      if (phoneScreen.matches) setCatalogOpen(false);
+                      setHistoryView("versions");
+                      setInspectorTab("history");
+                      setInspectorOpen(true);
+                    }}
+                    type="button"
+                  >
+                    v{selectedVersion.version.number}
+                    {selectedVersionId === details.artifact.currentVersionId ? null : <span>Past</span>}
+                    <HugeiconsIcon aria-hidden="true" icon={ArrowDown01Icon} size={14} strokeWidth={1.8} />
+                  </button>
+                  <span className="as-preview-access">
+                    <HugeiconsIcon
+                      aria-hidden="true"
+                      icon={details.artifact.accessSetting === "public_link" ? Globe02Icon : SecurityLockIcon}
+                      size={15}
+                      strokeWidth={1.8}
+                    />
+                    {details.artifact.accessSetting === "public_link" ? "Public link" : "Private"}
+                  </span>
+                </>
+              ) : null}
             </div>
             <div className="as-preview-header__actions">
-              {(previewKind === "html" || previewKind === "markdown") && canComment ? (
-                <IconButton
-                  active={htmlAnnotateModeActive && !annotationPaused}
-                  disabled={annotationPaused}
-                  label={annotationPaused
-                    ? markdownSourceAnnotationLabel
-                    : htmlAnnotateModeActive
-                    ? "Annotate mode: click an element or select text to comment. Press Escape to interact."
-                    : "Interact mode: links and controls work normally. Select text or turn annotation mode back on to comment."}
-                  onClick={() => changeHtmlAnnotateMode((active) => !active)}
-                >
-                  <HugeiconsIcon icon={Edit02Icon} strokeWidth={1.8} />
-                </IconButton>
+              {canToggleMode ? (
+                <div aria-label="Page mode" className="as-mode-switch" role="group">
+                  <IconButton
+                    active={!htmlAnnotateModeActive || annotationPaused}
+                    disabled={annotationPaused}
+                    label="Interact mode"
+                    onClick={() => changeHtmlAnnotateMode(false)}
+                    title={annotationPaused ? markdownSourceAnnotationLabel : "Use links and controls on the page (Esc)"}
+                  >
+                    <HugeiconsIcon aria-hidden="true" icon={Cursor01Icon} strokeWidth={1.8} />
+                    <span>Interact</span>
+                  </IconButton>
+                  <IconButton
+                    active={htmlAnnotateModeActive && !annotationPaused}
+                    disabled={annotationPaused}
+                    label="Annotate mode"
+                    onClick={() => changeHtmlAnnotateMode(true)}
+                    title={annotationPaused ? markdownSourceAnnotationLabel : "Click an element or select text to comment"}
+                  >
+                    <HugeiconsIcon aria-hidden="true" icon={Edit02Icon} strokeWidth={1.8} />
+                    <span>Annotate</span>
+                  </IconButton>
+                  <span className="as-visually-hidden" role="status">
+                    {annotationPaused ? markdownSourceAnnotationLabel : htmlAnnotateModeActive ? "Annotate mode" : "Interact mode"}
+                  </span>
+                </div>
               ) : null}
-              <button
-                aria-label={opening ? "Opening raw artifact" : "Open raw artifact"}
-                className="as-button as-button--secondary as-preview-header__raw"
-                disabled={selectedVersionId === null || opening}
-                onClick={() => void openRawArtifact()}
-                type="button"
-              >
-                <HugeiconsIcon aria-hidden="true" icon={ExternalLinkIcon} strokeWidth={1.8} />
-                <span className="as-button__label">
-                  {opening ? "Opening…" : "Open raw artifact"}
-                </span>
-              </button>
               <ReviewShareControl
                 details={details}
                 key={`header-share-${details?.artifact.id ?? "empty"}`}
                 onArtifactChanged={updateArtifact}
                 selectedPath={selectedPath}
                 selectedVersion={selectedVersion}
-                triggerClassName="as-button as-button--secondary"
+                triggerClassName="as-button as-button--primary"
               />
-              <ReviewDownloadControl
-                className="as-button as-button--secondary"
-                download={download}
-              />
-              <button
-                aria-label="Full screen"
-                aria-keyshortcuts="F"
-                className="as-button as-button--primary"
+              <IconButton
                 disabled={selectedVersionId === null}
+                keyShortcuts="F"
+                label="Full screen"
                 onClick={enterFocusMode}
                 title="Full screen (F)"
-                type="button"
               >
                 <HugeiconsIcon aria-hidden="true" icon={FullScreenIcon} strokeWidth={1.8} />
-                <span className="as-button__label">Full screen</span>
-              </button>
+              </IconButton>
               {!inspectorOpen ? (
                 <IconButton
                   keyShortcuts="]"
                   label="Open inspector"
-                  onClick={() => setInspectorOpen(true)}
+                  onClick={() => {
+                    if (phoneScreen.matches) setCatalogOpen(false);
+                    setInspectorOpen(true);
+                  }}
                   title="Open inspector (])"
                 >
                   <HugeiconsIcon icon={PanelRightIcon} strokeWidth={1.8} />
@@ -1937,6 +2040,21 @@ function ArtifactReview({
           </div>
 
           <footer className="as-app-footer as-preview-footer">
+            <button
+              className="as-preview-path"
+              disabled={selectedVersion === null}
+              onClick={() => {
+                if (phoneScreen.matches) setCatalogOpen(false);
+                setInspectorTab("files");
+                setInspectorOpen(true);
+              }}
+              title={selectedVersion === null ? "No version selected" : `${selectedVersion.manifest.entries.length} files · ${selectedVersion.version.routingMode.toUpperCase()}`}
+              type="button"
+            >
+              <HugeiconsIcon aria-hidden="true" icon={File01Icon} size={15} strokeWidth={1.8} />
+              <span>{selectedPath ?? selectedVersion?.manifest.entryPath ?? "Files"}</span>
+              <HugeiconsIcon aria-hidden="true" icon={ArrowDown01Icon} size={14} strokeWidth={1.8} />
+            </button>
             <div className="as-preview-footer__nav">
               <IconButton
                 disabled={selectedIndex <= 0}
@@ -1971,56 +2089,49 @@ function ArtifactReview({
               </IconButton>
             </div>
             <div className="as-preview-footer__status">
-              <span className="as-preview-footer__metadata">
-                {selectedVersion === null
-                  ? "No version selected"
-                  : `${selectedVersion.manifest.entries.length} file${selectedVersion.manifest.entries.length === 1 ? "" : "s"} · ${selectedVersion.version.routingMode.toUpperCase()}`}
-              </span>
-              <button
-                className="as-button as-preview-footer__reload"
+              <IconButton
                 disabled={comments.loading || selectedVersion === null}
-                onClick={() => void (
-                  commentsInspectorRef.current?.reload() ?? comments.reload()
-                )}
-                type="button"
+                label={comments.loading ? "Loading…" : "Reload"}
+                onClick={() => void (commentsInspectorRef.current?.reload() ?? comments.reload())}
+                title="Reload comments and agent status"
               >
                 <HugeiconsIcon aria-hidden="true" icon={RefreshIcon} strokeWidth={1.8} />
-                {comments.loading ? "Loading…" : "Reload"}
-              </button>
+              </IconButton>
+              <IconButton
+                disabled={selectedVersionId === null || opening}
+                label={opening ? "Opening raw artifact" : "Open raw artifact"}
+                onClick={() => void openRawArtifact()}
+              >
+                <HugeiconsIcon aria-hidden="true" icon={ExternalLinkIcon} strokeWidth={1.8} />
+              </IconButton>
+              <ReviewDownloadControl className="as-icon-button" download={download} />
             </div>
           </footer>
         </section>
 
-        {!focusMode && inspectorMotion.mounted ? (
+        {!focusMode && inspectorOpen ? (
           <div className="as-panel-assembly" data-side="right">
-            {inspectorOpen ? (
               <ReviewPanelEdge
                 label="Artifact inspector width"
                 onCollapse={() => setInspectorOpen(false)}
                 resize={inspectorResize}
                 side="right"
               />
-            ) : null}
-            <motion.div
+            <div
               className="as-panel-clip as-inspector-clip"
               data-side="right"
-              style={{width: inspectorMotion.outerWidth}}
             >
               <motion.aside
                 aria-label="Artifact inspector"
                 className="as-inspector"
-                style={{width: inspectorMotion.width}}
+                style={{width: inspectorResize.liveWidth}}
               >
           <header className="as-pane-header as-inspector__header">
             <div aria-label="Artifact inspector" className="as-tabs" role="tablist">
               <InspectorTabButton active={inspectorTab === "comments"} count={openCommentCount} label="Comments" onClick={() => setInspectorTab("comments")} tab="comments" />
-              <InspectorTabButton active={inspectorTab === "details"} label="Details" onClick={() => setInspectorTab("details")} tab="details" />
               <InspectorTabButton active={inspectorTab === "files"} count={selectedVersion?.manifest.entries.length ?? 0} label="Files" onClick={() => setInspectorTab("files")} tab="files" />
-              <InspectorTabButton active={inspectorTab === "versions"} count={versions.length} label="Versions" onClick={() => setInspectorTab("versions")} tab="versions" />
-              <InspectorTabButton active={inspectorTab === "activity"} label="Activity" onClick={() => setInspectorTab("activity")} tab="activity" />
-              {comparison === null ? null : (
-                <InspectorTabButton active={inspectorTab === "compare"} label="Compare" onClick={() => setInspectorTab("compare")} tab="compare" />
-              )}
+              <InspectorTabButton active={inspectorTab === "history"} count={versions.length} label="History" onClick={() => setInspectorTab("history")} tab="history" />
+              <InspectorTabButton active={inspectorTab === "details"} label="Details" onClick={() => setInspectorTab("details")} tab="details" />
             </div>
             <IconButton
               keyShortcuts="]"
@@ -2065,39 +2176,43 @@ function ArtifactReview({
                 selectedPath={selectedPath ?? selectedVersion.manifest.entryPath}
                 version={selectedVersion}
               />
-            ) : inspectorTab === "versions" ? (
-              <VersionsInspector
-                canManage={canManageArtifacts}
-                comparisonLoading={comparisonLoading}
-                currentVersionId={details.artifact.currentVersionId}
-                onCompare={compareVersions}
-                onMakeCurrent={makeVersionCurrent}
-                onSelect={(versionId) => {
-                  setDetailError(null);
-                  setSelectedVersionId(versionId);
-                  setSelectedPath(null);
-                }}
-                selectedVersionId={selectedVersionId}
-                versions={versions}
-              />
-            ) : inspectorTab === "activity" ? (
-              <ActivityInspector
-                actions={actions}
-                error={activityError}
-                loading={activityLoading}
-                nextCursor={actionNextCursor}
-                onLoadMore={() => void loadActions(actionNextCursor)}
-              />
             ) : (
-              <ComparisonInspector comparison={comparison} error={comparisonError} />
+              <>
+                <div aria-label="History view" className="as-history-view" role="group">
+                  <button aria-pressed={historyView === "versions"} onClick={() => setHistoryView("versions")} type="button">Versions</button>
+                  <button aria-pressed={historyView === "activity"} onClick={() => setHistoryView("activity")} type="button">Activity</button>
+                </div>
+                {historyView === "versions" ? (
+                  <div className="as-inspector-stack">
+                    {versions.length > 1 ? (
+                      <CompareVersions comparison={comparison} onOpen={openHistoryFile} versions={versions} />
+                    ) : null}
+                    <VersionsInspector
+                      canManage={canManageArtifacts}
+                      currentVersionId={details.artifact.currentVersionId}
+                      onMakeCurrent={makeVersionCurrent}
+                      onSelect={followCommentVersion}
+                      selectedVersionId={selectedVersionId}
+                      versions={versions}
+                    />
+                  </div>
+                ) : (
+                  <ActivityInspector
+                    artifactId={details.artifact.id}
+                    key={details.artifact.id}
+                    projectId={details.artifact.projectId}
+                  />
+                )}
+              </>
             )}
           </div>
               </motion.aside>
-            </motion.div>
+            </div>
           </div>
         ) : null}
       </main>
     </div>
+    </Tooltip.Provider>
   );
 }
 
@@ -2360,18 +2475,14 @@ function FilesInspector({
 
 function VersionsInspector({
   canManage,
-  comparisonLoading,
   currentVersionId,
-  onCompare,
   onMakeCurrent,
   onSelect,
   selectedVersionId,
   versions,
 }: {
   readonly canManage: boolean;
-  readonly comparisonLoading: boolean;
   readonly currentVersionId: string;
-  readonly onCompare: (fromVersionId: string, toVersionId: string) => Promise<void>;
   readonly onMakeCurrent: (
     versionId: string,
     expectedCurrentVersionId: string,
@@ -2380,39 +2491,7 @@ function VersionsInspector({
   readonly selectedVersionId: string | null;
   readonly versions: readonly VersionListItem[];
 }) {
-  const [fromVersionId, setFromVersionId] = useState(
-    versions.at(-1)?.version.id ?? currentVersionId,
-  );
-  const [toVersionId, setToVersionId] = useState(currentVersionId);
   return (
-    <div className="as-inspector-stack">
-      {versions.length < 2 ? null : (
-        <InspectorSection count={2} title="Compare versions">
-          <form
-            className="as-compare-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void onCompare(fromVersionId, toVersionId);
-            }}
-          >
-            <label>
-              <span>From</span>
-              <select onChange={(event) => setFromVersionId(event.currentTarget.value)} value={fromVersionId}>
-                {versions.map(({version}) => <option key={version.id} value={version.id}>Version {version.number}</option>)}
-              </select>
-            </label>
-            <label>
-              <span>To</span>
-              <select onChange={(event) => setToVersionId(event.currentTarget.value)} value={toVersionId}>
-                {versions.map(({version}) => <option key={version.id} value={version.id}>Version {version.number}</option>)}
-              </select>
-            </label>
-            <button className="as-button" disabled={comparisonLoading || fromVersionId === toVersionId} type="submit">
-              {comparisonLoading ? "Comparing…" : "Compare"}
-            </button>
-          </form>
-        </InspectorSection>
-      )}
       <InspectorSection count={versions.length} title="Immutable history">
         <ol className="as-version-list">
           {versions.map(({version}) => (
@@ -2430,7 +2509,13 @@ function VersionsInspector({
                     <time dateTime={version.createdAt}>{formatTimestamp(version.createdAt)}</time>
                   </span>
                   <span className="as-version-list__state">
-                    {version.id === currentVersionId ? "current" : compactId(version.id)}
+                    {selectedVersionId === version.id ? (
+                      <span className="as-viewing">
+                        <HugeiconsIcon aria-hidden="true" icon={Tick02Icon} size={14} strokeWidth={2} />
+                        Viewing
+                      </span>
+                    ) : null}
+                    {version.id === currentVersionId ? <span>current</span> : null}
                   </span>
                 </button>
                 {!canManage || version.id === currentVersionId ? null : (
@@ -2445,29 +2530,43 @@ function VersionsInspector({
           ))}
         </ol>
       </InspectorSection>
-    </div>
   );
 }
 
 function ActivityInspector({
-  actions,
-  error,
-  loading,
-  nextCursor,
-  onLoadMore,
+  artifactId,
+  projectId,
 }: {
-  readonly actions: readonly ArtifactAction[];
-  readonly error: Error | null;
-  readonly loading: boolean;
-  readonly nextCursor: string | null;
-  readonly onLoadMore: () => void;
+  readonly artifactId: string;
+  readonly projectId: string;
 }) {
+  const [actions, setActions] = useState<readonly ArtifactAction[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
+  const load = useCallback(async (cursor: string | null) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const page = await api.actions(projectId, artifactId, cursor);
+      setActions((current) => cursor === null ? page.actions : [...current, ...page.actions]);
+      setNextCursor(page.nextCursor);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught : new Error("Activity loading failed."));
+    } finally {
+      setLoading(false);
+    }
+  }, [artifactId, projectId]);
+  useEffect(() => {
+    void load(null);
+  }, [load]);
+
   return (
     <div className="as-inspector-stack">
       <InspectorSection count={actions.length} title="Artifact activity">
         {error === null ? null : <p className="as-inspector-error" role="alert">{error.message}</p>}
         {actions.length === 0 && loading ? <p className="as-inspector-empty">Loading activity…</p> : null}
-        {actions.length === 0 && !loading ? <p className="as-inspector-empty">No activity recorded.</p> : null}
+        {actions.length === 0 && !loading && error === null ? <p className="as-inspector-empty">No activity recorded.</p> : null}
         <ol className="as-activity-list">
           {actions.map((action) => (
             <li key={action.id}>
@@ -2477,49 +2576,10 @@ function ActivityInspector({
             </li>
           ))}
         </ol>
-        {nextCursor === null ? null : (
-          <button className="as-button" disabled={loading} onClick={onLoadMore} type="button">
-            {loading ? "Loading…" : "Load more"}
+        {nextCursor === null && error === null ? null : (
+          <button className="as-button" disabled={loading} onClick={() => void load(nextCursor)} type="button">
+            {loading ? "Loading…" : error === null ? "Load more" : "Retry activity"}
           </button>
-        )}
-      </InspectorSection>
-    </div>
-  );
-}
-
-function ComparisonInspector({
-  comparison,
-  error,
-}: {
-  readonly comparison: ArtifactComparison | null;
-  readonly error: Error | null;
-}) {
-  if (error !== null) return <InlineState description={error.message} title="Comparison unavailable" />;
-  if (comparison === null) return <InlineState description="Choose two versions from Versions." title="No comparison" />;
-  const changedEntries = [
-    ...comparison.added.map((entry) => ({kind: "Added", path: entry.path})),
-    ...comparison.changed.map((entry) => ({kind: "Changed", path: entry.after.path})),
-    ...comparison.removed.map((entry) => ({kind: "Removed", path: entry.path})),
-    ...comparison.renamed.map((entry) => ({kind: "Renamed", path: `${entry.from.path} → ${entry.to.path}`})),
-  ];
-  return (
-    <div className="as-inspector-stack">
-      <InspectorSection count={2} title={`Version ${comparison.from.number} → ${comparison.to.number}`}>
-        <div className="as-comparison-summary">
-          <span>{comparison.added.length} added</span>
-          <span>{comparison.changed.length} changed</span>
-          <span>{comparison.removed.length} removed</span>
-          <span>{comparison.renamed.length} renamed</span>
-          <span>{comparison.unchangedCount} unchanged</span>
-        </div>
-      </InspectorSection>
-      <InspectorSection count={changedEntries.length} title="Changed files">
-        {changedEntries.length === 0 ? <p className="as-inspector-empty">These versions have the same files.</p> : (
-          <ol className="as-comparison-list">
-            {changedEntries.map((entry) => (
-              <li key={`${entry.kind}-${entry.path}`}><span>{entry.kind}</span><code>{entry.path}</code></li>
-            ))}
-          </ol>
         )}
       </InspectorSection>
     </div>
@@ -2602,7 +2662,7 @@ function MakeCurrentControl({
         <Dialog.Popup className="as-confirm-dialog">
           <Dialog.Title>Make Version {version.number} current?</Dialog.Title>
           <Dialog.Description>
-            The stable artifact link will point to Version {version.number}. No saved version is changed or duplicated.
+            The Latest link will open Version {version.number} for everyone with access. Exact links and their discussions stay on their saved versions. No saved version is changed or duplicated.
           </Dialog.Description>
           <div className="as-confirm-dialog__actions">
             <Dialog.Close className="as-button" disabled={pending}>Cancel</Dialog.Close>
@@ -2684,16 +2744,34 @@ function InspectorTabButton({
   return (
     <button
       aria-controls="review-inspector-panel"
+      aria-label={count === undefined ? label : `${label} ${count}`}
       aria-selected={active}
       className="as-tab"
       data-active={active}
       id={`review-inspector-tab-${tab}`}
       onClick={onClick}
+      onKeyDown={(event) => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        const tabs = Array.from(event.currentTarget.parentElement?.querySelectorAll("button") ?? []);
+        const index = tabs.indexOf(event.currentTarget);
+        const offset = event.key === "ArrowRight" ? 1 : -1;
+        const next = event.key === "Home" ? tabs.at(0)
+          : event.key === "End" ? tabs.at(-1)
+          : tabs.at((index + offset + tabs.length) % tabs.length);
+        event.preventDefault();
+        next?.focus();
+        next?.click();
+      }}
       role="tab"
+      tabIndex={active ? 0 : -1}
+      title={label}
       type="button"
     >
-      {label}
-      {count === undefined ? null : <span>{count}</span>}
+      {tab === "details"
+        ? <HugeiconsIcon aria-hidden="true" icon={InformationCircleIcon} size={18} strokeWidth={1.7} />
+        : label}
+      {count === undefined || tab !== "comments" || count === 0
+        ? null : <span>{count > 99 ? "99+" : count}</span>}
     </button>
   );
 }
@@ -2716,19 +2794,26 @@ function IconButton({
   readonly title?: string;
 }) {
   return (
-    <button
-      aria-keyshortcuts={keyShortcuts}
-      aria-label={label}
-      aria-pressed={active}
-      className="as-icon-button"
-      data-active={active}
-      disabled={disabled}
-      onClick={onClick}
-      title={title ?? label}
-      type="button"
-    >
-      {children}
-    </button>
+    <Tooltip.Root>
+      <Tooltip.Trigger
+        aria-description={title}
+        aria-keyshortcuts={keyShortcuts}
+        aria-label={label}
+        aria-pressed={active}
+        className="as-icon-button"
+        data-active={active}
+        disabled={disabled}
+        render={<button disabled={disabled} type="button" />}
+        onClick={onClick}
+      >
+        {children}
+      </Tooltip.Trigger>
+      <Tooltip.Portal>
+        <Tooltip.Positioner className="as-hint-positioner" sideOffset={6}>
+          <Tooltip.Popup className="as-hint" role="tooltip">{title ?? label}</Tooltip.Popup>
+        </Tooltip.Positioner>
+      </Tooltip.Portal>
+    </Tooltip.Root>
   );
 }
 

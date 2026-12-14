@@ -80,7 +80,7 @@ test.describe("Native Markdown review", () => {
       await fixture.page.getByRole("tab", {name: "Preview", exact: true}).click();
       await expect(document.getByRole("heading", {name: "Native document"})).toBeVisible();
       await expect.poll(() => document.locator("html").evaluate((node) => getComputedStyle(node).colorScheme)).toBe("light");
-      await fixture.page.getByRole("button", {name: /^Annotate mode:/u}).click();
+      await fixture.page.getByRole("button", {name: "Interact mode"}).click();
       await document.getByRole("link", {name: "Jump to title"}).click();
       await expect(document.getByRole("heading", {name: "Native document"})).toBeVisible();
       await expect.poll(() => document.locator("html").evaluate(() => window.location.hash)).toBe("#native-document");
@@ -275,7 +275,7 @@ test.describe("Native Markdown review", () => {
 
       // In Interact mode, a web link opens a new tab from Review and a link to
       // another file in this version selects that file.
-      await fixture.page.getByRole("button", {name: /^Annotate mode:/u}).click();
+      await fixture.page.getByRole("button", {name: "Interact mode"}).click();
       const popup = fixture.page.waitForEvent("popup");
       await document.getByRole("link", {name: "Project site"}).click();
       const opened = await popup;
@@ -330,7 +330,7 @@ test.describe("Native Markdown review", () => {
       });
       await fixture.page.goto(reviewUrl(fixture, first));
       await held;
-      await fixture.page.getByRole("tab", {name: /^Versions/u}).click();
+      await fixture.page.getByRole("tab", {name: /^History/u}).click();
       await fixture.page.getByRole("button", {name: /^Version 2/u}).click();
       const document = markdownDocument(fixture);
       await expect(document.getByRole("heading", {name: "Selected document"})).toBeVisible();

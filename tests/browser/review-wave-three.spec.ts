@@ -35,7 +35,7 @@ test.describe("Artifact Server Review wave three", () => {
       await expect(preview.getByRole("heading", {name: "Historical review stays open"}))
         .toBeVisible();
 
-      await fixture.page.getByRole("tab", {name: /Versions/u}).click();
+      await fixture.page.getByRole("tab", {name: /History/u}).click();
       const firstRow = fixture.page.locator(".as-version-list li").filter({hasText: "Version 1"});
       await firstRow.getByRole("button", {name: "Make current"}).click();
       const confirmation = fixture.page.getByRole("dialog", {
@@ -146,9 +146,9 @@ test.describe("Artifact Server Review wave three", () => {
         .toBeVisible();
       await conversation.getByRole("button", {name: "Resolve"}).click();
       await expect(conversation).toHaveCount(0);
-      await expect(fixture.page.getByRole("button", {name: "Open", exact: true}))
-        .toHaveAttribute("aria-pressed", "true");
-      await fixture.page.getByRole("button", {name: "Resolved", exact: true}).click();
+      const filter = fixture.page.getByRole("combobox", {name: "Comment filter"});
+      await expect(filter).toHaveValue("open");
+      await filter.selectOption("resolved");
       await expect(conversation).toBeVisible();
       await expect(conversation.getByRole("button", {name: "Reopen"})).toBeVisible();
     } finally {

@@ -124,6 +124,7 @@ test.describe("Artifact Server frontend MVP", () => {
         "↓",
         "[",
         "]",
+        "C",
         "F",
         "Esc",
         "⌘ / Ctrl",
@@ -131,6 +132,7 @@ test.describe("Artifact Server frontend MVP", () => {
       ]);
       await fixture.page.keyboard.press("Escape");
       await expect(shortcutMap).toBeHidden();
+      await fixture.page.getByRole("tab", {name: "Details"}).click();
       const accessRow = fixture.page.locator(".as-inspector-row").filter({
         hasText: "access",
       });
@@ -142,20 +144,21 @@ test.describe("Artifact Server frontend MVP", () => {
         .toBeVisible();
 
       const annotateMode = fixture.page.getByRole("button", {
-        name: /^Annotate mode:/u,
+        name: /^Annotate mode$/u,
       });
       await expect(annotateMode).toHaveAttribute("aria-pressed", "true");
       await preview.locator("#review-native-action").focus();
       await fixture.page.keyboard.press("Escape");
       const interactMode = fixture.page.getByRole("button", {
-        name: /^Interact mode:/u,
+        name: /^Interact mode$/u,
       });
-      await expect(interactMode).toHaveAttribute("aria-pressed", "false");
+      await expect(interactMode).toHaveAttribute("aria-pressed", "true");
+      await expect(annotateMode).toHaveAttribute("aria-pressed", "false");
       await preview.locator("#review-native-action").click();
       await expect(preview.locator("#review-native-action"))
         .toHaveAttribute("data-clicked", "true");
       await expect(reviewFrame.getByPlaceholder("Add a comment...")).toHaveCount(0);
-      await interactMode.click();
+      await annotateMode.click();
       await expect(annotateMode).toHaveAttribute("aria-pressed", "true");
 
       const catalog = fixture.page.getByRole("complementary", {
@@ -166,7 +169,7 @@ test.describe("Artifact Server frontend MVP", () => {
       );
       await expect(fixture.page.getByRole("separator", {
         name: "Artifact catalog width",
-      })).toHaveAttribute("aria-valuenow", "336");
+      })).toHaveAttribute("aria-valuenow", "248");
       const catalogBeforeResize = await catalog.boundingBox();
       const catalogHitBeforeResize = await catalogResizeHit.boundingBox();
       expect(catalogBeforeResize).not.toBeNull();
@@ -202,7 +205,7 @@ test.describe("Artifact Server frontend MVP", () => {
       );
       await expect(fixture.page.getByRole("separator", {
         name: "Artifact inspector width",
-      })).toHaveAttribute("aria-valuenow", "352");
+      })).toHaveAttribute("aria-valuenow", "340");
       const inspectorBeforeResize = await inspector.boundingBox();
       const inspectorHitBeforeResize = await inspectorResizeHit.boundingBox();
       expect(inspectorBeforeResize).not.toBeNull();
@@ -550,8 +553,8 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect(fixture.page.getByRole("button", {name: "Full screen"})).toBeVisible();
 
       await fixture.page.getByRole("tab", {name: /Files/u}).click();
-      await expect(fixture.page.getByText("index.html", {exact: true})).toBeVisible();
-      await fixture.page.getByRole("tab", {name: /Versions/u}).click();
+      await expect(fixture.page.getByRole("tabpanel", {name: "Files"}).getByText("index.html", {exact: true})).toBeVisible();
+      await fixture.page.getByRole("tab", {name: /History/u}).click();
       await expect(fixture.page.getByRole("button", {name: /Version 2/u}))
         .toHaveAttribute("aria-current", "true");
       await expect(fixture.page.locator('a[href^="/projects"], a[href^="/workbench"]'))
@@ -605,7 +608,7 @@ test.describe("Artifact Server frontend MVP", () => {
         .analyze();
       expect(accessibility.violations).toEqual([]);
 
-      await expect(fixture.page.getByRole("button", {name: /^Annotate mode:/u}))
+      await expect(fixture.page.getByRole("button", {name: /^Annotate mode$/u}))
         .toHaveAttribute("aria-pressed", "true");
       await preview.locator("#review-theme-target").click();
       const themedCommentPopover = reviewFrame.locator('[data-comment-popover="true"]');
@@ -1098,6 +1101,7 @@ test.describe("Artifact Server frontend MVP", () => {
         })}`,
       );
 
+      await fixture.page.getByRole("tab", {name: "Details"}).click();
       const headerActions = fixture.page.locator(".as-preview-header__actions");
       const headerShare = headerActions.getByRole("button", {exact: true, name: "Share"});
       const fullScreen = headerActions.getByRole("button", {name: "Full screen"});
@@ -1314,7 +1318,7 @@ test.describe("Artifact Server frontend MVP", () => {
       );
       await expect(fixture.page.getByRole("heading", {name: "File not found"}))
         .toBeVisible();
-      await expect(fixture.page.getByText("missing/not-in-manifest.png", {exact: true}))
+      await expect(fixture.page.locator(".as-preview-panel__body").getByText("missing/not-in-manifest.png", {exact: true}))
         .toBeVisible();
       await expect(fixture.page.getByText("Loading preview", {exact: true}))
         .toHaveCount(0);
@@ -1412,6 +1416,7 @@ test.describe("Artifact Server frontend MVP", () => {
 
       await localLogin(fixture);
       await expect(fixture.page.getByRole("heading", {name: "Workflow fixture"})).toBeVisible();
+      await fixture.page.getByRole("tab", {name: "Details"}).click();
 
       await fixture.page.getByRole("button", {name: "Edit tags"}).click();
       await fixture.page
@@ -1420,19 +1425,20 @@ test.describe("Artifact Server frontend MVP", () => {
       await fixture.page.getByRole("button", {name: "Save tags"}).click();
       await expect(fixture.page.getByText("approved", {exact: true})).toBeVisible();
 
-      await fixture.page.getByRole("tab", {name: "Versions"}).click();
+      await fixture.page.getByRole("tab", {name: "History"}).click();
       await fixture.page.getByRole("button", {name: "Compare"}).click();
       await expect(fixture.page.getByRole("heading", {name: "Changed files"})).toBeVisible();
       await expect(
-        fixture.page.getByRole("tabpanel", {name: "Compare"}).getByText("payload.txt", {exact: true}),
+        fixture.page.getByRole("tabpanel", {name: "History"}).getByText("payload.txt", {exact: true}),
       ).toBeVisible();
 
-      await fixture.page.getByRole("tab", {name: "Versions"}).click();
+      await fixture.page.getByRole("tab", {name: "History"}).click();
       await fixture.page.getByRole("button", {name: "Make current"}).click();
       await fixture.page.getByRole("button", {name: "Make current", exact: true}).last().click();
       await expect(fixture.page.getByText("current", {exact: true})).toBeVisible();
 
-      await fixture.page.getByRole("tab", {name: "Activity"}).click();
+      await fixture.page.getByRole("tab", {name: "History"}).click();
+      await fixture.page.getByRole("button", {name: "Activity"}).click();
       await expect(fixture.page.getByText("Restored version")).toBeVisible();
       await expect(fixture.page.getByText("Replaced tags").first()).toBeVisible();
       await expect(fixture.page.getByRole("button", {name: "Load more"})).toBeVisible();
@@ -1490,6 +1496,7 @@ test.describe("Artifact Server frontend MVP", () => {
       await fixture.page.goto(
         `${fixture.server.baseUrl}/review?project=prj_default&artifact=${first.body.artifact.id}`,
       );
+      await fixture.page.getByRole("tab", {name: "Details"}).click();
       await fixture.page.getByRole("button", {name: "Delete artifact"}).click();
       await fixture.page.getByRole("textbox", {name: "Artifact name"}).fill("Workflow fixture");
       await fixture.page.getByRole("button", {name: "Delete artifact", exact: true}).last().click();

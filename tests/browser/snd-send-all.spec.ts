@@ -122,6 +122,8 @@ test.describe("Review send-all", () => {
       await expect(page.getByRole("button", {
         name: "Send all open (101) to builder",
       })).toBeVisible();
+      const catalogRow = page.getByRole("button", {name: /Send all fixture.*101 comments across versions/u});
+      await expect(catalogRow).toBeVisible();
       await expect(page.locator(".as-comment-card")).toHaveCount(101);
       const preview = page.frameLocator(".as-artifact-frame")
         .frameLocator("iframe");
@@ -129,6 +131,7 @@ test.describe("Review send-all", () => {
 
       await page.getByRole("button", {name: "Send all open (101) to builder"}).click();
       await expect(page.getByText("Sent 101 threads to builder")).toBeVisible();
+      await expect(catalogRow).toBeVisible();
       await expect(page.locator(".as-comment-card")).toHaveCount(0);
       await expect(preview.locator("button[data-plannotator-marker]")).toHaveCount(0);
 
@@ -142,6 +145,7 @@ test.describe("Review send-all", () => {
       await page.getByRole("button", {name: "Sent (101)"}).click();
       await expect(page.locator(".as-comment-card")).toHaveCount(101);
       await expect(page.getByText("Queued", {exact: true})).toHaveCount(101);
+      await expect(catalogRow).toBeVisible();
 
       const claimedResponse = await agent.client.claim(agent.agentId, 1);
       expect(claimedResponse.status).toBe(200);
@@ -165,7 +169,7 @@ test.describe("Review send-all", () => {
         hasText: queuedThread.body,
       });
       await queuedCard.getByRole("button", {name: "Cancel send"}).click();
-      await page.getByRole("button", {exact: true, name: "Open"}).click();
+      await page.getByRole("combobox", {name: "Comment filter"}).selectOption("open");
       await expect(page.locator(".as-comment-card")).toHaveCount(1);
       await expect(page.getByText(queuedThread.body)).toBeVisible();
       await expect(page.getByRole("button", {
@@ -200,9 +204,12 @@ test.describe("Review send-all", () => {
         `${fixture.server.baseUrl}/review?project=prj_default&artifact=${published.artifact.id}&version=${published.version.id}`,
       );
       await page.getByRole("tab", {name: "Comments"}).click();
+      await page.getByRole("button", {name: "Connect agent"}).click();
+      await expect(page.getByRole("button", {name: "Send all open (1)…"})).toBeDisabled();
       await expect(page.getByText("No agent connected — connect one to send."))
         .toBeVisible();
 
+      await page.keyboard.press("Escape");
       await connectAgent(fixture, {
         evidence: "native",
         key: "snd-002-live",

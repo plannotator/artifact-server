@@ -60,6 +60,7 @@ test.describe("DRF-001 draft durability", () => {
       await page.goto(reviewUrl);
       await page.getByRole("tab", {name: "Comments"}).click();
 
+      await page.getByRole("button", {name: "Add a comment"}).click();
       const newThread = page.getByLabel("Add a comment");
       await page.getByRole("button", {exact: true, name: "Reply"}).click();
       const reply = page.getByLabel("Reply", {exact: true});
@@ -69,15 +70,15 @@ test.describe("DRF-001 draft durability", () => {
       await reply.fill(replyText);
       await page.getByRole("button", {exact: true, name: "Cancel"}).click();
       await expect(page.getByRole("textbox", {exact: true, name: "Reply"})).toHaveCount(0);
-      await page.getByRole("button", {exact: true, name: "Reply"}).click();
+      await page.getByRole("button", {exact: true, name: "Resume reply"}).click();
       await expect(page.getByRole("textbox", {exact: true, name: "Reply"}))
         .toHaveValue(replyText);
       await page.waitForTimeout(mirrorSettle);
 
       // In-app version switch and back: the drafts never left.
-      await page.getByRole("tab", {name: /Versions/u}).click();
+      await page.getByRole("tab", {name: /History/u}).click();
       await page.getByRole("button", {name: /Version 1/u}).click();
-      await page.getByRole("tab", {name: /Versions/u}).click();
+      await page.getByRole("tab", {name: /History/u}).click();
       await page.getByRole("button", {name: /Version 2/u}).click();
       await page.getByRole("tab", {name: "Comments"}).click();
       await expect(page.getByLabel("Add a comment")).toHaveValue(newText);
@@ -108,9 +109,11 @@ test.describe("DRF-001 draft durability", () => {
 
       // Discarding the new-thread draft empties it; neither survives a reload.
       await page.getByRole("button", {name: "Discard"}).click();
+      await page.getByRole("button", {name: "Add a comment"}).click();
       await expect(page.getByLabel("Add a comment")).toHaveValue("");
       await page.reload();
       await page.getByRole("tab", {name: "Comments"}).click();
+      await page.getByRole("button", {name: "Add a comment"}).click();
       await expect(page.getByLabel("Add a comment")).toHaveValue("");
       await expect(page.getByLabel("Reply", {exact: true})).toHaveCount(0);
       await expect(page.getByRole("button", {exact: true, name: "Reply"})).toBeVisible();

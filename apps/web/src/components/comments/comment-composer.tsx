@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
  * the text, so a retried create can never duplicate a comment.
  */
 export function CommentComposer({
+  autoFocus = false,
   cancelLabel,
   draftRestored = false,
   initialBody,
@@ -24,6 +25,7 @@ export function CommentComposer({
   onSubmit,
   submitLabel,
 }: {
+  readonly autoFocus?: boolean;
   readonly cancelLabel: string | null;
   /** True when `initialBody` came out of the draft store, not the caller. */
   readonly draftRestored?: boolean;
@@ -45,7 +47,7 @@ export function CommentComposer({
   const tooLong = trimmed.length > maximumCharacters;
 
   const submit = async () => {
-    if (trimmed === "" || tooLong) return;
+    if (pending || trimmed === "" || tooLong) return;
     attemptKey.current ??= crypto.randomUUID();
     setPending(true);
     const accepted = await onSubmit(trimmed, attemptKey.current);
@@ -57,6 +59,7 @@ export function CommentComposer({
   };
 
   const discardDraft = () => {
+    attemptKey.current = null;
     setBody("");
     onDiscardDraft?.();
   };
@@ -67,7 +70,7 @@ export function CommentComposer({
         <Label className="as-comment-composer__label" htmlFor={inputId}>
           {label}
         </Label>
-        {draftRestored && trimmed !== "" ? (
+        {(draftRestored || onDiscardDraft !== undefined) && trimmed !== "" ? (
           <span className="flex items-baseline gap-2">
             <span className="text-xs text-muted-foreground" data-draft-marker>
               Draft
@@ -75,6 +78,7 @@ export function CommentComposer({
             {onDiscardDraft === undefined ? null : (
               <button
                 className="text-xs text-muted-foreground underline"
+                disabled={pending}
                 onClick={discardDraft}
                 type="button"
               >
@@ -87,6 +91,8 @@ export function CommentComposer({
       <Textarea
         aria-describedby={tooLong ? `${inputId}-limit` : undefined}
         aria-invalid={tooLong}
+        aria-keyshortcuts="Control+Enter Meta+Enter"
+        autoFocus={autoFocus}
         className="as-comment-composer__input"
         disabled={pending}
         id={inputId}
@@ -94,12 +100,24 @@ export function CommentComposer({
           setBody(event.currentTarget.value);
           onBodyChange?.(event.currentTarget.value);
         }}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || pending) return;
+          if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+            event.preventDefault();
+            void submit();
+          }
+          if (event.key === "Escape" && onCancel !== null) {
+            event.preventDefault();
+            event.stopPropagation();
+            onCancel();
+          }
+        }}
         placeholder="Describe what should change and why."
         value={body}
       />
       {tooLong
         ? (
-          <p className="text-xs text-destructive" id={`${inputId}-limit`}>
+          <p className="text-xs text-destructive" id={`${inputId}-limit`} role="alert">
             {`A comment holds at most ${maximumCharacters} characters. Remove ${
               trimmed.length - maximumCharacters
             }.`}
@@ -108,7 +126,9 @@ export function CommentComposer({
         : null}
       <div className="as-comment-composer__actions flex flex-wrap gap-2">
         <Button
+          aria-keyshortcuts="Control+Enter Meta+Enter"
           disabled={pending || trimmed === "" || tooLong}
+          title="Post with Control or Command + Enter"
           onClick={() => void submit()}
           size="xs"
           type="button"
