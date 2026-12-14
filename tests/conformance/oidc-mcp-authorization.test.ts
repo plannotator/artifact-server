@@ -498,6 +498,24 @@ describe("generic OIDC MCP authorization", () => {
       expect(members(installation)).toEqual(before);
     });
 
+    test("a call whose groups match the stored role writes nothing", async () => {
+      expect.hasAssertions();
+      await admitSecondAdministrator();
+      expect((await mcpDiscovery(await issueToken({groups: [memberGroup]})))
+        .status).toBe(200);
+      const before = identityWrites(installation);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect((await mcpDiscovery(await issueToken({groups: [memberGroup]})))
+        .status).toBe(200);
+      expect((await mcpDiscovery(await issueToken({}))).status).toBe(200);
+      expect(identityWrites(installation)).toEqual(before);
+      // A real change still writes.
+      expect((await mcpDiscovery(await issueToken({
+        groups: [administratorGroup],
+      }))).status).toBe(200);
+      expect(identityWrites(installation)).not.toEqual(before);
+    });
+
     test("the last administrator keeps the role and access its groups would take away", async () => {
       expect.hasAssertions();
       expect((await mcpDiscovery(await issueToken({
@@ -673,6 +691,27 @@ function person(
 ): readonly z.infer<typeof memberRowSchema>[] {
   return members(installation)
     .filter(({email}) => email !== secondAdministratorEmail);
+}
+
+/** Every member and binding timestamp, which any identity write moves. */
+function identityWrites(installation: TestInstallation): readonly string[] {
+  const database = new DatabaseSync(
+    path.join(installation.dataDirectory, "artifact-server.db"),
+    {readOnly: true},
+  );
+  try {
+    const rows = database.prepare(`
+      SELECT 'member:' || id || ':' || role || ':' || status || ':' || updated_at AS row
+      FROM installation_members
+      UNION ALL
+      SELECT 'binding:' || subject || ':' || member_id || ':' || bound_at
+      FROM external_identities
+      ORDER BY row
+    `).all();
+    return rows.map((row) => z.object({row: z.string()}).parse(row).row);
+  } finally {
+    database.close();
+  }
 }
 
 function members(

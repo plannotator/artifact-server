@@ -113,7 +113,9 @@ Use the exact issuer URL and client ID in the Helm values. The default scope str
 
 If the client requires a secret, add the secret file to `artifact-server-runtime`. Then name its key with `secret.keys.oidcClientSecret`.
 
-To let the provider's groups decide membership and roles, and to sync a Keycloak directory with a CronJob, see [Identity provider groups](/docs/identity-provider-groups/).
+To admit people automatically on their first sign-in, set `identity.oidcAutoAdmit: true`. To accept only some email domains, list them in `identity.oidcAllowedEmailDomains`. [Read the admission rules →](/docs/members-and-api-keys/#admit-members-automatically-with-oidc)
+
+To let the provider's groups decide membership and roles, and to sync a Keycloak directory with a CronJob, see [Identity provider groups](/docs/identity-provider-groups/). Do not combine group roles with `identity.oidcAutoAdmit` or `identity.oidcAllowedEmailDomains`: the chart and the server refuse it.
 
 ### WorkOS
 

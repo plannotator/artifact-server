@@ -138,6 +138,13 @@ the deployment process resolves the referenced secret into
 `ARTIFACT_SERVER_OIDC_CLIENT_SECRET` before it runs Alchemy. The configuration
 document contains only the stable secret reference, never the secret value.
 
+To admit people as members on their first browser sign-in, add
+`"oidcAutoAdmit": true`. Automatic admission needs an ID token whose
+`email_verified` claim is exactly `true`. It never grants administrator and
+never reactivates a deactivated member. The optional `oidcAllowedEmailDomains`
+array limits new members to exact email domains. See
+[`docs/deployment.md`](../../docs/deployment.md) for the full rule.
+
 For Cloudflare Access setup and verification, read
 [`Use Cloudflare Access for sign-in`](https://artifactserver.com/docs/deploy/cloudflare-access/).
 The checked-in starting configuration is

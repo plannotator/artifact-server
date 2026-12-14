@@ -152,6 +152,14 @@ using PKCE alone is valid. A file-backed secret also needs a Compose override
 that mounts the file read-only. `ARTIFACT_SERVER_OIDC_SCOPES` defaults to
 `openid email profile`.
 
+By default an administrator admits each person. Set
+`ARTIFACT_SERVER_OIDC_AUTO_ADMIT=true` to admit people the issuer signs in on
+their first browser login instead. Automatic admission grants only the member
+role, needs an ID token whose `email_verified` claim is exactly `true`, and never
+reactivates a deactivated member. `ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS`
+optionally limits new members to a comma-separated list of exact email domains.
+See `docs/deployment.md` for the full rule.
+
 One installation has one browser-login provider. Setting any
 `ARTIFACT_SERVER_WORKOS_` variable together with any `ARTIFACT_SERVER_OIDC_`
 variable makes startup fail, and so does partial OIDC configuration.

@@ -483,19 +483,23 @@ async function startCompactServer(
   return startLocalServer(serverConfig);
 }
 
-type OidcServerAuthentication =
+type OidcServerAuthentication = (
   | OidcHostedAuthentication
   | Pick<
     OidcHostedAuthentication,
     "groupRolePolicy" | "interactiveIdentityProvider"
-  >;
+  >
+) & Pick<OidcConfiguration, "externalIdentityAdmissionPolicy">;
 
 /** MCP OAuth needs the issuer at startup; browser login must survive it being down. */
 async function oidcAuthenticationOrBrowserOnly(
   oidc: OidcConfiguration,
 ): Promise<OidcServerAuthentication> {
+  const admission = oidc.externalIdentityAdmissionPolicy === undefined
+    ? {}
+    : {externalIdentityAdmissionPolicy: oidc.externalIdentityAdmissionPolicy};
   try {
-    return await createOidcHostedAuthentication(oidc);
+    return {...await createOidcHostedAuthentication(oidc), ...admission};
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : "the request failed";
     process.stderr.write(
@@ -504,6 +508,7 @@ async function oidcAuthenticationOrBrowserOnly(
     return {
       groupRolePolicy: oidc.groupRoles,
       interactiveIdentityProvider: createOidcIdentityProvider(oidc),
+      ...admission,
     };
   }
 }

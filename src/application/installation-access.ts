@@ -22,6 +22,7 @@ import type {
 import {
   type ApplicationSession,
   type ExternalIdentity,
+  type ExternalIdentityAdmissionPolicy,
   type InstallationMember,
   type IssuedApplicationSession,
   type IssuedManagedApiKey,
@@ -117,6 +118,15 @@ export interface InstallationIdentityRepository {
     installationId: string,
     email: string,
   ) => Effect.Effect<InstallationMember | null, IdentityRepositoryFailure>;
+  readonly findMemberByEmail: (
+    installationId: string,
+    email: string,
+  ) => Effect.Effect<InstallationMember | null, IdentityRepositoryFailure>;
+  readonly findMemberByExternalIdentity: (
+    installationId: string,
+    provider: string,
+    subject: string,
+  ) => Effect.Effect<InstallationMember | null, IdentityRepositoryFailure>;
   readonly findActiveMemberByExternalIdentity: (
     installationId: string,
     provider: string,
@@ -205,6 +215,7 @@ export interface InstallationAccessDependencies {
    */
   readonly authenticationCache?: AuthenticationCachePolicy | null;
   readonly bootstrapAdministratorEmail: string;
+  readonly externalIdentityAdmissionPolicy?: ExternalIdentityAdmissionPolicy;
   readonly clock: {readonly now: () => Date};
   /**
    * Issuer groups that admit external identities and set their role. When
@@ -631,7 +642,7 @@ function makeInstallationAccessService(
   const completeExternalIdentity = Effect.fn(
     "InstallationAccessService.completeExternalIdentity",
   )(function*(identity: ExternalIdentity) {
-    const member = yield* resolveExternalMember(identity);
+    const member = yield* resolveExternalMember(identity, true);
     return yield* issueSession(member);
   });
 
@@ -673,6 +684,14 @@ function makeInstallationAccessService(
       if (applied.changed) clearAuthenticationCaches();
       return applied.member;
     }
+    // Admitting or restoring someone needs the provider to have asserted the
+    // address verified, as automatic admission does (decision 0033).
+    if (!identity.emailVerifiedAsserted) {
+      return yield* Effect.fail(new IdentityAdmissionDenied({
+        message:
+          "The login provider did not assert this person's email address as verified, so they cannot be admitted.",
+      }));
+    }
     // A member deactivated earlier keeps its email, so restore that member
     // rather than admitting a second one under the same address.
     const members = yield* dependencies.repository.listMembers(
@@ -697,51 +716,117 @@ function makeInstallationAccessService(
       message: "The member changed while its groups were applied.",
     }))));
 
+  /**
+   * Resolve one external identity under issuer group roles. The groups alone
+   * decide admission, so automatic admission never applies here (decision
+   * 0034). A steady-state sign-in or MCP call writes nothing: the role and
+   * status change only when the groups differ, and the subject binding is
+   * written only when it does not already name this member.
+   */
+  const resolveGroupMember = Effect.fn(
+    "InstallationAccessService.resolveGroupMember",
+  )(function*(
+    policy: GroupRolePolicy,
+    identity: ExternalIdentity,
+    email: string,
+  ) {
+    const bound = yield* dependencies.repository.findActiveMemberByExternalIdentity(
+      dependencies.installationId,
+      identity.provider,
+      identity.subject,
+    );
+    const active = bound ?? (yield* dependencies.repository.findActiveMemberByEmail(
+      dependencies.installationId,
+      email,
+    ));
+    const member = yield* applyGroupRole(policy, identity, email, active);
+    if (bound?.id !== member.id) {
+      yield* dependencies.repository.bindExternalIdentity({
+        boundAt: dependencies.clock.now().toISOString(),
+        email,
+        memberId: member.id,
+        provider: identity.provider,
+        subject: identity.subject,
+      });
+    }
+    return member;
+  });
+
   const resolveExternalMember = Effect.fn(
     "InstallationAccessService.resolveExternalMember",
-  )(function*(identity: ExternalIdentity) {
+  )(function*(identity: ExternalIdentity, browserLogin = false) {
     if (!identity.emailVerified) {
       return yield* Effect.fail(new IdentityAdmissionDenied({
         message: "The login provider did not verify the email address.",
       }));
     }
     const email = yield* normalizeEmail(identity.email);
-    let member = yield* dependencies.repository.findActiveMemberByExternalIdentity(
-      dependencies.installationId,
-      identity.provider,
-      identity.subject,
-    );
-    if (member === null) {
-      member = yield* dependencies.repository.findActiveMemberByEmail(
-        dependencies.installationId,
-        email,
-      );
-    }
     if (groupRolePolicy !== null) {
-      member = yield* applyGroupRole(groupRolePolicy, identity, email, member);
-    } else if (member === null) {
+      return yield* resolveGroupMember(groupRolePolicy, identity, email);
+    }
+    const policy = browserLogin &&
+        dependencies.externalIdentityAdmissionPolicy?.provider === identity.provider
+      ? dependencies.externalIdentityAdmissionPolicy
+      : null;
+    let member = yield* policy === null
+      ? dependencies.repository.findActiveMemberByExternalIdentity(
+        dependencies.installationId, identity.provider, identity.subject,
+      )
+      : dependencies.repository.findMemberByExternalIdentity(
+        dependencies.installationId, identity.provider, identity.subject,
+      );
+    if (member !== null && member.status !== memberStatuses.active) {
+      return yield* Effect.fail(new IdentityAdmissionDenied({
+        message: "This person has not been admitted to the Artifact Server.",
+      }));
+    }
+    if (member === null) {
+      member = yield* policy === null
+        ? dependencies.repository.findActiveMemberByEmail(dependencies.installationId, email)
+        : dependencies.repository.findMemberByEmail(dependencies.installationId, email);
+    }
+    if (member !== null && member.status !== memberStatuses.active) {
+      return yield* Effect.fail(new IdentityAdmissionDenied({
+        message: "This person has not been admitted to the Artifact Server.",
+      }));
+    }
+    if (member === null) {
       const hasMembers = yield* dependencies.repository.hasMembers(
         dependencies.installationId,
       );
       const bootstrapAdministratorEmail = yield* normalizeEmail(
         dependencies.bootstrapAdministratorEmail,
       );
-      if (
-        hasMembers ||
-        email !== bootstrapAdministratorEmail
-      ) {
+      const bootstrap = !hasMembers && email === bootstrapAdministratorEmail;
+      const automatic = hasMembers && policy !== null &&
+        admitsAutomatically(policy, identity, email);
+      if (!bootstrap && !automatic) {
         return yield* Effect.fail(new IdentityAdmissionDenied({
           message: "This person has not been admitted to the Artifact Server.",
         }));
       }
-      member = yield* dependencies.repository.admitMember({
+      const admission = dependencies.repository.admitMember({
         createdAt: dependencies.clock.now().toISOString(),
         displayName: identity.displayName,
         email,
         id: dependencies.ids.memberId(),
         installationId: dependencies.installationId,
-        role: membershipRoles.administrator,
+        role: bootstrap ? membershipRoles.administrator : membershipRoles.member,
       });
+      member = yield* bootstrap || policy === null ? admission : admission.pipe(
+        Effect.catchTag("IdentityConflict", (conflict) => Effect.gen(function*() {
+          const admitted = yield* dependencies.repository.findMemberByEmail(
+            dependencies.installationId, email,
+          );
+          if (admitted === null) return yield* Effect.fail(conflict);
+          if (admitted.status !== memberStatuses.active) {
+            return yield* Effect.fail(new IdentityAdmissionDenied({
+              message: "This person has not been admitted to the Artifact Server.",
+            }));
+          }
+          return admitted;
+        })),
+      );
     }
     yield* dependencies.repository.bindExternalIdentity({
       boundAt: dependencies.clock.now().toISOString(),
@@ -1307,6 +1392,23 @@ export function normalizeMemberEmail(value: string): string | null {
       !normalized.includes("@")
     ? null
     : normalized;
+}
+
+/**
+ * Decide whether an opt-in policy admits an unknown browser identity. The
+ * provider must have asserted the email verified, and a nonempty domain list
+ * must contain the exact domain after the last `@`. The caller admits only
+ * with the member role.
+ */
+function admitsAutomatically(
+  policy: ExternalIdentityAdmissionPolicy,
+  identity: ExternalIdentity,
+  normalizedEmail: string,
+): boolean {
+  if (!identity.emailVerifiedAsserted) return false;
+  if (policy.allowedEmailDomains.length === 0) return true;
+  const domain = normalizedEmail.slice(normalizedEmail.lastIndexOf("@") + 1);
+  return policy.allowedEmailDomains.includes(domain);
 }
 
 const normalizeEmail = Effect.fn("InstallationAccessService.normalizeEmail")(

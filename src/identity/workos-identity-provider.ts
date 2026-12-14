@@ -81,6 +81,7 @@ export class WorkOsIdentityProvider implements InteractiveIdentityProvider {
           email: user.email,
           emailVerified: user.emailVerified,
           groups: null,
+          emailVerifiedAsserted: user.emailVerified,
           provider: this.name,
           subject: user.id,
         };

@@ -430,6 +430,7 @@ describe("installation identity and access", () => {
       email: "administrator@example.test",
       emailVerified: true,
       groups: null,
+      emailVerifiedAsserted: true,
       provider: "test-oidc",
       subject: "team-administrator",
     });
@@ -480,6 +481,7 @@ describe("installation identity and access", () => {
       email: "administrator@example.test",
       emailVerified: true,
       groups: null,
+      emailVerifiedAsserted: true,
       provider: "test-oidc",
       subject: "team-administrator",
     });
@@ -713,6 +715,7 @@ describe("installation identity and access", () => {
       email: "ramos@plannotator.ai",
       emailVerified: true,
       groups: null,
+      emailVerifiedAsserted: true,
       provider: "test-workos",
       subject: "workos-user-ramos",
     });
@@ -887,6 +890,7 @@ describe("installation identity and access", () => {
       email: "not-an-email-address",
       emailVerified: true,
       groups: null,
+      emailVerifiedAsserted: true,
       provider: "test-workos",
       subject: "workos-user-malformed",
     });

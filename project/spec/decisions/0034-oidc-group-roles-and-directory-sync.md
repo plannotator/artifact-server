@@ -7,7 +7,8 @@ Amends manual admission in [0020: Generic OIDC login](0020-generic-oidc-login.md
 and role changes (AUTH-032) for installations that configure issuer group
 roles. Specified in the
 [OIDC interactive login spec](../oidc-interactive-login-spec.md#issuer-group-roles).
-Recorded as AUTH-040 through AUTH-044.
+Recorded as AUTH-040 through AUTH-044. Takes precedence over automatic
+admission ([0033](0033-oidc-automatic-member-admission.md)) by refusing to combine with it.
 
 ## Decision
 
@@ -25,6 +26,26 @@ Each browser sign-in and each OIDC MCP access token is evaluated:
 | A member group, no administrator group | Becomes or stays member | Restored or admitted as member |
 | A groups claim with no configured group | Deactivated and refused | Refused |
 | No groups claim at all | Unchanged, and signed in | Refused |
+
+Admitting or restoring someone through groups needs the provider to assert
+`email_verified` exactly `true`, the same rule automatic admission uses
+(0033). An absent or `false` claim admits no one; an active member keeps
+signing in as before.
+
+### Group roles and automatic admission
+
+Group roles and automatic admission (0033) answer the same question, who may
+join, in two different ways. An installation chooses one. With either group
+list set, `ARTIFACT_SERVER_OIDC_AUTO_ADMIT=true` or a non-empty
+`ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS` stops startup (and `config
+check`) with an error, and the Helm chart refuses to render the same values.
+`ARTIFACT_SERVER_OIDC_AUTO_ADMIT=false` is accepted. Inside the application,
+an installation with group roles never consults an automatic-admission
+policy, so the groups win even if a caller wires both.
+
+A startup error was chosen over a warning: a warning that one admission
+setting is ignored is easy to miss in logs, and the operator who set
+`AUTO_ADMIT=true` expected people outside the groups to get in.
 
 Two rules from member administration always win over the groups:
 
@@ -109,7 +130,9 @@ a group. A group that is really empty must be removed from the configuration.
 
 - Under group roles, `/mcp` re-reads the person's groups on every call instead
   of reusing the stored subject binding. A token without an email claim also
-  costs one userinfo request per call.
+  costs one userinfo request per call. A call whose groups match the stored
+  role and status writes nothing: the role, status, and subject binding are
+  written only when they change.
 - The sync reads top-level Keycloak groups by exact name. Subgroups and full
   group paths are not supported; configure the mapper with the full path off.
 - Keycloak is the only directory provider.

@@ -196,6 +196,21 @@ describe("generic OIDC group-role configuration", () => {
       memberGroups: ["artifact-users"],
     });
 
+    // Groups decide admission, so automatic admission beside them is a
+    // contradiction that stops the process before it serves anyone.
+    const contradictory = await runCli(
+      ["config", "check", "--mode", "compact", "--data", dataDirectory],
+      {
+        ...environment,
+        ARTIFACT_SERVER_OIDC_AUTO_ADMIT: "true",
+        ARTIFACT_SERVER_OIDC_MEMBER_GROUPS: "artifact-users",
+      },
+    );
+    expect(contradictory.exitCode).not.toBe(0);
+    expect(contradictory.output).toContain(
+      "cannot be combined with ARTIFACT_SERVER_OIDC_MEMBER_GROUPS or ARTIFACT_SERVER_OIDC_ADMINISTRATOR_GROUPS",
+    );
+
     const orphaned = await runCli(
       ["config", "check", "--mode", "compact", "--data", dataDirectory],
       {ARTIFACT_SERVER_OIDC_MEMBER_GROUPS: "artifact-users"},

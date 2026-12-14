@@ -26,9 +26,11 @@ ARTIFACT_SERVER_OIDC_MEMBER_GROUPS=artifact-users
 
 Your provider must put the groups claim in the ID token. For agents that use MCP OAuth, also put it in the access token, together with the email claim.
 
+Group roles replace [automatic admission](/docs/members-and-api-keys/#admit-members-automatically-with-oidc). If you set a group list, do not set `ARTIFACT_SERVER_OIDC_AUTO_ADMIT=true` or `ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS`. The server refuses to start with both, and the Helm chart refuses the values.
+
 ## What happens at sign-in
 
-Artifact Server checks the groups at every browser sign-in and at every MCP request. The email must be verified.
+Artifact Server checks the groups at every browser sign-in and at every MCP request. The email must be verified. To admit or restore a person, the provider must send `email_verified` as the boolean `true`.
 
 | The sign-in reports | An active member | Anyone else |
 | --- | --- | --- |

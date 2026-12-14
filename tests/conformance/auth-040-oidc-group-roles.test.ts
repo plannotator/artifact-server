@@ -4,6 +4,7 @@ import {DatabaseSync} from "node:sqlite";
 import {afterEach, beforeEach, describe, expect, test} from "vitest";
 import {z} from "zod";
 
+import {loadOidcConfiguration} from "../../src/cli/oidc-configuration.js";
 import {createOidcIdentityProvider} from
   "../../src/identity/oidc-identity-provider.js";
 import type {OidcGroupRoles} from "../../src/identity/oidc-groups-claim.js";
@@ -76,6 +77,7 @@ describe("generic OIDC browser login with issuer group roles", () => {
       clientId: "artifact-server-oidc-groups",
     });
     provider.claims.groupsClaim = groupRoles.claim;
+    provider.claims.emailVerified = true;
     const port = await reserveLoopbackPort();
     const applicationOrigin = `http://127.0.0.1:${port}`;
     server = await startTestServer(installation, {
@@ -132,7 +134,7 @@ describe("generic OIDC browser login with issuer group roles", () => {
     ]);
   });
 
-  test("AUTH-040-F: a person outside the groups is refused, deactivated, and signed out, and a malformed claim fails", async () => {
+  test("AUTH-040-F: a person outside the groups or without an asserted verified email is refused, an outsider is deactivated and signed out, and a malformed claim fails", async () => {
     await signInAs("ada", ["artifact-admins"]);
     const session = await signInAs("grace", ["artifact-users"]);
     expect(await sessionRole(session)).toBe("member");
@@ -153,6 +155,16 @@ describe("generic OIDC browser login with issuer group roles", () => {
 
     // The bootstrap email admits no one outside the groups.
     expect((await completeLoginAs("administrator", ["sales"])).status).toBe(403);
+
+    // Admission through groups needs email_verified asserted exactly true,
+    // as automatic admission does; an absent or false claim admits no one.
+    provider.claims.emailVerified = null;
+    const unasserted = await completeLoginAs("hedy", ["artifact-users"]);
+    expect(unasserted.status).toBe(403);
+    expect(failureSchema.parse(await unasserted.json()).error.message).toBe(
+      "The login provider did not assert this person's email address as verified, so they cannot be admitted.",
+    );
+    provider.claims.emailVerified = true;
 
     // A claim in any shape but a list of names is a provider failure.
     const malformed = await completeLoginAs("hedy", "artifact-admins");
@@ -265,7 +277,27 @@ describe("generic OIDC browser login with issuer group roles", () => {
       });
   });
 
-  test("AUTH-043-F: manual admission, role changes, and reactivation are refused while the issuer's groups decide", async () => {
+  test("AUTH-043-F: manual admission, role changes, reactivation, and automatic admission are refused while the issuer's groups decide", async () => {
+    // Automatic admission beside group roles is refused at startup.
+    const configured = {
+      ARTIFACT_SERVER_BOOTSTRAP_ADMIN_EMAIL: bootstrapEmail,
+      ARTIFACT_SERVER_OIDC_CLIENT_ID: "artifact-server",
+      ARTIFACT_SERVER_OIDC_ISSUER: "https://idp.example.test/realms/main",
+      ARTIFACT_SERVER_OIDC_MEMBER_GROUPS: "artifact-users",
+      ARTIFACT_SERVER_ORIGIN: "https://artifacts.example.test",
+    };
+    await Promise.all([
+      {ARTIFACT_SERVER_OIDC_AUTO_ADMIT: "true"},
+      {ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS: "example.test"},
+    ].map((admission) =>
+      expect(loadOidcConfiguration({...configured, ...admission}))
+        .rejects.toThrow("the identity provider's groups decide who is admitted")
+    ));
+    await expect(loadOidcConfiguration({
+      ...configured,
+      ARTIFACT_SERVER_OIDC_AUTO_ADMIT: "false",
+    })).resolves.toMatchObject({groupRoles: {memberGroups: ["artifact-users"]}});
+
     const ada = await signInAs("ada", ["artifact-admins"]);
     await signInAs("grace", ["artifact-users"]);
     await signInAs("hedy", ["artifact-users"]);

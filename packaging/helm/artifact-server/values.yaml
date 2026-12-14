@@ -61,6 +61,8 @@ identity:
   # must name its client secret.
   # oidcDirectoryProvider: keycloak
   # oidcDirectoryClientId: artifact-server-directory
+  oidcAutoAdmit: false
+  oidcAllowedEmailDomains: []
 
 serviceAccount:
   create: true

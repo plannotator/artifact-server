@@ -94,6 +94,22 @@ describe("shared cloud deployment contract", () => {
     expect(publicClient).not.toHaveProperty("oidcClientSecretRef");
   });
 
+  test("AUTH-037: accepts Cloudflare OIDC automatic admission with exact domains", async () => {
+    const parsed = await Effect.runPromise(parseCloudDeploymentInput(
+      cloudflareInput({
+        oidcAllowedEmailDomains: ["example.com", "Example.org"],
+        oidcAutoAdmit: true,
+        oidcClientId: "artifact-server-public-client",
+        oidcIssuer: "https://identity.example.com",
+      }),
+    ));
+
+    expect(parsed).toMatchObject({
+      oidcAllowedEmailDomains: ["example.com", "Example.org"],
+      oidcAutoAdmit: true,
+    });
+  });
+
   test.each([
     ["floating image tag", awsInput({imageReference: "artifact-server:latest"})],
     ["same registrable content domain", awsInput({
@@ -125,6 +141,20 @@ describe("shared cloud deployment contract", () => {
     })],
     ["incomplete Cloudflare OIDC configuration", cloudflareInput({
       oidcScopes: "openid email profile",
+    })],
+    ["Cloudflare automatic admission without an OIDC issuer", cloudflareInput({
+      oidcAutoAdmit: true,
+    })],
+    ["Cloudflare wildcard admission domain", cloudflareInput({
+      oidcAllowedEmailDomains: ["*.example.com"],
+      oidcAutoAdmit: true,
+      oidcClientId: "artifact-server-public-client",
+      oidcIssuer: "https://identity.example.com",
+    })],
+    ["Cloudflare automatic admission as a string", cloudflareInput({
+      oidcAutoAdmit: "true",
+      oidcClientId: "artifact-server-public-client",
+      oidcIssuer: "https://identity.example.com",
     })],
     ["Cloudflare OIDC configured beside WorkOS", cloudflareInput({
       oidcClientId: "artifact-server-cloudflare",

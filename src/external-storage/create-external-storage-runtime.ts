@@ -14,6 +14,7 @@ import type {
   MemberDirectory,
 } from "../application/directory-sync.js";
 import {runDirectorySyncPass} from "../lifecycle/directory-sync.js";
+import type {ExternalIdentityAdmissionPolicy} from "../core/installation-identity.js";
 import {SystemClock, SystemIdGenerator} from "../core/system.js";
 import {createHttpApp} from "../http/create-http-app.js";
 import type {
@@ -76,6 +77,7 @@ export interface ExternalStorageRuntimeConfig {
   readonly apiOAuthResource?: ApiOAuthResourceConfiguration;
   readonly applicationOrigin?: string;
   readonly bootstrapAdministratorEmail: string;
+  readonly externalIdentityAdmissionPolicy?: ExternalIdentityAdmissionPolicy;
   readonly browserAccess: Extract<BrowserAccess, {readonly mode: "private_team"}>;
   readonly clock?: Clock;
   readonly completedRequestLogSampleRate?: number;
@@ -194,6 +196,9 @@ export async function createExternalStorageRuntime(
       staging,
       stagingCleanupPolicy,
     };
+    if (config.externalIdentityAdmissionPolicy !== undefined) {
+      Object.assign(applicationAdapters, {externalIdentityAdmissionPolicy: config.externalIdentityAdmissionPolicy});
+    }
     if (gitHistoryProvider !== null) {
       Object.assign(applicationAdapters, {gitHistoryProvider});
     }

@@ -329,6 +329,7 @@ export class OidcMcpBearerVerifier implements ExternalMcpBearerVerifier {
       // can link an admitted member or claim the bootstrap administrator.
       emailVerified: claims.email_verified === true,
       groups,
+      emailVerifiedAsserted: claims.email_verified === true,
       provider: this.#provider,
       subject,
     };
