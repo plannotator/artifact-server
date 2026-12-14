@@ -834,8 +834,7 @@ async function addArtifactReviewModeIfMissing(database: D1Database): Promise<voi
       principal_id TEXT NOT NULL,
       authorized_by_principal_id TEXT,
       idempotency_key TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      UNIQUE (project_id, idempotency_key)
+      created_at TEXT NOT NULL
     )`,
     `INSERT INTO actions_review_mode SELECT id, project_id, artifact_id, version_id,
       action, principal_id, authorized_by_principal_id, idempotency_key, created_at FROM actions`,
