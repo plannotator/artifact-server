@@ -1,6 +1,5 @@
 import {
   type MouseEvent as ReactMouseEvent,
-  type ReactNode,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -52,20 +51,15 @@ import {
   api,
   ApiError,
   type AccessContext,
-  type ArtifactAction,
   type ArtifactDetails,
   type ArtifactPage,
   type ArtifactVersion,
   type Project,
   type ReviewMode,
   type Session,
-  type Version,
 } from "@/api/client";
 import {
-  actionLabel,
   formatTimestamp,
-  sourceDriftDescription,
-  sourceFreshnessLabel,
 } from "@/lib/presentation";
 import artifactServerAnimationUrl from "./assets/artifact-server.svg";
 import {ArtifactMark} from "./artifact-mark.tsx";
@@ -81,6 +75,8 @@ import {isSettingsPath} from "./review-routes.ts";
 import {ReviewSettings} from "./review-settings.tsx";
 import {ReviewPanelEdge} from "./review-panel-edge.tsx";
 import {FilesInspector, reviewDownload, ReviewDownloadControl} from "./review-files.tsx";
+import {DetailsInspector} from "./review-details.tsx";
+import {ActivityInspector, VersionsInspector, type VersionListItem} from "./review-history.tsx";
 import {ReviewShareControl} from "./review-share.tsx";
 import {AgentLogos} from "./review-share-agent.tsx";
 import {useSelectionEditor} from "./review-selection.tsx";
@@ -147,11 +143,6 @@ function reviewShortcutBlocked(event: KeyboardEvent): boolean {
     "[role='listbox'][data-open]",
     "[role='menu'][data-open]",
   ].join(", ")) !== null;
-}
-
-interface VersionListItem {
-  readonly links: {readonly review: string; readonly version: string};
-  readonly version: Version;
 }
 
 interface ReviewLocation {
@@ -566,13 +557,20 @@ function ArtifactReview({
   const [catalogRefreshState, setCatalogRefreshState] = useState<CatalogRefreshState>(
     "idle",
   );
-  const [details, setDetails] = useState<ArtifactDetails | null>(null);
+  const [detailRecord, setDetails] = useState<ArtifactDetails | null>(null);
+  const details = detailRecord?.artifact.id === selectedArtifactId
+    && detailRecord.artifact.projectId === projectId ? detailRecord : null;
   const [versions, setVersions] = useState<readonly VersionListItem[]>([]);
   const comparison = useVersionComparison(
     projectId, selectedArtifactId, versions, details?.artifact.currentVersionId,
   );
   const [historyView, setHistoryView] = useState<"versions" | "activity">("versions");
-  const [selectedVersion, setSelectedVersion] = useState<ArtifactVersion | null>(null);
+  const [loadedVersion, setSelectedVersion] = useState<ArtifactVersion | null>(null);
+  // Never display old bytes or link controls while the new URL is loading.
+  const selectedVersion = details?.current.version.id === selectedVersionId
+    ? details.current
+    : details !== null && loadedVersion?.version.id === selectedVersionId
+      && loadedVersion.version.artifactId === selectedArtifactId ? loadedVersion : null;
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<Error | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("comments");
@@ -827,7 +825,6 @@ function ArtifactReview({
     if (selectedArtifactId === null || projectId === "") {
       setDetails(null);
       setVersions([]);
-
       setSelectedVersion(null);
       return undefined;
     }
@@ -1076,12 +1073,12 @@ function ArtifactReview({
   };
   const share = {
     canManageAccess,
-    details: details?.artifact.id === selectedArtifactId ? details : null,
+    details,
     initialMode: modeOverride,
     onArtifactChanged: updateArtifact,
     onRefresh: refreshRelease,
     selectedPath,
-    selectedVersion: selectedVersion?.version.id === selectedVersionId ? selectedVersion : null,
+    selectedVersion,
     supportsMode: previewKind === "html" || previewKind === "markdown",
   };
   const makeVersionCurrent = async (
@@ -1091,6 +1088,11 @@ function ArtifactReview({
     if (details === null) return false;
     setDetailError(null);
     try {
+      // Keep both the release and its manifest consistent even if the follow-up
+      // history request fails. The write still checks the confirmed current ID.
+      const target = selectedVersion?.version.id === versionId
+        ? selectedVersion
+        : await api.version(projectId, details.artifact.id, versionId);
       const restored = await api.restore(
         details.artifact.projectId,
         details.artifact.id,
@@ -1098,18 +1100,31 @@ function ArtifactReview({
         versionId,
         crypto.randomUUID(),
       );
+      if (activeArtifact.current !== selectedArtifactId) return true;
       updateArtifact(restored.artifact);
-      await refreshRelease();
+      setDetails((previous) => previous?.artifact.id === selectedArtifactId
+        ? {...previous, current: target} : previous);
+      try {
+        await refreshRelease();
+      } catch {
+        if (activeArtifact.current === selectedArtifactId) {
+          setDetailError(new Error("The release changed, but history could not refresh. Reload to check the latest activity."));
+        }
+      }
       return true;
     } catch (caught) {
+      if (activeArtifact.current !== selectedArtifactId) return false;
       if (caught instanceof ApiError && caught.status === 409) {
         try {
           await refreshRelease();
         } catch {
-          // Keep the original conflict visible when refreshing pointer state fails.
+          setDetailError(new Error(
+            "The current version changed. Nothing was updated. Reload Review before trying again.",
+          ));
+          return false;
         }
         setDetailError(new Error(
-          "The current version changed before this action completed. Nothing was changed; the latest version state has been reloaded.",
+          "The current version changed. Your request was canceled. Check the updated versions before trying again.",
         ));
         return false;
       }
@@ -1148,6 +1163,7 @@ function ArtifactReview({
         api.artifact(details.artifact.projectId, details.artifact.id),
         api.versions(details.artifact.projectId, details.artifact.id),
       ]);
+      if (activeArtifact.current !== selectedArtifactId) return;
       setDetails(loadedDetails);
       setVersions(loadedVersions);
       setSelectedVersionId(captured.version.id);
@@ -2179,8 +2195,12 @@ function ArtifactReview({
             id="review-inspector-panel"
             role="tabpanel"
           >
-            {details === null || selectedVersion === null ? (
-              <InlineState description="Select an artifact to inspect its immutable record." title="Nothing selected" />
+            {selectedArtifactId === null ? (
+              <InlineState description="Choose a file from the catalog." title="Nothing selected" />
+            ) : details === null || selectedVersion === null ? (
+              <p className="as-inspector-empty" role="status">
+                {detailError === null ? "Loading version…" : "This version is unavailable."}
+              </p>
             ) : inspectorTab === "details" ? (
               <DetailsInspector
                 canManage={canManageArtifacts}
@@ -2228,7 +2248,7 @@ function ArtifactReview({
                     ) : null}
                     <VersionsInspector
                       canManage={canManageArtifacts}
-                      currentVersionId={details.artifact.currentVersionId}
+                      current={details.current.version}
                       onMakeCurrent={makeVersionCurrent}
                       onSelect={followCommentVersion}
                       selectedVersionId={selectedVersionId}
@@ -2238,8 +2258,11 @@ function ArtifactReview({
                 ) : (
                   <ActivityInspector
                     artifactId={details.artifact.id}
+                    comments={comments}
                     key={details.artifact.id}
+                    principal={session.principal}
                     projectId={details.artifact.projectId}
+                    versions={versions}
                   />
                 )}
               </>
@@ -2252,428 +2275,6 @@ function ArtifactReview({
       </main>
     </div>
     </Tooltip.Provider>
-  );
-}
-
-function DetailsInspector({
-  canManage,
-  details,
-  linkedArtifacts,
-  onCapture,
-  onOpenLive,
-  onTagsChange,
-  onTombstone,
-  version,
-}: {
-  readonly canManage: boolean;
-  readonly details: ArtifactDetails;
-  readonly linkedArtifacts: boolean;
-  readonly onCapture: () => Promise<void>;
-  readonly onOpenLive: () => Promise<void>;
-  readonly onTagsChange: (tags: readonly string[]) => Promise<void>;
-  readonly onTombstone: () => Promise<boolean>;
-  readonly version: ArtifactVersion;
-}) {
-  const linkedDriftDescription = details.sourceBinding === undefined
-    ? null
-    : sourceDriftDescription(details.sourceBinding.status, "captured");
-  return (
-    <div className="as-inspector-stack">
-      <InspectorSection count={5} title="Artifact">
-        <InspectorRow label="name" title={details.artifact.name} value={details.artifact.name} />
-        <InspectorRow
-          label="access"
-          value={<AccessPill access={details.artifact.accessSetting} />}
-        />
-        <InspectorRow label="created" title={formatTimestamp(details.artifact.createdAt)} value={formatTimestamp(details.artifact.createdAt)} />
-        <InspectorRow label="artifact id" mono title={details.artifact.id} value={details.artifact.id} />
-        <InspectorRow label="project id" mono title={details.artifact.projectId} value={details.artifact.projectId} />
-      </InspectorSection>
-      <InspectorSection count={5} title="Version">
-        <InspectorRow label="number" title={String(version.version.number)} value={String(version.version.number)} />
-        <InspectorRow label="saved" title={formatTimestamp(version.version.createdAt)} value={formatTimestamp(version.version.createdAt)} />
-        <InspectorRow label="entry" mono title={version.manifest.entryPath} value={version.manifest.entryPath} />
-        <InspectorRow label="routing" title={version.version.routingMode} value={version.version.routingMode} />
-        <InspectorRow label="version id" mono title={version.version.id} value={version.version.id} />
-      </InspectorSection>
-      <TagsInspector
-        artifact={details.artifact}
-        key={details.artifact.id}
-        onChange={onTagsChange}
-      />
-      {details.sourceBinding === undefined ? null : (
-        <InspectorSection count={2} title="Linked source">
-          <InspectorRow label="state" value={sourceFreshnessLabel(details.sourceBinding.status)} />
-          <InspectorRow label="path" mono value={details.sourceBinding.path} />
-          {linkedDriftDescription === null ? null : (
-            <p className="as-inspector-empty">{linkedDriftDescription}</p>
-          )}
-          <div className="as-inspector-actions">
-            {canManage && details.sourceBinding.status !== "in-sync" ? (
-              <button className="as-button as-button--primary" onClick={() => void onCapture()} type="button">
-                Capture current file
-              </button>
-            ) : null}
-            {linkedArtifacts && details.links.live !== undefined ? (
-              <button className="as-button" onClick={() => void onOpenLive()} type="button">
-                Open live file
-              </button>
-            ) : null}
-          </div>
-        </InspectorSection>
-      )}
-      {canManage ? (
-        <InspectorSection count={0} title="Danger zone">
-          <TombstoneArtifactControl artifact={details.artifact} onConfirm={onTombstone} />
-        </InspectorSection>
-      ) : null}
-    </div>
-  );
-}
-
-function TagsInspector({
-  artifact,
-  onChange,
-}: {
-  readonly artifact: ArtifactDetails["artifact"];
-  readonly onChange: (tags: readonly string[]) => Promise<void>;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
-  const [pending, setPending] = useState(false);
-  const [value, setValue] = useState(artifact.tags.join(", "));
-
-  useEffect(() => {
-    if (!editing) setValue(artifact.tags.join(", "));
-  }, [artifact.tags, editing]);
-
-  const cancel = (): void => {
-    setEditing(false);
-    setError(null);
-    setValue(artifact.tags.join(", "));
-  };
-  const save = async (): Promise<void> => {
-    setPending(true);
-    setError(null);
-    try {
-      await onChange(
-        value.split(",").map((tag) => tag.trim()).filter((tag) => tag !== ""),
-      );
-      setEditing(false);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught : new Error("Tag update failed."));
-    } finally {
-      setPending(false);
-    }
-  };
-
-  return (
-    <InspectorSection
-      action={editing ? null : (
-        <button
-          className="as-inspector-section__action"
-          onClick={() => setEditing(true)}
-          type="button"
-        >
-          Edit tags
-        </button>
-      )}
-      count={artifact.tags.length}
-      title="Tags"
-    >
-      {editing ? (
-        <form
-          className="as-tag-editor"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save();
-          }}
-        >
-          <label className="as-visually-hidden" htmlFor={`review-tags-${artifact.id}`}>
-            Tags
-          </label>
-          <input
-            autoFocus
-            disabled={pending}
-            id={`review-tags-${artifact.id}`}
-            onChange={(event) => setValue(event.currentTarget.value)}
-            placeholder="prototype, approved"
-            value={value}
-          />
-          <p>Separate tags with commas. Saving replaces the complete set.</p>
-          {error === null ? null : (
-            <p className="as-tag-editor__error" role="alert">{error.message}</p>
-          )}
-          <div className="as-tag-editor__actions">
-            <button className="as-button as-button--primary" disabled={pending} type="submit">
-              {pending ? "Saving…" : "Save tags"}
-            </button>
-            <button className="as-button" disabled={pending} onClick={cancel} type="button">
-              Cancel
-            </button>
-          </div>
-        </form>
-      ) : artifact.tags.length === 0 ? (
-        <p className="as-inspector-empty">No tags on this artifact.</p>
-      ) : artifact.tags.map((tag) => (
-        <span className="as-tag" key={tag}>{tag}</span>
-      ))}
-    </InspectorSection>
-  );
-}
-
-function VersionsInspector({
-  canManage,
-  currentVersionId,
-  onMakeCurrent,
-  onSelect,
-  selectedVersionId,
-  versions,
-}: {
-  readonly canManage: boolean;
-  readonly currentVersionId: string;
-  readonly onMakeCurrent: (
-    versionId: string,
-    expectedCurrentVersionId: string,
-  ) => Promise<boolean>;
-  readonly onSelect: (versionId: string) => void;
-  readonly selectedVersionId: string | null;
-  readonly versions: readonly VersionListItem[];
-}) {
-  return (
-      <InspectorSection count={versions.length} title="Immutable history">
-        <ol className="as-version-list">
-          {versions.map(({version}) => (
-            <li key={version.id}>
-              <div className="as-version-list__row">
-                <button
-                  aria-current={selectedVersionId === version.id ? "true" : undefined}
-                  className="as-version-list__select"
-                  data-selected={selectedVersionId === version.id}
-                  onClick={() => onSelect(version.id)}
-                  type="button"
-                >
-                  <span>
-                    <strong>Version {version.number}</strong>
-                    <time dateTime={version.createdAt}>{formatTimestamp(version.createdAt)}</time>
-                  </span>
-                  <span className="as-version-list__state">
-                    {selectedVersionId === version.id ? (
-                      <span className="as-viewing">
-                        <HugeiconsIcon aria-hidden="true" icon={Tick02Icon} size={14} strokeWidth={2} />
-                        Viewing
-                      </span>
-                    ) : null}
-                    {version.id === currentVersionId ? <span>current</span> : null}
-                  </span>
-                </button>
-                {!canManage || version.id === currentVersionId ? null : (
-                  <MakeCurrentControl
-                    expectedCurrentVersionId={currentVersionId}
-                    onConfirm={onMakeCurrent}
-                    version={version}
-                  />
-                )}
-              </div>
-            </li>
-          ))}
-        </ol>
-      </InspectorSection>
-  );
-}
-
-function ActivityInspector({
-  artifactId,
-  projectId,
-}: {
-  readonly artifactId: string;
-  readonly projectId: string;
-}) {
-  const [actions, setActions] = useState<readonly ArtifactAction[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<Error | null>(null);
-  const load = useCallback(async (cursor: string | null) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const page = await api.actions(projectId, artifactId, cursor);
-      setActions((current) => cursor === null ? page.actions : [...current, ...page.actions]);
-      setNextCursor(page.nextCursor);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught : new Error("Activity loading failed."));
-    } finally {
-      setLoading(false);
-    }
-  }, [artifactId, projectId]);
-  useEffect(() => {
-    void load(null);
-  }, [load]);
-
-  return (
-    <div className="as-inspector-stack">
-      <InspectorSection count={actions.length} title="Artifact activity">
-        {error === null ? null : <p className="as-inspector-error" role="alert">{error.message}</p>}
-        {actions.length === 0 && loading ? <p className="as-inspector-empty">Loading activity…</p> : null}
-        {actions.length === 0 && !loading && error === null ? <p className="as-inspector-empty">No activity recorded.</p> : null}
-        <ol className="as-activity-list">
-          {actions.map((action) => (
-            <li key={action.id}>
-              <strong>{actionLabel(action.action)}</strong>
-              <time dateTime={action.createdAt}>{formatTimestamp(action.createdAt)}</time>
-              <code title={action.principalId}>{compactId(action.principalId)}</code>
-            </li>
-          ))}
-        </ol>
-        {nextCursor === null && error === null ? null : (
-          <button className="as-button" disabled={loading} onClick={() => void load(nextCursor)} type="button">
-            {loading ? "Loading…" : error === null ? "Load more" : "Retry activity"}
-          </button>
-        )}
-      </InspectorSection>
-    </div>
-  );
-}
-
-function TombstoneArtifactControl({
-  artifact,
-  onConfirm,
-}: {
-  readonly artifact: ArtifactDetails["artifact"];
-  readonly onConfirm: () => Promise<boolean>;
-}) {
-  const [open, setOpen] = useState(false);
-  const [value, setValue] = useState("");
-  const [pending, setPending] = useState(false);
-  const confirm = async (): Promise<void> => {
-    if (value !== artifact.name) return;
-    setPending(true);
-    const removed = await onConfirm();
-    setPending(false);
-    if (removed) setOpen(false);
-  };
-  return (
-    <Dialog.Root onOpenChange={(nextOpen) => {
-      setOpen(nextOpen);
-      if (!nextOpen) setValue("");
-    }} open={open}>
-      <Dialog.Trigger className="as-button as-button--danger">Delete artifact</Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Backdrop className="as-confirm-dialog__backdrop" />
-        <Dialog.Popup className="as-confirm-dialog">
-          <Dialog.Title>Delete {artifact.name}?</Dialog.Title>
-          <Dialog.Description>
-            This removes the artifact from normal use but retains its immutable version records. Type the artifact name to confirm.
-          </Dialog.Description>
-          <label>
-            <span className="as-visually-hidden">Artifact name</span>
-            <input autoFocus onChange={(event) => setValue(event.currentTarget.value)} value={value} />
-          </label>
-          <div className="as-confirm-dialog__actions">
-            <Dialog.Close className="as-button">Cancel</Dialog.Close>
-            <button className="as-button as-button--danger" disabled={pending || value !== artifact.name} onClick={() => void confirm()} type="button">
-              {pending ? "Deleting…" : "Delete artifact"}
-            </button>
-          </div>
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
-}
-
-function MakeCurrentControl({
-  expectedCurrentVersionId,
-  onConfirm,
-  version,
-}: {
-  readonly expectedCurrentVersionId: string;
-  readonly onConfirm: (
-    versionId: string,
-    expectedCurrentVersionId: string,
-  ) => Promise<boolean>;
-  readonly version: Version;
-}) {
-  const [open, setOpen] = useState(false);
-  const [pending, setPending] = useState(false);
-  const confirm = async (): Promise<void> => {
-    setPending(true);
-    await onConfirm(version.id, expectedCurrentVersionId);
-    setPending(false);
-    setOpen(false);
-  };
-  return (
-    <Dialog.Root onOpenChange={setOpen} open={open}>
-      <Dialog.Trigger className="as-version-list__make-current">
-        Make current
-      </Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Backdrop className="as-confirm-dialog__backdrop" />
-        <Dialog.Popup className="as-confirm-dialog">
-          <Dialog.Title>Make Version {version.number} current?</Dialog.Title>
-          <Dialog.Description>
-            The Latest link will open Version {version.number} for everyone with access. Exact links and their discussions stay on their saved versions. No saved version is changed or duplicated.
-          </Dialog.Description>
-          <div className="as-confirm-dialog__actions">
-            <Dialog.Close className="as-button" disabled={pending}>Cancel</Dialog.Close>
-            <button
-              className="as-button as-button--primary"
-              disabled={pending}
-              onClick={() => void confirm()}
-              type="button"
-            >
-              {pending ? "Making current…" : "Make current"}
-            </button>
-          </div>
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
-}
-
-function InspectorSection({
-  action,
-  children,
-  count,
-  title,
-}: {
-  readonly action?: React.ReactNode;
-  readonly children: React.ReactNode;
-  readonly count: number;
-  readonly title: string;
-}) {
-  return (
-    <section className="as-inspector-section">
-      <header>
-        <h2>{title}</h2>
-        <span>{count}</span>
-        {action}
-      </header>
-      <div className="as-inspector-section__body">{children}</div>
-    </section>
-  );
-}
-
-function InspectorRow({
-  label,
-  mono = false,
-  title,
-  value,
-}: {
-  readonly label: string;
-  readonly mono?: boolean;
-  readonly title?: string;
-  readonly value: ReactNode;
-}) {
-  return (
-    <dl className="as-inspector-row">
-      <dt>{label}</dt>
-      <dd
-        className={mono ? "as-mono" : undefined}
-        title={title}
-      >
-        {value}
-      </dd>
-    </dl>
   );
 }
 
@@ -2763,14 +2364,6 @@ function IconButton({
         </Tooltip.Positioner>
       </Tooltip.Portal>
     </Tooltip.Root>
-  );
-}
-
-function AccessPill({access}: {readonly access: ArtifactDetails["artifact"]["accessSetting"]}) {
-  return (
-    <span className="as-pill" data-access={access}>
-      {access === "public_link" ? "public" : "private"}
-    </span>
   );
 }
 
@@ -2883,9 +2476,4 @@ function reviewPreviewKind(
     return "media";
   }
   return "other";
-}
-
-function compactId(value: string): string {
-  const unprefixed = value.startsWith("ver_") ? value.slice(4) : value;
-  return unprefixed.slice(0, 8);
 }

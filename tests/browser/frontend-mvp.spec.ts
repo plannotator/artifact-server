@@ -553,7 +553,10 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect(fixture.page.getByRole("button", {name: "Full screen"})).toBeVisible();
 
       await fixture.page.getByRole("tab", {name: /Files/u}).click();
-      await expect(fixture.page.getByRole("tabpanel", {name: "Files"}).getByText("index.html", {exact: true})).toBeVisible();
+      await expect(fixture.page.getByRole("region", {name: "Selected file"})
+        .getByText("index.html", {exact: true})).toBeVisible();
+      await expect(fixture.page.getByRole("list", {name: "Version files"})
+        .getByRole("button", {name: /index\.html/u})).toHaveAttribute("aria-current", "true");
       await fixture.page.getByRole("tab", {name: /History/u}).click();
       await expect(fixture.page.getByRole("button", {name: /Version 2/u}))
         .toHaveAttribute("aria-current", "true");
@@ -1440,7 +1443,15 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect(fixture.page.getByText("Replaced tags").first()).toBeVisible();
       await expect(fixture.page.getByRole("button", {name: "Load more"})).toBeVisible();
       await expect(fixture.page.locator(".as-activity-list > li")).toHaveCount(50);
+      await fixture.page.route("**/actions?*", (route) => route.fulfill({
+        json: {error: {code: "temporarily_unavailable", message: "Activity unavailable"}},
+        status: 503,
+      }), {times: 1});
       await fixture.page.getByRole("button", {name: "Load more"}).click();
+      await expect(fixture.page.getByRole("tabpanel", {name: "History"})
+        .getByRole("alert")).toContainText("Activity unavailable");
+      await expect(fixture.page.locator(".as-activity-list > li")).toHaveCount(50);
+      await fixture.page.getByRole("button", {name: "Retry activity"}).click();
       await expect(fixture.page.locator(".as-activity-list > li")).toHaveCount(56);
 
       await fixture.page.goto(`${fixture.server.baseUrl}/review/settings/members`);
