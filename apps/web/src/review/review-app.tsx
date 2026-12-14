@@ -384,7 +384,7 @@ function ArtifactReview({
   const focusControlsRestoreRef = useRef<HTMLButtonElement>(null);
   const {
     catalog: catalogPanelRef, catalogOpen, inspector: inspectorPanelRef, inspectorOpen,
-    overlay, phone, preview: previewPanelRef, setCatalogOpen, setInspectorOpen,
+    onInspectorFocus, overlay, phone, preview: previewPanelRef, setCatalogOpen, setInspectorOpen,
   } = useReviewPanels(initialLocation.artifactId === null, focusMode);
   const commentsInspectorRef = useRef<ReviewCommentsInspectorHandle>(null);
   const wide = useSyncExternalStore(subscribeToWidth, () => wideScreen.matches);
@@ -1817,6 +1817,7 @@ function ArtifactReview({
               aria-labelledby={`review-inspector-tab-${inspectorTab}`}
               className="as-inspector__body"
               id="review-inspector-panel"
+              onFocusCapture={onInspectorFocus}
               role="tabpanel"
             >
               {selectedArtifactId === null ? (

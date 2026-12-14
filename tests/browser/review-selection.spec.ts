@@ -204,11 +204,69 @@ test("CMT-015-B: tapping a lower illustration leaves the target above its phone 
     await addTarget.tap();
     await document.locator("#paragraph").tap();
     await expect(page.getByRole("list", {name: "Selected targets"}).getByRole("listitem")).toHaveCount(2);
-    await expect(field).toHaveValue("Increase contrast on the map.");
-    await expect(addTarget).toBeInViewport({ratio: 1});
-    await expect(page.getByRole("button", {name: "Post comment"})).toBeInViewport({ratio: 1});
+    const checkDraft = async (width: number, height: number): Promise<void> => {
+      await page.setViewportSize({width, height});
+      await expect(field).toHaveValue("Increase contrast on the map.");
+      await expect(addTarget).toBeInViewport({ratio: 1});
+      await expect(page.getByRole("button", {name: "Post comment"})).toBeInViewport({ratio: 1});
+    };
+    await checkDraft(375, 564);
+    await checkDraft(568, 320);
+    await checkDraft(844, 390);
     await page.getByRole("button", {name: "Discard"}).tap();
     await expect(page.getByRole("complementary", {name: "Comments"})).toBeHidden();
+  } finally {
+    await stopBrowserFixture(fixture);
+  }
+});
+
+test("DRF-001-B CMT-015-F: rotating a phone keeps the active draft beside the selected file", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser, {hasTouch: true});
+  const {page} = fixture;
+  try {
+    const {body} = await publishNew(fixture.server, fixture.installation, {
+      accessSetting: "account_required", content: sample, idempotencyKey: "selection-rotate",
+    });
+    const url = new URL(body.links.review);
+    url.searchParams.delete("view");
+    await page.setViewportSize({width: 390, height: 844});
+    await page.goto(url.href);
+    const document = page.frameLocator(".as-artifact-frame").frameLocator("iframe");
+    const field = page.getByRole("textbox", {name: "Comment on selection"});
+    const addTarget = page.getByRole("button", {name: "Add target"});
+    const post = page.getByRole("button", {name: "Post comment"});
+    await document.locator("#heading").tap();
+    await field.fill("Move the title closer to the map.");
+    await page.setViewportSize({width: 844, height: 390});
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("Move the title closer to the map.");
+    await expect(document.locator("#heading")).toBeInViewport({ratio: 1});
+    await expect(addTarget).toBeInViewport({ratio: 1});
+    await expect(post).toBeInViewport({ratio: 1});
+
+    await addTarget.tap();
+    const illustration = document.getByRole("img", {name: "Inlet"});
+    await illustration.tap();
+    await expect(page.getByRole("list", {name: "Selected targets"}).getByRole("listitem")).toHaveCount(2);
+    await page.setViewportSize({width: 568, height: 320});
+    await expect(illustration).toBeInViewport({ratio: 0.98});
+    await expect(field).toHaveValue("Move the title closer to the map.");
+    await expect(addTarget).toBeInViewport({ratio: 1});
+    await expect(post).toBeInViewport({ratio: 1});
+    await page.setViewportSize({width: 390, height: 844});
+    await expect(field).toHaveValue("Move the title closer to the map.");
+    // A large tablet docks both panels in landscape. Keep the same editor
+    // mounted and focused as it moves from drawer to dock and back.
+    const catalog = page.getByRole("complementary", {name: "Artifact catalog"});
+    await page.setViewportSize({width: 1194, height: 834});
+    await expect(catalog).toBeVisible();
+    await expect(field).toBeFocused();
+    await page.setViewportSize({width: 834, height: 1194});
+    await expect(catalog).toBeHidden();
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("Move the title closer to the map.");
+    await page.getByRole("button", {name: "Discard"}).tap();
+    await expect(field).toBeHidden();
   } finally {
     await stopBrowserFixture(fixture);
   }

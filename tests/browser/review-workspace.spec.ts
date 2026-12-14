@@ -358,6 +358,49 @@ test("CMT-001-B DRF-001-B ART-010-B: posting and resolving obey the viewed versi
   }
 });
 
+test("DRF-001-B CMT-015-F: a tablet keeps a docked editor open on rotation and respects an explicit close", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser, {hasTouch: true});
+  const {page} = fixture;
+  try {
+    const {body} = await publishNew(fixture.server, fixture.installation, {
+      accessSetting: "account_required", content, idempotencyKey: "workspace-tablet-draft",
+    });
+    const landscape = {width: 1366, height: 1024};
+    const portrait = {width: 1024, height: 1366};
+    const skip = page.getByRole("link", {name: "Skip to artifact preview"});
+    const open = page.getByRole("button", {name: "Open inspector"});
+    await page.setViewportSize(landscape);
+    await openInWorkspace(page, body.links.review);
+    await page.getByRole("button", {name: "Add a comment"}).tap();
+    const editor = page.getByRole("textbox", {name: "Add a comment"});
+    await editor.fill("Add dates to the title");
+    await page.setViewportSize(portrait);
+    // The skip link disappears while the file is behind the drawer.
+    await expect(skip).toHaveCount(0);
+    await page.getByRole("button", {name: "Interact mode"}).focus();
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveValue("Add dates to the title");
+    await page.setViewportSize(landscape);
+    await expect(skip).toHaveCount(1);
+    await expect(editor).toBeFocused();
+    await page.getByRole("button", {name: "Close inspector"}).tap();
+    await expect(open).toBeVisible();
+    await page.setViewportSize(portrait);
+    await open.tap();
+    await expect(skip).toHaveCount(0);
+    await expect(editor).toHaveValue("Add dates to the title");
+    await page.getByRole("button", {name: "Close inspector"}).tap();
+    await expect(open).toBeFocused();
+    await page.setViewportSize(landscape);
+    await open.tap();
+    await expect(page.getByRole("separator", {name: "Artifact inspector width"})).toHaveCount(1);
+    await expect(skip).toHaveCount(1);
+    await expect(editor).toHaveValue("Add dates to the title");
+  } finally {
+    await stopBrowserFixture(fixture);
+  }
+});
+
 test("CMT-015-B CMT-015-F: resetting a panel follows the responsive default without changing the other panel or the file", async ({browser}) => {
   const fixture = await startBrowserFixture(browser);
   const {page} = fixture;

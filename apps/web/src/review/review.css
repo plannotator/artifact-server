@@ -3945,7 +3945,14 @@ select:focus-visible {
     min-width: 100vw;
   }
 
-  .as-app[data-targeting="true"] .as-inspector :is(.as-comments__tools, .as-comments__agents),
+  .as-button {
+    padding-inline: 0.55rem;
+  }
+}
+
+@media (max-width: 720px), (max-width: 68rem) and (max-height: 34rem) {
+  /* Keep the target controls still when tapping a button blurs the editor. */
+  .as-app[data-targeting="true"] .as-inspector :is(.as-comments__tools, .as-comments__agents, .as-comments__send-all),
   .as-app[data-targeting="true"] .as-inspector .as-comments__conversation > :not([role="alert"]) {
     display: none;
   }
@@ -3954,11 +3961,6 @@ select:focus-visible {
     flex: 0 0 auto;
     max-height: 3.5rem;
   }
-
-  .as-button {
-    padding-inline: 0.55rem;
-  }
-
 }
 
 /* Keep the published page clear of controls on narrow screens. The comments
@@ -4064,8 +4066,7 @@ select:focus-visible {
     height: min(var(--selection-height), 100%);
   }
 
-  .as-focus-comments:has(.as-selection) .as-comments__tools,
-  .as-focus-comments:has(.as-selection) .as-comments__agents {
+  .as-focus-comments:has(.as-selection) :is(.as-comments__tools, .as-comments__agents, .as-comments__send-all) {
     display: none;
   }
 
@@ -4106,7 +4107,7 @@ select:focus-visible {
   }
 }
 
-@media (max-width: 720px) and (max-height: 42rem) {
+@media (max-width: 720px) and (max-height: 42rem), (max-width: 68rem) and (max-height: 34rem) {
   .as-focus-comments:has(.as-selection) .as-focus-comments__header {
     min-height: 2.875rem;
   }
@@ -4128,6 +4129,60 @@ select:focus-visible {
     height: 3.75rem;
     min-height: 3.75rem;
     padding-block: 0.25rem;
+  }
+}
+
+/* A short landscape viewport has more room beside a selection than below it. */
+@media (min-width: 35rem) and (max-width: 68rem) and (max-height: 34rem) {
+  .as-app {
+    --selection-width: min(22rem, 52vw);
+  }
+
+  .as-app[data-focus-mode="true"]:has(.as-focus-comments[data-open="true"] .as-selection) .as-preview-panel__body {
+    margin-bottom: 0;
+    margin-right: var(--selection-width);
+  }
+
+  .as-focus-comments[data-open="true"]:has(.as-selection) {
+    border-left: 1px solid var(--as-border);
+    box-shadow: none;
+    height: 100%;
+    width: var(--selection-width);
+  }
+}
+
+@media (min-width: 35rem) and (max-width: 68rem) and (max-height: 23rem) {
+  .as-selection ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
+    margin-block: 0;
+    max-height: 2rem;
+  }
+
+  .as-selection .as-comment-composer {
+    gap: 0.25rem;
+  }
+
+  .as-comments [data-new-thread-composer].as-selection {
+    padding-block: 0 0.125rem;
+  }
+}
+
+@media (min-width: 35rem) and (max-width: 720px) and (max-height: 34rem) {
+  .as-app[data-targeting="true"][data-overlay="inspector"] .as-workspace {
+    padding-bottom: 0;
+    padding-right: 0;
+  }
+
+  .as-app[data-targeting="true"] .as-panel-assembly[data-side="right"] {
+    height: 100%;
+    position: relative;
+  }
+
+  .as-app[data-targeting="true"] .as-inspector {
+    border-top: none;
+    min-width: 0;
+    max-width: var(--selection-width);
   }
 }
 
@@ -4166,7 +4221,7 @@ select:focus-visible {
     display: none;
   }
 
-  .as-comments:has(.as-comment-composer:is(:focus-within, :active)) .as-comments__conversation {
+  .as-comments:has(.as-comment-composer:is(:focus-within, :active)):not(:has(.as-selection)) .as-comments__conversation {
     flex: 1 1 auto;
   }
 
