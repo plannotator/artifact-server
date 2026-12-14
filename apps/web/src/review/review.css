@@ -4009,6 +4009,11 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
   line-height: 1.4;
 }
 
+/*
+ * Markdown entries: a Preview / Source tab strip over two stacked panels.
+ * Both panels keep their layout while hidden, so switching views is a
+ * visibility change with no reflow, reload, or shift of the surrounding UI.
+ */
 .as-markdown-preview {
   background: var(--as-surface);
   display: grid;
@@ -4018,69 +4023,102 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
 }
 
 .as-markdown-preview__toolbar {
-  align-items: center;
+  align-items: flex-end;
   border-bottom: 1px solid var(--as-border);
   display: flex;
-  gap: 0.4rem;
-  padding: 0.5rem 0.75rem;
+  gap: 0.75rem;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 0.3rem 0.75rem 0;
 }
 
-.as-markdown-preview__tabs {
-  display: flex;
-  gap: 0.4rem;
-}
-
-.as-markdown-preview__tabs button,
-.as-markdown-preview__toolbar a {
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 0.4rem;
+.as-markdown-preview__tabs .as-tab {
   color: var(--as-subtle);
   font: inherit;
-  font-size: 0.8rem;
-  padding: 0.35rem 0.65rem;
-  text-decoration: none;
+  font-size: 0.78rem;
+  min-height: 2.1rem;
 }
 
-.as-markdown-preview__tabs button {
-  cursor: pointer;
-}
-.as-markdown-preview__tabs button:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-.as-markdown-preview__tabs button[aria-selected="true"] {
-  background: var(--as-surface-raised);
-  border-color: var(--as-border);
+.as-markdown-preview__tabs .as-tab:hover {
   color: var(--as-text);
 }
-.as-markdown-preview__toolbar a {
-  margin-left: auto;
+
+.as-markdown-preview__tabs .as-tab[data-active="true"] {
+  color: var(--as-text);
 }
-.as-markdown-preview__toolbar :focus-visible {
+
+.as-markdown-preview__tabs .as-tab:focus-visible {
   outline: 2px solid var(--as-iris);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
-.as-markdown-preview__panel {
+
+.as-markdown-preview__meta {
+  align-self: center;
+  color: var(--as-muted);
+  font-family: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
+  font-size: 0.7rem;
+  min-width: 0;
+  overflow: hidden;
+  padding-bottom: 0.3rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.as-markdown-preview__panels {
+  display: grid;
   min-height: 0;
 }
-.as-markdown-preview__panel[hidden],
-.as-markdown-preview__source[hidden] {
-  display: none;
+
+.as-markdown-preview__panel {
+  grid-area: 1 / 1;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
 }
-.as-markdown-preview__source {
+
+.as-markdown-preview__panel[data-active="false"] {
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.as-markdown-preview__panel--source {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.as-markdown-preview__panel--source:focus-visible {
+  outline: 2px solid var(--as-iris);
+  outline-offset: -2px;
+}
+
+.as-markdown-source {
   color: var(--as-text);
   font-family: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
-  font-size: 0.85rem;
-  line-height: 1.65;
+  font-size: 0.82rem;
+  line-height: 1.7;
   margin: 0;
-  overflow: auto;
-  padding: 1.5rem;
-  tab-size: 2;
+  max-width: 100ch;
+  overflow-wrap: anywhere;
+  padding: 1.5rem 1.75rem 4rem;
+  tab-size: 4;
   white-space: pre-wrap;
-  word-break: break-word;
+}
+
+/* Off-screen blocks of a long source skip layout until they scroll near. */
+.as-markdown-source__chunk {
+  content-visibility: auto;
+  display: block;
 }
 
 .as-app[data-focus-mode="true"] .as-markdown-preview__toolbar {
-  padding-top: 4.5rem;
+  padding-right: 1rem;
+  padding-top: 4.25rem;
+}
+
+.as-app[data-focus-mode="true"] .as-preview-panel__body[data-preview-kind="markdown"] {
+  background: var(--as-surface);
+}
+
+.as-artifact-frame[data-pending="true"] {
+  visibility: hidden;
 }

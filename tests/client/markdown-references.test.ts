@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { resolveMarkdownReference, type MarkdownRenderOptions } from "../../apps/web/src/review/markdown-references.js";
+import { resolveMarkdownLink, resolveMarkdownReference, type MarkdownReferenceScope } from "../../apps/web/src/review/markdown-references.js";
 
-const options: MarkdownRenderOptions = {
+const options: MarkdownReferenceScope = {
   baseHref: "https://preview.example.test/lease/exact-version/",
   entryPath: "docs/readme.md",
   manifestPaths: ["docs/readme.md", "docs/next.md", "assets/chart.png", "assets/space name.png"],
-  isLight: true,
 };
 
 describe("MDV-003 exact-version Markdown resources", () => {
@@ -34,5 +33,17 @@ describe("MDV-003 exact-version Markdown resources", () => {
     expect(resolveMarkdownReference("#heading", options, false)).toBe("#heading");
     expect(resolveMarkdownReference("https://example.test/tracker.png", options, true)).toBeNull();
     expect(resolveMarkdownReference("#heading", options, true)).toBeNull();
+  });
+
+  it("classifies links so Review opens web links in a tab and bundled files in place", () => {
+    expect(resolveMarkdownLink("https://example.test/help", options)).toEqual({href: "https://example.test/help", kind: "external"});
+    expect(resolveMarkdownLink("#heading", options)).toEqual({href: "#heading", kind: "fragment"});
+    expect(resolveMarkdownLink("next.md#details", options)).toEqual({
+      href: "https://preview.example.test/lease/exact-version/docs/next.md#details",
+      kind: "path",
+      path: "docs/next.md",
+    });
+    expect(resolveMarkdownLink("missing.md", options)).toBeNull();
+    expect(resolveMarkdownLink("javascript:alert(1)", options)).toBeNull();
   });
 });

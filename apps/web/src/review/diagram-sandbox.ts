@@ -1,50 +1,71 @@
 import mermaid from "mermaid";
 
-import {diagramRequestSchema} from "./diagram-sandbox-protocol.ts";
+import {
+  diagramRequestSchema,
+  type DiagramReply,
+  type DiagramRequest,
+} from "./diagram-sandbox-protocol.ts";
 
-/** Trusted classic-script entry, executed only inside an opaque, network-denied frame. */
+const blockedResourceDirectives = new Set(["connect-src", "font-src", "frame-src", "img-src", "worker-src"]);
+
+/**
+ * Trusted ES module entry, executed only inside an opaque, network-denied
+ * frame. Review sends one validated job at a time; the frame renders it with a
+ * strict, author-proof configuration and replies with the SVG text, which
+ * Review sanitizes again before it reaches the document.
+ */
 function startDiagramSandbox(): void {
-  const script = document.currentScript;
-  if (!(script instanceof HTMLScriptElement) || window.parent === window) return;
-  const hostOrigin = new URL(script.src).origin;
+  if (window.parent === window) return;
+  const hostOrigin = new URL(import.meta.url).origin;
+  let current: DiagramRequest | null = null;
+  const reply = (message: DiagramReply): void => {
+    window.parent.postMessage(message, hostOrigin);
+  };
 
+  const render = async (request: DiagramRequest): Promise<void> => {
+    current = request;
+    const host = document.createElement("div");
+    document.body.append(host);
+    try {
+      mermaid.initialize({
+        deterministicIDSeed: request.id,
+        deterministicIds: true,
+        flowchart: {htmlLabels: false},
+        htmlLabels: false,
+        maxEdges: 200,
+        maxTextSize: 20_000,
+        securityLevel: "strict",
+        startOnLoad: false,
+        suppressErrorRendering: true,
+        theme: request.theme === "light" ? "default" : "dark",
+      });
+      const result = await mermaid.render(request.id, request.text, host);
+      reply({id: request.id, svg: result.svg, type: "result"});
+    } catch {
+      reply({id: request.id, type: "error"});
+    } finally {
+      host.remove();
+      current = null;
+    }
+  };
+
+  // Image nodes and optional loaders can stay pending after CSP blocks them.
+  // Fail the current job at once instead of waiting for the host deadline.
+  window.addEventListener("securitypolicyviolation", (violation) => {
+    if (current !== null && blockedResourceDirectives.has(violation.effectiveDirective)) {
+      reply({id: current.id, type: "error"});
+    }
+  });
+
+  let queue: Promise<void> = Promise.resolve();
   window.addEventListener("message", (event: MessageEvent<unknown>): void => {
     if (event.source !== window.parent || event.origin !== hostOrigin) return;
     const parsed = diagramRequestSchema.safeParse(event.data);
     if (!parsed.success) return;
     const request = parsed.data;
-    // Image decoding and optional loaders can remain pending after CSP blocks
-    // them. Tell the host to discard this frame immediately, without waiting
-    // for a blocked resource or holding subsequent diagram jobs in the queue.
-    window.addEventListener("securitypolicyviolation", (violation) => {
-      if (["img-src", "connect-src", "font-src", "frame-src", "worker-src"].includes(violation.effectiveDirective)) {
-        window.parent.postMessage({id: request.id, type: "error"}, hostOrigin);
-      }
-    });
-    void (async () => {
-      try {
-        mermaid.initialize({
-          deterministicIds: true,
-          deterministicIDSeed: request.id,
-          flowchart: {htmlLabels: false},
-          htmlLabels: false,
-          maxEdges: 200,
-          maxTextSize: 20_000,
-          securityLevel: "strict",
-          startOnLoad: false,
-          suppressErrorRendering: true,
-          theme: request.isLight ? "default" : "dark",
-        });
-        const host = document.createElement("div");
-        document.body.append(host);
-        const result = await mermaid.render(request.id, request.text, host);
-        window.parent.postMessage({id: request.id, svg: result.svg, type: "result"}, hostOrigin);
-      } catch {
-        window.parent.postMessage({id: request.id, type: "error"}, hostOrigin);
-      }
-    })();
+    queue = queue.then(() => render(request));
   });
-  window.parent.postMessage({type: "ready"}, hostOrigin);
+  reply({type: "ready"});
 }
 
 startDiagramSandbox();
