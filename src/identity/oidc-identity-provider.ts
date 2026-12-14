@@ -211,6 +211,7 @@ export class OidcIdentityProvider implements InteractiveIdentityProvider {
         displayName: displayName(claims.data),
         email: claims.data.email,
         emailVerified: claims.data.email_verified !== false,
+        emailVerifiedAsserted: claims.data.email_verified === true,
         provider: `oidc:${this.#issuer}`,
         subject,
       };

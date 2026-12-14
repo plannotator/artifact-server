@@ -1,6 +1,6 @@
 version: 1
 product: Artifact Server
-updated: "2026-08-26"
+updated: "2026-12-13"
 evidence_root: "../.."
 
 source:
@@ -408,6 +408,25 @@ requirements:
     proof_gap: Local SQLite and browser behavior plus provider-specific D1 and Postgres query paths must pass before this requirement can be marked verified.
     depends_on: [ART-002, ART-009, CMT-001]
     evidence: []
+
+  - id: ART-012
+    kind: behavior
+    behavior: Each artifact has an Annotate or Interact default Review mode, initialized to Annotate for legacy artifacts and mutable without changing any immutable version or file bytes.
+    owner: artifact-core
+    source: {file: artifact-review-mode-spec.md, anchor: conformance}
+    acceptance:
+      behavior: {id: ART-012-B, description: "Create artifacts with default and explicit Review modes, preserve the stored choice through reads and versions, change it through management with normal action attribution, and replay an exact retry without duplicating the action."}
+      failure: {id: ART-012-F, description: "Reject invalid modes, unauthorized changes, stale expected current-version IDs, and conflicting idempotency retries without changing metadata, version identity, current pointer, bytes, or action history."}
+    deployments: *all
+    status: behavior_verified
+    proof_gap: Local publication, management, persistence, and upgrade tests pass; equivalent live deployment evidence remains unrecorded.
+    depends_on: [ART-001, ART-004, AUTH-008, PUB-006, PUB-008, AUD-001]
+    evidence:
+      - deployment: local
+        tests: [ART-012-B, ART-012-F]
+        result: pass
+        run: project/evidence/artifact-review-mode.json
+        recorded_at: "2026-12-14T01:01:02.978Z"
 
   - id: MAN-001
     kind: behavior
@@ -1589,7 +1608,7 @@ requirements:
     source: {file: oidc-interactive-login-spec.md, anchor: conformance}
     acceptance:
       behavior: {id: AUTH-019-B, description: "Sign in against a real stub OIDC provider; an admitted member gets a session, the bootstrap administrator is admitted on first contact, display name and issuer-qualified binding are recorded, and a second login reuses the binding."}
-      failure: {id: AUTH-019-F, description: "An unadmitted verified identity, an unverified email, and a missing email are refused without creating members or sessions."}
+      failure: {id: AUTH-019-F, description: "With automatic admission disabled, an unadmitted verified identity, an unverified email, and a missing email are refused without creating members or sessions."}
     deployments: *all
     status: behavior_verified
     depends_on: [AUTH-001, AUTH-010]
@@ -1851,6 +1870,25 @@ requirements:
         result: pass
         run: project/evidence/local-foundation.json
         recorded_at: "2026-12-13T15:34:05.644Z"
+
+  - id: AUTH-037
+    kind: security
+    behavior: An installation may opt in to admitting a person as a member after a validated OIDC browser login against its configured issuer, only when the ID token asserts email_verified exactly true and the email domain is on the optional exact list; automatic admission never grants administrator, never reactivates a deactivated member, never runs before the bootstrap administrator or on MCP, WorkOS, or local-owner paths, and is off by default.
+    owner: authorization
+    source: {file: oidc-auto-admission-spec.md, anchor: conformance}
+    acceptance:
+      behavior: {id: AUTH-037-B, description: "With the policy enabled, an unknown person whose ID token asserts email_verified true completes a real signed browser OIDC login, receives a member session and never an administrator one, and a repeat login reuses the same member and binding."}
+      failure: {id: AUTH-037-F, description: "With the policy and a domain list enabled, an absent or false email_verified claim, the string \"true\", an unlisted domain, and subdomain, prefix, suffix, and quoted-local-part domain tricks are each refused without creating a member, binding, or session."}
+    deployments: *all
+    status: behavior_verified
+    proof_gap: "Local SQLite conformance tests prove both acceptance IDs. AUTH-037-prefixed tests also cover default-off, malformed configuration, inactive members staying inactive, simultaneous first logins, and the bearer and WorkOS boundaries. A Postgres replica test (Docker, CI only) and a Cloudflare Worker D1 test cover the same admission. No packaged deployment evidence and no login against a real issuer are recorded."
+    depends_on: [AUTH-001, AUTH-019, AUTH-020, AUTH-021, AUTH-027, AUTH-034]
+    evidence:
+      - deployment: local
+        tests: [AUTH-037-B, AUTH-037-F]
+        result: pass
+        run: project/evidence/local-foundation.json
+        recorded_at: "2026-12-14T01:04:59.392Z"
 
   - id: SEC-001
     kind: security
@@ -5032,6 +5070,25 @@ requirements:
         result: pass
         run: project/evidence/browser.json
         recorded_at: "2026-08-24T03:47:04.897Z"
+
+  - id: PRV-006
+    kind: behavior
+    behavior: HTML Review starts from a valid URL mode override or the artifact default, permits real clicks in Interact, preserves link overrides in navigation and browser history, and retains manual mode changes during data refresh and version loading.
+    owner: web-application
+    source: {file: artifact-review-mode-spec.md, anchor: conformance}
+    acceptance:
+      behavior: {id: PRV-006-B, description: "Open an HTML artifact with its stored default and both valid link overrides, interact with the actual frame, and preserve overrides through artifact, version, file, focus, and back/forward navigation."}
+      failure: {id: PRV-006-F, description: "Ignore an invalid link mode, preserve a manual toggle or Escape choice during data refresh and version loading, and keep Annotate as the legacy fallback without changing sandboxing or access."}
+    deployments: *all
+    status: behavior_verified
+    proof_gap: Local browser precedence, frame interaction, navigation, history, and manual-choice tests pass; equivalent live deployment evidence remains unrecorded.
+    depends_on: [ART-012, PRV-004, CMT-013]
+    evidence:
+      - deployment: local
+        tests: [PRV-006-B, PRV-006-F]
+        result: pass
+        run: project/evidence/artifact-review-mode-browser.json
+        recorded_at: "2026-12-14T01:00:56.319Z"
 
   - id: MDV-001
     kind: behavior
