@@ -425,7 +425,7 @@ requirements:
         tests: [ART-012-B, ART-012-F]
         result: pass
         run: project/evidence/artifact-review-mode.json
-        recorded_at: "2026-10-10T04:56:30.471Z"
+        recorded_at: "2026-12-14T01:01:02.978Z"
 
   - id: MAN-001
     kind: behavior
@@ -5054,4 +5054,4 @@ requirements:
         tests: [PRV-006-B, PRV-006-F]
         result: pass
         run: project/evidence/artifact-review-mode-browser.json
-        recorded_at: "2026-10-10T04:55:20.061Z"
+        recorded_at: "2026-12-14T01:00:56.319Z"
