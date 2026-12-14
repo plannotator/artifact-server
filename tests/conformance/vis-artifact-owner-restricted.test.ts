@@ -65,7 +65,7 @@ describe("artifact owners and restricted access", () => {
     database.exec(`
       DROP INDEX artifacts_project_owner_active_created;
       ALTER TABLE artifacts DROP COLUMN owner_principal_id;
-      PRAGMA user_version = 13;
+      PRAGMA user_version = 14;
     `);
     database.close();
     server = await startTestServer(installation);
@@ -229,6 +229,7 @@ describe("artifact owners and restricted access", () => {
     const mutations = [
       ["PATCH", "/access", {accessSetting: "account_required", expectedCurrentVersionId: currentVersionId}],
       ["PATCH", "/tags", {expectedCurrentVersionId: currentVersionId, tags: ["outsider"]}],
+      ["PATCH", "/review-mode", {expectedCurrentVersionId: currentVersionId, reviewMode: "interact"}],
       ["POST", "/restore", {expectedCurrentVersionId: currentVersionId, versionId: secondVersionId}],
       ["PUT", "/owner", {expectedCurrentVersionId: currentVersionId, ownerPrincipalId: ben.id}],
       ["DELETE", "", {expectedCurrentVersionId: currentVersionId}],
@@ -321,6 +322,11 @@ describe("artifact owners and restricted access", () => {
       observe(await client.api(null, "GET", `/artifacts/${accountRequired.artifact.id}`)),
     ]);
     expect(restrictedLink).toEqual(privateLink);
+    const [restrictedShortLink, unknownShortLink] = await Promise.all([
+      observe(await client.api(null, "GET", `/review/${artifact.id}`)),
+      observe(await client.api(null, "GET", `/review/${unknownArtifactId}`)),
+    ]);
+    expect(restrictedShortLink).toEqual(unknownShortLink);
     expect((await fetchVersion(server, shared.versionUrl)).status).toBe(401);
 
     // A service principal could never see what it created, so it cannot start one restricted.

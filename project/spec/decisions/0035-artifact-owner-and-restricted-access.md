@@ -64,7 +64,8 @@ the gate today:
 
 - HTTP: listing, search and tag filters, artifact metadata, the version list,
   one version, the version file, media, and archive (export) routes,
-  comparisons, the action history, comments and threads, content sessions,
+  comparisons, the action history, review-mode changes, comments and threads,
+  content sessions, the `/artifacts/<id>` and `/review/<id>` public links,
   Review preview leases, linked-source capture, relink, and live sessions,
   Git history clone credentials, and dispatch creation.
 - MCP: every artifact, version, diff, comment, Git history, and linked-source
@@ -173,7 +174,9 @@ Each backend gains a nullable `owner_principal_id` and a `restricted` flag on
 gains `restricted` for replays. `access_setting` and its CHECK constraint stay
 as they are, and the repositories map the pair to one API value. Adding a third
 CHECK value would need a rebuild of `artifacts` on SQLite and D1. Migrations:
-SQLite schema 14, D1 revision 11, Postgres `0013_artifact_owner`. Existing
+SQLite schema 15, D1 revision 12, Postgres `0014_artifact_owner`. On D1 the
+owner migration runs after the review-mode migration, which rebuilds
+`idempotency_records`. Existing
 artifacts take the publisher of their version 1 as owner.
 
 ## What changed in review

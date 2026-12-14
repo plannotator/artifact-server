@@ -202,6 +202,7 @@ const commitUploadSchema = z.object({
       accessSetting: accessSettingSchema.default(accessSettings.accountRequired),
       kind: z.literal("new_artifact"),
       name: z.string().min(1).max(200),
+      reviewMode: z.enum(["annotate", "interact"]).default("annotate"),
       tags: artifactTagsSchema,
     }).strict(),
     z.object({
@@ -259,6 +260,10 @@ const changeTagsSchema = z.object({
   expectedCurrentVersionId: z.string().min(1).max(200),
   tags: artifactTagsSchema,
 });
+const changeReviewModeSchema = z.object({
+  expectedCurrentVersionId: z.string().min(1).max(200),
+  reviewMode: z.enum(["annotate", "interact"]),
+}).strict();
 const comparisonQuerySchema = z.object({
   fromVersionId: z.string().min(1).max(200),
   toVersionId: z.string().min(1).max(200),
@@ -786,8 +791,16 @@ export function createHttpApp(
   app.on(
     ["GET", "HEAD"],
     ["/review", "/review/*"],
-    (context) =>
-      serveWebAsset(context, dependencies, "/review.html", "application-shell"),
+    async (context) => {
+      const shortLink = await resolvePublicShortLink(context, dependencies);
+      if (shortLink !== null) return shortLink;
+      return serveWebAsset(
+        context,
+        dependencies,
+        "/review.html",
+        "application-shell",
+      );
+    },
   );
 
   app.on(["GET", "HEAD"], "/workbench", (context) => {
@@ -2271,6 +2284,30 @@ export function createHttpApp(
     },
   );
 
+  app.patch(
+    "/api/v1/artifacts/:artifactId/review-mode",
+    boundedJsonBody,
+    async (context) => {
+      const body = changeReviewModeSchema.parse(await context.req.json());
+      const state = await runHttpApplicationEffect(
+        context,
+        dependencies,
+        ArtifactManagementService.use((management) =>
+          management.changeReviewMode({
+            ...body,
+            artifactId: context.req.param("artifactId"),
+            idempotencyKey: requiredIdempotencyKey(context.req.header("idempotency-key")),
+            principal: context.get("principal"),
+            projectId: requestedProjectId(context),
+          })
+        ),
+      );
+      return context.json(artifactStateResponse(
+        responseApplicationUrl(context, dependencies), dependencies.contentDomain, state,
+      ));
+    },
+  );
+
   app.delete(
     "/api/v1/artifacts/:artifactId",
     boundedJsonBody,
@@ -2682,6 +2719,68 @@ export function createHttpApp(
   });
 
   return app;
+}
+
+/**
+ * One short link per artifact: `/review/<artifact id>`, in exactly that form.
+ * A public artifact redirects to its immutable content; the trailing-slash,
+ * nested and malformed forms, and every id the caller cannot see, get the same
+ * 404 the legacy artifact route answers with, so no response can reveal whether
+ * an id is unknown, unpublished or private.
+ */
+const shortLinkPathPattern = /^\/review\/(art_[^/]*)(\/.*)?$/iu;
+const shortLinkArtifactIdPattern = /^art_[0-9a-f-]{36}$/iu;
+
+function artifactMissingResponse(context: Context): Response {
+  const response = context.json(
+    {error: {code: "ARTIFACT_NOT_FOUND", message: "Artifact not found."}},
+    404,
+  );
+  // A negative answer must not outlive a later publish in a shared cache.
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
+
+async function resolvePublicShortLink(
+  context: Context,
+  dependencies: HttpAppDependencies,
+): Promise<Response | null> {
+  const match = shortLinkPathPattern.exec(context.req.path);
+  if (match === null) return null;
+  const [, artifactId, suffix] = match;
+  if (artifactId === undefined) return null;
+  if (suffix !== undefined) return artifactMissingResponse(context);
+  if (!shortLinkArtifactIdPattern.test(artifactId)) {
+    return artifactMissingResponse(context);
+  }
+  const outcome = await runHttpApplicationEffect(
+    context,
+    dependencies,
+    ContentAccessService.use((contentAccess) =>
+      contentAccess.resolvePublicArtifact(artifactId).pipe(
+        Effect.map((current) => ({current, kind: "public"}) as const),
+        // Only "unknown" and "not public" become the shared 404. A storage or
+        // project failure still reaches the error handler as a 5xx, so an outage
+        // is logged and never cached as a missing artifact.
+        Effect.catchTag("ArtifactNotFound", () =>
+          Effect.succeed({kind: "unavailable"} as const)),
+        Effect.catchTag("ContentSessionRequired", () =>
+          Effect.succeed({kind: "unavailable"} as const)),
+      )
+    ),
+  );
+  if (outcome.kind !== "public") return artifactMissingResponse(context);
+  const redirect = context.redirect(
+    versionBrowserUrl(
+      responseApplicationUrl(context, dependencies),
+      dependencies.contentDomain,
+      outcome.current.version.contentToken,
+    ),
+    302,
+  );
+  // A revoked or unpublished link must not survive in a browser or proxy cache.
+  redirect.headers.set("Cache-Control", "no-store");
+  return redirect;
 }
 
 function apiBearerChallenge(

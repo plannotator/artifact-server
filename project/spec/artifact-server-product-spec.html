@@ -2013,7 +2013,9 @@
                   Server and has the unpredictable link can open it. Public links are unlisted and
                   send <code>X-Robots-Tag: noindex, nofollow</code> by default, but that is not an
                   access-control guarantee. The public link opens only the current version. Version
-                  lists, comparisons, and earlier saved versions still require an account.
+                  lists, comparisons, and earlier saved versions still require an account. A public
+                  item also opens at the short address <code>/review/&lt;artifact id&gt;</code>; for an
+                  item that is not public, that address answers exactly as it does for an unknown one.
                 </p>
               </div>
             </article>
@@ -3249,6 +3251,7 @@ artifact_create_upload
 artifact_commit_upload
 artifact_set_visibility
 artifact_set_tags
+artifact_set_review_mode
 artifact_version_list
 artifact_diff
 artifact_restore_version

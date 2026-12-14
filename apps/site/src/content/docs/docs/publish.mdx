@@ -39,6 +39,14 @@ When working inside the Artifact Server source checkout, use `pnpm artifactserve
 
 For a directory, Artifact Server reads the declared files and computes the manifest. It stages the upload, verifies each file, and commits one immutable version.
 
+## Choose how Review opens
+
+HTML artifacts open in Review in Annotate mode, where a click starts a comment. For a prototype that people should use right away, add `--review-mode interact` when you create the artifact. MCP accepts the same choice as `reviewMode` in a `new_artifact` target. The choice belongs to the artifact and stays with later versions.
+
+To change it later, use `artifact_set_review_mode` or `PATCH /api/v1/artifacts/<artifact-id>/review-mode`. Neither creates a version or changes stored files.
+
+A Review link can override the default for one visit: add `mode=interact` or `mode=annotate`. Reviewers can still switch modes with the mode button or Escape. The mode changes only where clicks go. It does not change access, the preview sandbox, or raw-content links.
+
 ## Files already in an agent session
 
 If an agent already has the content, use the connected Artifact Server MCP. The agent does not need to write the files to your machine first. MCP and the CLI return the same artifact and version identity.

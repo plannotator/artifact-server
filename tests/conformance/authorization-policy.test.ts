@@ -189,6 +189,7 @@ function artifactFixture(): ArtifactRecord {
     name: "Authorization fixture",
     ownerPrincipalId: "member-owner",
     projectId: "prj_default",
+    reviewMode: "annotate",
     tags: [],
   };
 }
