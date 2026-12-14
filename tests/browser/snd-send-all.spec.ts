@@ -46,6 +46,7 @@ async function connectAgent(
   fixture: BrowserFixture,
   input: {
     readonly evidence?: "channel" | "mailbox" | "native";
+    readonly directory?: string;
     readonly key: string;
     readonly name: string;
   },
@@ -62,7 +63,7 @@ async function connectAgent(
     agentSessionId: `session-${input.name}`,
     connectionKey: input.key,
     displayName: input.name,
-    workingDirectory: `/work/${input.name}`,
+    workingDirectory: input.directory ?? `/work/${input.name}`,
   };
   const agent = await client.registerAgent(input.evidence === undefined
     ? registration
@@ -328,4 +329,64 @@ test.describe("Review send-all", () => {
       await stopSendFixture(fixture);
     }
   });
+});
+
+test("SND-002-B SND-002-F: two same-name sessions require a folder choice, and a disconnect cannot redirect the send", async ({browser}) => {
+  const fixture = await startSendFixture(browser);
+  const {page} = fixture;
+  const gate = Promise.withResolvers<void>();
+  try {
+    const {body} = await publishNew(fixture.server, fixture.installation, {
+      accessSetting: "account_required", content: fixtureHtml, idempotencyKey: "send-same-name-markup",
+    });
+    const thread = await createThreadOverApi(fixture, {
+      artifactId: body.artifact.id, versionId: body.version.id, body: "Review the legend.",
+      idempotencyKey: "send-same-name-thread",
+    });
+    const selected = await connectAgent(fixture, {key: "send-same-01", name: "coast", directory: "/field/east"});
+    const other = await connectAgent(fixture, {key: "send-same-02", name: "coast", directory: "/field/west"});
+    const owner = new ApiClient(fixture.server, fixture.installation.apiToken);
+    const sends = async () => dispatchPageSchema.parse((await (await owner.listDispatches("prj_default")).json())).items;
+    const url = new URL(body.links.review);
+    url.searchParams.delete("view");
+    await page.route("**/api/v1/agents", async (route) => {
+      await gate.promise;
+      return route.continue();
+    });
+    await page.goto(url.href);
+    await expect(page.getByText("Checking agents…")).toBeVisible();
+    await expect(page.getByRole("button", {name: /^Send/u})).toHaveCount(0);
+    gate.resolve();
+    const options = page.getByRole("button", {name: "Choose agent or send with a note"}).first();
+    await options.click();
+    const east = page.getByRole("button", {name: "coast /field/east Choose"});
+    const west = page.getByRole("button", {name: "coast /field/west Choose"});
+    await expect(west).toBeInViewport({ratio: 1});
+    await east.click();
+    const primary = page.getByRole("button", {name: "Send all open (1) to coast · /field/east"});
+    await expect(primary).toBeEnabled();
+    await expect(page.getByRole("button", {name: "Send to coast · /field/east"})).toBeEnabled();
+    expect(await sends()).toHaveLength(0);
+    // The menu still shows the last presence response, but this registration
+    // has disappeared. Do not silently substitute the other folder.
+    expect((await selected.client.fetch(
+      `/api/v1/agents/${selected.agentId}/disconnect`, {method: "POST"},
+    )).status).toBe(204);
+    await primary.click();
+    await expect(page.getByText(/coast is no longer available/u)).toBeVisible();
+    await expect(page.getByRole("button", {name: "Send all open (1) to coast"})).toBeDisabled();
+    expect(await sends()).toHaveLength(0);
+    await options.click();
+    await page.getByRole("button", {name: "coast /field/west Send"}).click();
+    await expect(page.getByText("Sent 1 thread to coast")).toBeVisible();
+    await expect(page.getByText("Nothing open to send.")).toBeVisible();
+    await expect(page.getByRole("button", {name: "Send all open (0) to coast"})).toBeDisabled();
+    const deliveries = await sends();
+    expect(deliveries).toHaveLength(1);
+    expect(deliveries[0]?.agentId).toBe(other.agentId);
+    expect(deliveries[0]?.threadIds).toEqual([thread.id]);
+  } finally {
+    gate.resolve();
+    await stopSendFixture(fixture);
+  }
 });

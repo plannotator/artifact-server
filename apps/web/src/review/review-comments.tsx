@@ -29,6 +29,7 @@ import {
 import {useDispatchUndo} from "@/components/dispatch/dispatch-toast";
 import {PresenceAvatar} from "@/components/dispatch/presence-avatar";
 import {SendToAgentControl} from "@/components/dispatch/send-to-agent-dialog";
+import {useAgentDestination} from "@/components/dispatch/use-agent-destination";
 import {reviewAnchorSchema} from "@/review-frame/protocol";
 
 import {ReviewReply} from "./review-reply.tsx";
@@ -56,6 +57,7 @@ export interface ReviewCommentsInspectorHandle {
 /** Review-native thread list kept beside, never over, the artifact. */
 export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle, {
   readonly canDeleteAny: boolean;
+  readonly canDispatch: boolean;
   readonly editor: SelectionEditor;
   readonly canComment: boolean;
   readonly principalId: string;
@@ -63,6 +65,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
   readonly versionId: string | null;
 }>(function ReviewCommentsInspector({
   canDeleteAny,
+  canDispatch,
   canComment,
   editor,
   principalId,
@@ -75,6 +78,8 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
   ), [session.annotations]);
   const [agents, setAgents] = useState<readonly AgentPresence[] | null>(null);
   const [agentError, setAgentError] = useState<Error | null>(null);
+  const destination = useAgentDestination(agents ?? [], principalId, session.projectId, agents !== null);
+  const presenceRequest = useRef(0);
   const [view, setView] = useState<CommentView>("open");
   const [sentThreads, setSentThreads] = useState<readonly CommentThread[]>([]);
   const [sentReplies, setSentReplies] = useState<ReadonlyMap<
@@ -95,10 +100,14 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
   const [resolved, setResolved] = useState<CommentThread | null>(null);
 
   const loadAgents = useCallback(async (): Promise<void> => {
+    const request = ++presenceRequest.current;
     try {
-      setAgents(await api.agentPresence());
+      const listed = await api.agentPresence();
+      if (presenceRequest.current !== request) return;
+      setAgents(listed);
       setAgentError(null);
     } catch (caught) {
+      if (presenceRequest.current !== request) return;
       setAgentError(caught instanceof Error ? caught : new Error("Agent presence failed."));
     }
   }, []);
@@ -180,7 +189,8 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
   const loadingVisible = view === "sent" ? sentLoading : session.loading;
   const visibleError = view === "sent" ? sentError : session.loadError;
   const now = Date.now();
-  const hasDestination = agents?.some((agent) => agent.connected) === true;
+  const hasDestination = destination.connected.length > 0;
+  const canSend = canDispatch && agentError === null && session.loadError === null;
 
   useEffect(() => {
     if (session.selectedThreadId === null) return undefined;
@@ -226,10 +236,6 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
     }
   };
 
-  const onSent = async (): Promise<void> => {
-    await reloadDispatchSurface();
-  };
-
   return (
     <div className="as-comments" ref={commentsRoot}>
       {dispatchUndo.element}
@@ -262,7 +268,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
         {agents === null && agentError === null ? (
           <span className="as-comments__checking" role="status">Checking agents…</span>
         ) : null}
-        {!canComment || agents === null || hasDestination ? null : (
+        {!canDispatch || agents === null || hasDestination || agentError !== null ? null : (
           <Popover.Root>
             <Popover.Trigger className="as-comments__connect">
               <HugeiconsIcon aria-hidden="true" icon={Link01Icon} size={16} strokeWidth={1.6} />
@@ -276,12 +282,11 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
                   <a href="/review/settings/mcp">Open connection settings</a>
                   {agents.length === 0 ? (
                     <SendToAgentControl
-                      agents={agents}
+                      destination={destination}
                       feedback={dispatchUndo.feedback}
                       label={`Send all open (${openThreads.length})…`}
-                      onSent={onSent}
+                      onRefresh={reloadDispatchSurface}
                       openCount={openThreads.length}
-                      principalId={principalId}
                       projectId={session.projectId}
                       resolveBundle={() => Promise.resolve(bundleOfThreads(openThreads))}
                     />
@@ -297,28 +302,30 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
           <span>{agentPresenceSummary(agents)}</span>
           <div aria-label="Agent presence" role="group">
             {agents.map((agent) => (
-              <PresenceAvatar agent={agent} key={agent.id} now={now} />
+              <PresenceAvatar agent={agent} directory={destination.directory(agent)} key={agent.id} now={now} />
             ))}
           </div>
         </div>
       )}
+      {canDispatch && !hasDestination && destination.disconnectedName !== null ? (
+        <p className="as-comments__read-only" role="status">{destination.disconnectedName} disconnected — pick another</p>
+      ) : null}
       {agentError === null ? null : (
         <p className="as-comments__error" role="alert">
           {agentError.message} <button onClick={() => void loadAgents()} type="button">Retry connection</button>
         </p>
       )}
-      {canComment && agents !== null && agents.length > 0 ? (
+      {canSend && hasDestination ? (
         <div className="as-comments__send-all">
           <SendToAgentControl
-            agents={agents}
+            destination={destination}
             buttonSize="xs"
             buttonVariant="default"
             feedback={dispatchUndo.feedback}
             label={`Send all open (${openThreads.length})…`}
-            onSent={onSent}
+            onRefresh={reloadDispatchSurface}
             oneAgentLabel={(name) => `Send all open (${openThreads.length}) to ${name}`}
             openCount={openThreads.length}
-            principalId={principalId}
             projectId={session.projectId}
             resolveBundle={() => Promise.resolve(bundleOfThreads(openThreads))}
           />
@@ -491,24 +498,23 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
                   />
                 ) : null}
                 {view === "sent" ? (
-                  sentDispatch !== undefined && dispatchIsCancelable(sentDispatch.state) ? (
+                  canDispatch && sentDispatch !== undefined && dispatchIsCancelable(sentDispatch.state) ? (
                     <button className="as-button" onClick={() => void cancelDispatch(sentDispatch)} type="button">
                       Cancel send
                     </button>
                   ) : null
                 ) : (
                   <>
-                    {canComment && hasDestination && thread.state === "open" ? (
+                    {canSend && hasDestination && thread.state === "open" ? (
                       <SendToAgentControl
-                        agents={agents}
+                        destination={destination}
                         buttonSize="xs"
                         buttonVariant="outline"
                         feedback={dispatchUndo.feedback}
                         label="Send…"
-                        onSent={onSent}
+                        onRefresh={reloadDispatchSurface}
                         oneAgentLabel={(name) => `Send to ${name}`}
                         openCount={1}
-                        principalId={principalId}
                         projectId={session.projectId}
                         reasonDisplay="hidden"
                         resolveBundle={() => Promise.resolve(bundleOfThreads([thread]))}

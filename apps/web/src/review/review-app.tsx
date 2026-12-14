@@ -1476,6 +1476,7 @@ function ArtifactReview({
                     editor={editor}
                     canComment={canComment}
                     canDeleteAny={canDeleteAnyComment}
+                    canDispatch={canManageArtifacts}
                     principalId={session.principal.id}
                     ref={commentsInspectorRef}
                     session={comments}
@@ -1798,6 +1799,7 @@ function ArtifactReview({
                 editor={editor}
                 canComment={canComment}
                 canDeleteAny={canDeleteAnyComment}
+                canDispatch={canManageArtifacts}
                 principalId={session.principal.id}
                 ref={commentsInspectorRef}
                 session={comments}

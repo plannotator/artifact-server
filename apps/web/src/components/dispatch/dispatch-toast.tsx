@@ -19,7 +19,7 @@ export interface SentDispatch {
 
 /** How a send control reports its outcome to the surface's toast. */
 export interface DispatchFeedback {
-  readonly sendFailed: (error: Error) => void;
+  readonly sendFailed: (message: string) => void;
   readonly sent: (sent: SentDispatch) => void;
 }
 
@@ -69,9 +69,9 @@ export function useDispatchUndo(
   );
 
   const feedback: DispatchFeedback = {
-    sendFailed: (error) => {
+    sendFailed: (message) => {
       show(
-        { kind: "notice", text: errorMessage(error) },
+        { kind: "notice", text: message },
         noticeToastMilliseconds,
       );
     },

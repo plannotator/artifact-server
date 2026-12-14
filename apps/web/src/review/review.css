@@ -1,5 +1,6 @@
 @import "../theme-tokens.css";
 @import "./review-share.css";
+@import "./review-delivery.css";
 @import "./review-files.css";
 @import "@fontsource/atkinson-hyperlegible-next/latin-400.css";
 @import "@fontsource/atkinson-hyperlegible-next/latin-500.css";
@@ -2494,7 +2495,10 @@ select:focus-visible {
 .as-comments__agents > div {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
+  max-height: min(20vh, 7rem);
+  overflow: auto;
+  padding: 2px;
 }
 
 .as-comment-filter,
@@ -2568,19 +2572,24 @@ select:focus-visible {
 
 .as-comments__send-all .as-send-to-agent__buttons {
   display: flex;
-  flex: 0 1 auto;
+  flex: 1 1 100%;
   max-width: 100%;
   min-width: 0;
 }
 
 .as-comments__send-all .as-send-to-agent__primary {
-  flex: 0 1 auto;
+  border-radius: 0.5rem 0 0 0.5rem;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
 .as-comments__send-all .as-send-to-agent__menu {
+  border-inline-start: 1px solid color-mix(in oklab, currentColor 30%, transparent);
+  border-radius: 0 0.5rem 0.5rem 0;
   flex: 0 0 auto;
-  padding-inline: 0.35rem;
+  margin-inline-start: 0;
+  min-width: 2.25rem;
+  padding-inline: 0.5rem;
 }
 
 .as-comments__read-only {
