@@ -2961,8 +2961,8 @@ select:focus-visible {
 }
 
 .as-comment-card__conversation-label {
-  color: color-mix(in oklab, var(--as-muted) 72%, var(--as-text));
-  font-size: 0.66rem;
+  color: var(--as-muted);
+  font-size: 0.8125rem;
   font-weight: 600;
   margin: 0 0 0.55rem;
 }
@@ -2982,20 +2982,29 @@ select:focus-visible {
 }
 
 .as-comment-replies header {
-  align-items: baseline;
+  align-items: center;
   display: flex;
-  flex-wrap: wrap;
   gap: 0.5rem;
-  justify-content: space-between;
 }
 
 .as-comment-replies header strong {
-  font-size: 0.72rem;
+  flex: 1;
+  font-size: 0.8125rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .as-comment-replies header time {
-  color: color-mix(in oklab, var(--as-muted) 72%, var(--as-text));
-  font-size: 0.62rem;
+  color: var(--as-muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.as-comment-replies header .as-icon-button {
+  height: 1.75rem;
+  width: 1.75rem;
 }
 
 .as-comment-replies p {
@@ -3006,10 +3015,64 @@ select:focus-visible {
   white-space: pre-wrap;
 }
 
-.as-comment-reply__actions {
+.as-reply-actions {
+  z-index: 75;
+}
+
+.as-reply-actions [role="menu"] {
+  background: var(--as-surface-raised);
+  border: 1px solid var(--as-border-strong);
+  border-radius: 0.625rem;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 16%);
+  color: var(--as-text);
+  font-size: 0.875rem;
+  min-width: 9rem;
+  padding: 0.25rem;
+}
+
+.as-reply-actions [role="menuitem"] {
+  align-items: center;
+  border-radius: 0.375rem;
+  cursor: pointer;
   display: flex;
-  gap: 0.35rem;
-  margin-top: 0.15rem;
+  min-height: 2rem;
+  padding-inline: 0.625rem;
+}
+
+.as-reply-actions [data-highlighted] {
+  background: var(--as-iris-soft);
+  outline: 1px solid transparent;
+}
+
+.as-reply-actions__delete {
+  color: var(--as-love);
+}
+
+.as-reply-excerpt {
+  border-inline-start: 2px solid var(--as-border-strong);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  margin: 1rem 0 0;
+  max-height: 9rem;
+  overflow: auto;
+  padding-inline-start: 0.875rem;
+  white-space: pre-wrap;
+}
+
+.as-comment-card:focus-visible {
+  outline: 2px solid var(--as-iris);
+  outline-offset: -2px;
+}
+
+@media (any-pointer: coarse) {
+  .as-comment-replies header .as-icon-button {
+    height: 44px;
+    width: 44px;
+  }
+
+  .as-reply-actions [role="menuitem"] {
+    min-height: 44px;
+  }
 }
 
 .as-comment-reply-composer[data-expanded="true"] {

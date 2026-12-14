@@ -191,13 +191,10 @@ export function SelectionComposer({
         }}
         onSubmit={async (body, key) => {
           setPending(true);
-          const posted = await session.submit(body, anchor, path, key);
+          const posted = await saved.post(() => session.submit(body, anchor, path, key));
           setPending(false);
           setFailed(!posted);
-          if (posted) {
-            saved.onPosted();
-            close();
-          }
+          if (posted) close();
           return posted;
         }}
         submitLabel={failed ? "Retry post" : "Post comment"}

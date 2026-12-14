@@ -8,14 +8,16 @@ import type {BrowserFixture} from "./browser-fixture.js";
  * The comment shapes these browser tests read, mirroring the response shaping
  * in `src/http/create-http-app.ts` rather than the specification example.
  */
+const authorSchema = z.object({
+  displayName: z.string(),
+  principalId: z.string(),
+  principalKind: z.string(),
+});
+
 const threadSchema = z.object({
   anchor: z.unknown(),
   artifactId: z.string(),
-  author: z.object({
-    displayName: z.string(),
-    principalId: z.string(),
-    principalKind: z.string(),
-  }),
+  author: authorSchema,
   body: z.string(),
   id: z.string(),
   path: z.string().nullable(),
@@ -35,6 +37,7 @@ const createdThreadSchema = z.object({
 });
 
 const replySchema = z.object({
+  author: authorSchema,
   body: z.string(),
   id: z.string(),
   threadId: z.string(),

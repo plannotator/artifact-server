@@ -1,18 +1,15 @@
 import {
   forwardRef,
   useCallback,
-  useContext,
   useEffect,
-  useId,
   useImperativeHandle,
   useMemo,
   useRef,
   useState,
 } from "react";
 import {z} from "zod";
-import {SingleKeyShortcuts} from "./review-shortcuts.tsx";
 import {Popover} from "@base-ui/react/popover";
-import {CommentAdd01Icon, FilterIcon, Link01Icon} from "@hugeicons/core-free-icons";
+import {FilterIcon, Link01Icon} from "@hugeicons/core-free-icons";
 import {HugeiconsIcon} from "@hugeicons/react";
 
 import {
@@ -25,9 +22,6 @@ import {
   type CommentThreadDetails,
   type CommentThreadQuery,
 } from "@/api/client";
-import {CommentComposer} from "@/components/comments/comment-composer";
-import {useCommentDraft} from "@/components/comments/comment-drafts";
-import {maximumCommentBodyCharacters} from "@/components/comments/comment-limits";
 import {
   mergeThreads,
   threadWatermark,
@@ -50,6 +44,8 @@ import {
   type ReviewAnnotation,
 } from "@/review-frame/protocol";
 
+import {ReviewReply} from "./review-reply.tsx";
+import {ReviewDraftComposer} from "./review-draft-composer.tsx";
 import {SelectionComposer, type SelectionEditor} from "./review-selection.tsx";
 
 const threadPageSize = 100;
@@ -156,7 +152,7 @@ export interface ReviewCommentSession {
     body: string,
     idempotencyKey: string,
   ) => Promise<boolean>;
-  readonly deleteReply: (reply: CommentReply) => Promise<void>;
+  readonly deleteReply: (reply: CommentReply) => Promise<boolean>;
   readonly error: Error | null;
   readonly loading: boolean;
   readonly projectId: string;
@@ -420,8 +416,8 @@ export function useReviewComments({
     }
   }, [artifactId, isCurrent, ownership, projectId, reload]);
 
-  const deleteReply = useCallback(async (reply: CommentReply): Promise<void> => {
-    if (artifactId === null || projectId === "") return;
+  const deleteReply = useCallback(async (reply: CommentReply): Promise<boolean> => {
+    if (artifactId === null || projectId === "") return false;
     setError(null);
     try {
       await ownership.own(() => api.deleteCommentReply(
@@ -431,8 +427,10 @@ export function useReviewComments({
         reply.id,
       ));
       await reload();
+      return true;
     } catch (caught) {
       if (isCurrent()) setError(caught instanceof Error ? caught : new Error("Reply deletion failed."));
+      return false;
     }
   }, [artifactId, isCurrent, ownership, projectId, reload]);
 
@@ -474,148 +472,6 @@ export function useReviewComments({
 }
 
 /** The new-thread composer, drafted per artifact and version. */
-function NewThreadComposer({
-  artifactId,
-  principalId,
-  session,
-  versionId,
-}: {
-  readonly artifactId: string;
-  readonly principalId: string;
-  readonly session: ReviewCommentSession;
-  readonly versionId: string;
-}) {
-  const shortcuts = useContext(SingleKeyShortcuts);
-  const draft = useCommentDraft({
-    artifactId,
-    principalId,
-    threadId: null,
-    versionId,
-  });
-  const [expanded, setExpanded] = useState(draft.restored);
-  const [body, setBody] = useState(draft.initialBody);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const collapse = (): void => {
-    setExpanded(false);
-    window.requestAnimationFrame(() => trigger.current?.focus({preventScroll: true}));
-  };
-  return (
-    <div data-new-thread-composer data-expanded={expanded}>
-      {!expanded ? (
-        <button
-          aria-keyshortcuts={shortcuts ? "C" : undefined}
-          className="as-comments__start"
-          onClick={() => setExpanded(true)}
-          ref={trigger}
-          type="button"
-        >
-          <HugeiconsIcon aria-hidden="true" icon={CommentAdd01Icon} size={18} strokeWidth={1.6} />
-          {body.trim() === "" ? "Add a comment" : "Resume draft"}
-          {shortcuts ? <kbd aria-hidden="true">C</kbd> : null}
-        </button>
-      ) : (
-        <CommentComposer
-          autoFocus={!draft.restored}
-          cancelLabel="Minimize"
-          draftRestored={draft.restored}
-          initialBody={body}
-          inputId={`review-new-thread-${versionId}`}
-          label="Add a comment"
-          maximumCharacters={maximumCommentBodyCharacters}
-          onBodyChange={(value) => {
-            setBody(value);
-            draft.onBodyChange(value);
-          }}
-          onCancel={collapse}
-          onDiscardDraft={() => {
-            setBody("");
-            draft.onDiscard();
-            collapse();
-          }}
-          onSubmit={async (value, key) => {
-            const saved = await session.submit(value, null, null, key);
-            if (saved) {
-              draft.onPosted();
-              collapse();
-            }
-            return saved;
-          }}
-          submitLabel="Post comment"
-        />
-      )}
-    </div>
-  );
-}
-
-/** One thread's reply composer, drafted per thread. */
-function ReplyComposer({
-  artifactId,
-  principalId,
-  session,
-  thread,
-}: {
-  readonly artifactId: string;
-  readonly principalId: string;
-  readonly session: ReviewCommentSession;
-  readonly thread: CommentThread;
-}) {
-  const draft = useCommentDraft({
-    artifactId,
-    principalId,
-    threadId: thread.id,
-    versionId: null,
-  });
-  const [expanded, setExpanded] = useState(draft.restored);
-  const [replyBody, setReplyBody] = useState(draft.initialBody);
-
-  if (!expanded) {
-    return (
-      <div className="as-comment-reply-composer" data-expanded="false">
-        <button
-          className="as-button as-comment-reply-trigger"
-          onClick={() => setExpanded(true)}
-          type="button"
-        >
-          {replyBody.trim() === "" ? "Reply" : "Resume reply"}
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div className="as-comment-reply-composer" data-expanded="true">
-      <CommentComposer
-        autoFocus={!draft.restored}
-        cancelLabel="Cancel"
-        draftRestored={draft.restored}
-        initialBody={replyBody}
-        inputId={`review-reply-${thread.id}`}
-        label="Reply"
-        maximumCharacters={maximumCommentBodyCharacters}
-        onBodyChange={(body) => {
-          setReplyBody(body);
-          draft.onBodyChange(body);
-        }}
-        onCancel={() => setExpanded(false)}
-        onDiscardDraft={() => {
-          setReplyBody("");
-          draft.onDiscard();
-        }}
-        onSubmit={async (body, idempotencyKey) => {
-          const saved = await session.createReply(thread, body, idempotencyKey);
-          if (saved) {
-            setReplyBody("");
-            draft.onPosted();
-            setExpanded(false);
-          }
-          return saved;
-        }}
-        submitLabel="Post reply"
-      />
-    </div>
-  );
-}
-
 type CommentView = "all" | "open" | "resolved" | "sent";
 
 export interface ReviewCommentsInspectorHandle {
@@ -910,6 +766,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
               <article
                 aria-current={session.selectedThreadId === thread.id ? "true" : undefined}
                 className="as-comment-card"
+                tabIndex={-1}
                 data-selected={session.selectedThreadId === thread.id}
                 ref={session.selectedThreadId === thread.id ? selectedCard : null}
               >
@@ -988,11 +845,9 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
                 <div className="as-comment-card__actions">
                 {view !== "sent" && canComment && thread.state === "open"
                     && session.artifactId !== null ? (
-                  <ReplyComposer
-                    artifactId={session.artifactId}
-                    principalId={principalId}
-                    session={session}
-                    thread={thread}
+                  <ReviewDraftComposer
+                    context={{artifactId: session.artifactId, principalId, threadId: thread.id, versionId: null}}
+                    submit={(body, key) => session.createReply(thread, body, key)}
                   />
                 ) : null}
                 {view === "sent" ? (
@@ -1052,81 +907,12 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
           session={session}
         />
       ) : canComment && versionId !== null && session.artifactId !== null ? (
-        <NewThreadComposer
-          artifactId={session.artifactId}
+        <ReviewDraftComposer
+          context={{artifactId: session.artifactId, principalId, threadId: null, versionId}}
           key={`${session.artifactId}-${versionId}`}
-          principalId={principalId}
-          session={session}
-          versionId={versionId}
+          submit={(body, key) => session.submit(body, null, null, key)}
         />
       ) : null}
     </div>
   );
 });
-
-function ReviewReply({
-  canDeleteAny,
-  canMutate,
-  onDelete,
-  onUpdate,
-  principalId,
-  reply,
-}: {
-  readonly canDeleteAny: boolean;
-  readonly canMutate: boolean;
-  readonly onDelete: (reply: CommentReply) => Promise<void>;
-  readonly onUpdate: (reply: CommentReply, body: string) => Promise<boolean>;
-  readonly principalId: string;
-  readonly reply: CommentReply;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const editorId = useId();
-  const ownReply = reply.author.principalId === principalId;
-  const remove = async (): Promise<void> => {
-    setDeleting(true);
-    await onDelete(reply);
-    setDeleting(false);
-  };
-  return (
-    <li>
-      <header>
-        <strong>{reply.author.displayName}</strong>
-        <time dateTime={reply.updatedAt}>{formatTimestamp(reply.updatedAt)}</time>
-      </header>
-      {editing ? (
-        <CommentComposer
-          cancelLabel="Cancel"
-          initialBody={reply.body}
-          inputId={editorId}
-          label="Edit reply"
-          maximumCharacters={maximumCommentBodyCharacters}
-          onCancel={() => setEditing(false)}
-          onSubmit={async (body) => {
-            const changed = await onUpdate(reply, body);
-            if (changed) setEditing(false);
-            return changed;
-          }}
-          submitLabel="Save reply"
-        />
-      ) : <p>{reply.body}</p>}
-      {!canMutate || editing || (!ownReply && !canDeleteAny) ? null : (
-        <div className="as-comment-reply__actions">
-          {ownReply ? (
-            <button className="as-button" onClick={() => setEditing(true)} type="button">
-              Edit
-            </button>
-          ) : null}
-          <button
-            className="as-button"
-            disabled={deleting}
-            onClick={() => void remove()}
-            type="button"
-          >
-            {deleting ? "Deleting…" : "Delete"}
-          </button>
-        </div>
-      )}
-    </li>
-  );
-}

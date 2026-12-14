@@ -7,9 +7,8 @@ import { Textarea } from "@/components/ui/textarea";
 /**
  * Bounded comment body editor.
  *
- * One mounted composer is one compose attempt: its idempotency key is minted
- * on the first submission and reused for every retry until the server accepts
- * the text, so a retried create can never duplicate a comment.
+ * A retry of the same text reuses the original key. Changing the text
+ * after a failure starts a new request, as required by the API.
  */
 export function CommentComposer({
   autoFocus = false,
@@ -33,7 +32,7 @@ export function CommentComposer({
   readonly inputId: string;
   readonly label: string;
   readonly maximumCharacters: number;
-  /** Draft wiring: hears every edit, including the clearing submit/discard. */
+  /** Only direct edits belong here. The draft store owns successful posts and discards. */
   readonly onBodyChange?: (body: string) => void;
   readonly onCancel: (() => void) | null;
   readonly onDiscardDraft?: () => void;
@@ -42,24 +41,28 @@ export function CommentComposer({
 }) {
   const [body, setBody] = useState(initialBody);
   const [pending, setPending] = useState(false);
-  const attemptKey = useRef<string | null>(null);
+  const attempt = useRef<{body: string; key: string} | null>(null);
   const trimmed = body.trim();
   const tooLong = trimmed.length > maximumCharacters;
 
   const submit = async () => {
     if (pending || trimmed === "" || tooLong) return;
-    attemptKey.current ??= crypto.randomUUID();
+    if (attempt.current?.body !== trimmed) {
+      attempt.current = {body: trimmed, key: crypto.randomUUID()};
+    }
     setPending(true);
-    const accepted = await onSubmit(trimmed, attemptKey.current);
-    setPending(false);
-    if (!accepted) return;
-    attemptKey.current = null;
-    setBody("");
-    onBodyChange?.("");
+    try {
+      if (await onSubmit(trimmed, attempt.current.key)) {
+        attempt.current = null;
+        setBody("");
+      }
+    } finally {
+      setPending(false);
+    }
   };
 
   const discardDraft = () => {
-    attemptKey.current = null;
+    attempt.current = null;
     setBody("");
     onDiscardDraft?.();
   };

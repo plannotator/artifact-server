@@ -120,7 +120,12 @@ test.describe("Artifact Server Review wave three", () => {
         .toHaveCount(0);
       const agentReply = conversation.locator(".as-comment-replies li")
         .filter({hasText: "Agent reply already in this conversation"});
-      await expect(agentReply.getByRole("button", {name: "Edit"})).toHaveCount(0);
+      const menu = fixture.page.getByRole("menu", {name: /Actions for reply by/u});
+      const actions = /Actions for reply by/u;
+      await agentReply.getByRole("button", {name: actions}).click();
+      await expect(menu.getByRole("menuitem", {name: "Edit reply"})).toHaveCount(0);
+      await expect(menu.getByRole("menuitem", {name: "Delete reply"})).toBeVisible();
+      await fixture.page.keyboard.press("Escape");
 
       await conversation.getByRole("button", {exact: true, name: "Reply"}).click();
       await conversation.getByRole("textbox", {exact: true, name: "Reply"})
@@ -134,12 +139,23 @@ test.describe("Artifact Server Review wave three", () => {
       await expect(conversation.getByText("2 replies", {exact: true})).toBeVisible();
       const humanReply = conversation.locator(".as-comment-replies li")
         .filter({hasText: "Human follow-up"});
-      await humanReply.getByRole("button", {name: "Edit"}).click();
+      await humanReply.getByRole("button", {name: actions}).click();
+      await menu.getByRole("menuitem", {name: "Edit reply"}).click();
       await humanReply.getByLabel("Edit reply").fill("Human follow-up, revised");
       await humanReply.getByRole("button", {name: "Save reply"}).click();
       await expect(conversation.getByText("Human follow-up, revised", {exact: true}))
         .toBeVisible();
-      await humanReply.getByRole("button", {name: "Delete"}).click();
+      const more = humanReply.getByRole("button", {name: actions});
+      await more.click();
+      await menu.getByRole("menuitem", {name: "Delete reply"}).click();
+      const deletion = fixture.page.getByRole("dialog", {name: "Delete your reply?"});
+      await expect(deletion).toContainText("Human follow-up, revised");
+      await expect(deletion.getByRole("button", {name: "Cancel"})).toBeFocused();
+      await fixture.page.keyboard.press("Escape");
+      await expect(more).toBeFocused();
+      await more.press("Enter");
+      await menu.getByRole("menuitem", {name: "Delete reply"}).click();
+      await deletion.getByRole("button", {name: "Delete reply"}).click();
       await expect(conversation.getByText("Human follow-up, revised", {exact: true}))
         .toHaveCount(0);
       await expect(conversation.getByText("Agent reply already in this conversation"))
