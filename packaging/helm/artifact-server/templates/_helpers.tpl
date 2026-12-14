@@ -154,10 +154,24 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 - key: {{ .Values.secret.keys.oidcClientSecret | quote }}
   path: oidc-client-secret
 {{- end }}
-{{- if .Values.secret.keys.oidcDirectoryClientSecret }}
+{{- end -}}
+
+{{/*
+The directory client can read every realm user, so only the directory sync
+CronJob receives its settings and secret; serving pods never do.
+*/}}
+{{- define "artifact-server.directorySyncSecretItems" -}}
 - key: {{ .Values.secret.keys.oidcDirectoryClientSecret | quote }}
   path: oidc-directory-client-secret
-{{- end }}
+{{- end -}}
+
+{{- define "artifact-server.directorySyncEnvironment" -}}
+- name: ARTIFACT_SERVER_OIDC_DIRECTORY_PROVIDER
+  value: {{ default "keycloak" .Values.identity.oidcDirectoryProvider | quote }}
+- name: ARTIFACT_SERVER_OIDC_DIRECTORY_CLIENT_ID
+  value: {{ .Values.identity.oidcDirectoryClientId | quote }}
+- name: ARTIFACT_SERVER_OIDC_DIRECTORY_CLIENT_SECRET_FILE
+  value: /run/secrets/artifact-server/oidc-directory-client-secret
 {{- end -}}
 
 {{/* Non-empty when the Keycloak directory sync CronJob should exist. */}}
@@ -250,14 +264,6 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if .Values.identity.oidcAdministratorGroups }}
 - name: ARTIFACT_SERVER_OIDC_ADMINISTRATOR_GROUPS
   value: {{ join "," .Values.identity.oidcAdministratorGroups | quote }}
-{{- end }}
-{{- if .Values.identity.oidcDirectoryClientId }}
-- name: ARTIFACT_SERVER_OIDC_DIRECTORY_PROVIDER
-  value: {{ default "keycloak" .Values.identity.oidcDirectoryProvider | quote }}
-- name: ARTIFACT_SERVER_OIDC_DIRECTORY_CLIENT_ID
-  value: {{ .Values.identity.oidcDirectoryClientId | quote }}
-- name: ARTIFACT_SERVER_OIDC_DIRECTORY_CLIENT_SECRET_FILE
-  value: /run/secrets/artifact-server/oidc-directory-client-secret
 {{- end }}
 {{- end }}
 {{- if .Values.identity.workosClientId }}

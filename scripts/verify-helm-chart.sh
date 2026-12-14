@@ -60,6 +60,17 @@ if [[ "$artifactserver_directory_sync" != *"name: artifact-server-sync-directory
   echo "Helm did not render the directory sync CronJob." >&2
   exit 1
 fi
+# The directory client can read every realm user: only the sync CronJob gets it.
+artifactserver_serving_pods=$(awk '
+  /^---$/ { keep = 0 }
+  /^# Source: / { keep = ($3 !~ /directory-sync-cronjob\.yaml$/) }
+  keep { print }
+' <<<"$artifactserver_directory_sync")
+if [[ "$artifactserver_serving_pods" == *"oidc-directory-client-secret"* ||
+  "$artifactserver_serving_pods" == *"ARTIFACT_SERVER_OIDC_DIRECTORY_"* ]]; then
+  echo "Helm gave the directory client secret or settings to a pod other than the sync CronJob." >&2
+  exit 1
+fi
 if [[ "$(helm template artifact-server "$artifactserver_chart" --kube-version 1.36.0 \
   "${artifactserver_values[@]}")" == *"sync-directory"* ]]; then
   echo "Helm rendered a directory sync CronJob without a directory client." >&2

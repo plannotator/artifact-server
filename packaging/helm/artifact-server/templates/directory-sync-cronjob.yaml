@@ -44,6 +44,7 @@ spec:
                 - external-storage
               env:
                 {{- include "artifact-server.runtimeEnvironment" . | nindent 16 }}
+                {{- include "artifact-server.directorySyncEnvironment" . | nindent 16 }}
               resources:
                 {{- toYaml .Values.resources | nindent 16 }}
               securityContext:
@@ -61,6 +62,7 @@ spec:
                 defaultMode: 288
                 items:
                   {{- include "artifact-server.secretItems" . | nindent 18 }}
+                  {{- include "artifact-server.directorySyncSecretItems" . | nindent 18 }}
             - name: temporary
               emptyDir:
                 medium: Memory
