@@ -95,6 +95,7 @@ required_source_sections:
   deployment: [DEP-001, DEP-002, DEP-003, DEP-004]
   safety: [SEC-001, SEC-002, SEC-003, SEC-004]
   scope: [SCP-001, SCP-002, SCP-003]
+  markdown-preview: [MDV-001, MDV-002, MDV-003, MDV-004]
   implementation: [REL-001, REL-002, REL-003, REL-004]
   decisions: [GATE-001, GATE-002, GATE-003]
 
@@ -4325,12 +4326,12 @@ requirements:
 
   - id: SCP-002
     kind: exclusion
-    behavior: The first release has no custom PDF or office viewer, media conversion, adaptive streaming, thumbnailing, transcription, ZIP browsing, server-side Markdown conversion, standalone source-code editing interface, or binary-media comparison engine. On-demand browser Markdown rendering is supported.
+    behavior: The first release has no custom PDF or office viewer, media conversion, adaptive streaming, thumbnailing, transcription, ZIP browsing, server-side document or Markdown conversion, standalone source-file highlighting, or binary-media comparison engine. Review renders declared Markdown in the browser (MDV-001).
     owner: product-core
     source: {file: artifact-server-product-spec.html, anchor: scope}
     acceptance:
       behavior: {id: SCP-002-B, description: "Open browser-supported media directly and download unsupported files using only generic content delivery."}
-      failure: {id: SCP-002-F, description: "Uploading a document, archive, image, audio, or video file cannot enqueue server-side conversion, extraction, analysis, rendering, or preview work; browser Markdown rendering happens only when opened in Review."}
+      failure: {id: SCP-002-F, description: "Uploading a document, Markdown file, archive, image, audio, or video file cannot enqueue server-side conversion, extraction, analysis, rendering, or preview work; Markdown renders only in the browser when opened in Review."}
     deployments: *all
     status: specified
     depends_on: [PRD-002, CNT-001]
@@ -5020,42 +5021,76 @@ requirements:
 
   - id: MDV-001
     kind: behavior
-    behavior: Declared Markdown files have exact-version formatted Preview and original Source views.
+    behavior: A declared text/markdown entry opens in Review with a formatted Preview and its exact original Source, chosen by the declared media type alone, while download returns the original bytes.
     owner: web-application
-    source: {file: markdown-preview-spec.md, anchor: conformance-requirements}
+    source: {file: artifact-server-product-spec.html, anchor: markdown-preview}
     acceptance:
-      behavior: {id: MDV-001-B, description: "Open a text/markdown entry and observe GFM headings, tables and task lists, toggle original source, and download unchanged version bytes."}
-      failure: {id: MDV-001-F, description: "Raw HTML and unsafe URLs cannot execute, oversized input settles explicitly, and unknown MIME files are not sniffed into Markdown."}
+      behavior: {id: MDV-001-B, description: "Open a text/markdown entry and observe GFM headings with unique anchors, tables, and task lists; switch to Source by keyboard and read the exact decoded text; download unchanged version bytes; keep the selected view across a theme switch; follow an in-document fragment link; and move between immutable versions."}
+      failure: {id: MDV-001-F, description: "A Markdown-named file declared with another media type is not sniffed into a preview; a file over 1 MiB reaches an explicit fallback with download and no retry; and a refused preview lease leaves the original Source readable until Retry renders the document."}
     deployments: *all
-    status: implementing
-    proof_gap: Native Markdown tests are being qualified locally; hosted deployment and full iteration evidence remain incomplete.
-    depends_on: [PRV-004, PRV-005]
-    evidence: []
+    status: behavior_verified
+    proof_gap: Local Chromium production-build evidence proves the views, routing, size fallback, and lease recovery. Firefox, WebKit, and team-deployment evidence remain unrecorded.
+    depends_on: [PRV-004, CMT-014]
+    evidence:
+      - deployment: local
+        tests: [MDV-001-B, MDV-001-F]
+        result: pass
+        run: project/evidence/markdown-preview-browser.json
+        recorded_at: "2026-12-14T01:33:25.000Z"
 
   - id: MDV-002
-    kind: behavior
-    behavior: Markdown fenced code is highlighted and Mermaid diagrams render on demand with bounded strict configuration.
+    kind: security
+    behavior: Markdown Preview highlights recognised code fences and renders Mermaid diagrams for both Review themes, while authored HTML, unsafe links, external images, diagram configuration, and diagram resource loads stay inert and the document runs only in the opaque-origin review frame.
     owner: web-application
-    source: {file: markdown-preview-spec.md, anchor: conformance-requirements}
+    source: {file: artifact-server-product-spec.html, anchor: markdown-preview}
     acceptance:
-      behavior: {id: MDV-002-B, description: "Render recognized code fences and a Mermaid diagram while retaining source content."}
-      failure: {id: MDV-002-F, description: "Invalid diagrams show readable fallback; hostile directives cannot relax security, inject active SVG or execute document scripts."}
+      behavior: {id: MDV-002-B, description: "Render a recognised code fence with theme-aware highlighting and a Mermaid diagram that follows a light and dark theme switch, while a malformed diagram and an unknown language stay readable as literal source."}
+      failure: {id: MDV-002-F, description: "Raw script, event-handler, javascript: link, external image, and traversal image input produce no active or loading content; a Mermaid init directive and click action fall back to source; a Mermaid image node is blocked by CSP before any HTTP request; and a later safe diagram still renders."}
     deployments: *all
-    status: implementing
-    proof_gap: Native Markdown tests are being qualified locally; hosted deployment and full iteration evidence remain incomplete.
-    depends_on: [PRV-004, PRV-005]
-    evidence: []
+    status: behavior_verified
+    proof_gap: Local Chromium production-build evidence proves highlighting, both diagram themes, sanitization, and network denial for the diagram frame. Firefox, WebKit, and team-deployment evidence remain unrecorded.
+    depends_on: [MDV-001, CMT-014]
+    evidence:
+      - deployment: local
+        tests: [MDV-002-B, MDV-002-F]
+        result: pass
+        run: project/evidence/markdown-preview-browser.json
+        recorded_at: "2026-12-14T01:33:25.000Z"
 
   - id: MDV-003
     kind: behavior
-    behavior: Markdown resources and review comments belong to the selected immutable file and version.
+    behavior: A Markdown document's images, file links, and review comments belong to its own file and immutable version; web links open in a new tab from Review.
     owner: web-application
-    source: {file: markdown-preview-spec.md, anchor: conformance-requirements}
+    source: {file: artifact-server-product-spec.html, anchor: markdown-preview}
     acceptance:
-      behavior: {id: MDV-003-B, description: "Resolve bundled relative assets within the version manifest and retain anchored comments on the rendered document."}
-      failure: {id: MDV-003-F, description: "Escaping or absent resource paths stay inert and abandoned renders cannot replace the current selection."}
+      behavior: {id: MDV-003-B, description: "Load nested bundled images including encoded names, keep an anchored comment on the rendered document through a theme switch and reload, open a web link in a new tab without an opener, select another Markdown file of the same version from a link, and see no comment on a later version; in full screen at 375 px the views stay reachable and Source pauses annotation."}
+      failure: {id: MDV-003-F, description: "A delayed source response for a previous version cannot replace the newly selected version, and links or images to files absent from the version stay inert text."}
     deployments: *all
-    status: implementing
-    proof_gap: Native Markdown tests are being qualified locally; hosted deployment and full iteration evidence remain incomplete.
-    depends_on: [PRV-004, PRV-005]
-    evidence: []
+    status: behavior_verified
+    proof_gap: Local Chromium production-build evidence proves version-scoped resources, links, and comments. Firefox, WebKit, and team-deployment evidence remain unrecorded.
+    depends_on: [MDV-001, PRV-004]
+    evidence:
+      - deployment: local
+        tests: [MDV-003-B, MDV-003-F]
+        result: pass
+        run: project/evidence/markdown-preview-browser.json
+        recorded_at: "2026-12-14T01:33:25.000Z"
+
+  - id: MDV-004
+    kind: constraint
+    behavior: Markdown support stays out of every other preview's loading cost, and a large document renders once and switches view and theme without re-rendering.
+    owner: web-application
+    source: {file: artifact-server-product-spec.html, anchor: markdown-preview}
+    acceptance:
+      behavior: {id: MDV-004-B, description: "Opening an HTML artifact requests no Markdown, highlighter, or diagram code; a prose-only Markdown document requests the renderer but no grammar, theme, or diagram code; and a flowchart document loads the isolated diagram renderer without unrelated diagram types."}
+      failure: {id: MDV-004-F, description: "A 1 MiB document with highlighted code renders within a generous bound, its exact Source opens, and switching Preview, Source, and theme keeps the same rendered document instead of rendering it again."}
+    deployments: *all
+    status: behavior_verified
+    proof_gap: Local Chromium production-build evidence proves code splitting and render-once behavior; decision 0036 records the measured bundle and timing baseline. Controlled repeated baselines and team-deployment evidence remain unrecorded.
+    depends_on: [MDV-001]
+    evidence:
+      - deployment: local
+        tests: [MDV-004-B, MDV-004-F]
+        result: pass
+        run: project/evidence/markdown-preview-browser.json
+        recorded_at: "2026-12-14T01:33:25.000Z"
