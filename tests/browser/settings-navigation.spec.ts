@@ -149,8 +149,8 @@ test("ADM-006-F: a team member cannot inherit an administrator’s navigation or
     await dialog.getByLabel("Display name").fill("Visitor");
     await dialog.getByLabel("Email").fill(email);
     await dialog.getByRole("button", {name: "Admit member"}).click();
-    await expect(page.getByRole("row", {includeHidden: true}).filter({hasText: email})).toHaveCount(1);
-    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("row").filter({hasText: email})).toHaveCount(1);
     await logout.click();
     await expect(login).toBeVisible();
     provider.claims.email = email;
