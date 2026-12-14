@@ -1126,14 +1126,19 @@ export function createHttpApp(
   });
 
   app.get("/api/v1/members", async (context) => {
-    const members = await runHttpApplicationEffect(
+    const listed = await runHttpApplicationEffect(
       context,
       dependencies,
       InstallationAccessService.use((access) =>
-        access.listMembers(context.get("principal"))
+        access.listMembers(context.get("principal")).pipe(
+          Effect.map((members) => ({
+            members,
+            membershipSource: access.membershipSource,
+          })),
+        )
       ),
     );
-    return context.json({members});
+    return context.json(listed);
   });
 
   app.post("/api/v1/members", boundedJsonBody, async (context) => {
@@ -4290,6 +4295,9 @@ function reviewFrameContentSecurityPolicy(contentDomain: string): string {
   ].join("; ");
 }
 
+/** The only web assets readable across origins: the isolated diagram renderer. */
+const markdownDiagramAssetPrefix = "/assets/markdown-diagram/";
+
 type WebAssetKind =
   | "application-shell"
   | "public-file"
@@ -4316,6 +4324,11 @@ async function serveWebAsset(
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
   });
+  if (kind === "static-asset" && assetPath.startsWith(markdownDiagramAssetPrefix)) {
+    // Review renders Mermaid in an opaque, credential-less frame that loads
+    // this public renderer as ES modules, which browsers fetch with CORS.
+    headers.set("Access-Control-Allow-Origin", "*");
+  }
   copyAssetHeader(asset.headers, headers, "ETag");
   const assetEtag = headers.get("ETag");
   if (

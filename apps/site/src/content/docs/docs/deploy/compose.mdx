@@ -102,6 +102,8 @@ Use `ARTIFACT_SERVER_OIDC_CLIENT_SECRET_FILE` for a mounted secret file. Add a p
 
 To admit people automatically on their first sign-in, set `ARTIFACT_SERVER_OIDC_AUTO_ADMIT=true`. To accept only some email domains, set `ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS`. [Read the admission rules →](/docs/members-and-api-keys/#admit-members-automatically-with-oidc)
 
+To let the provider's groups decide membership and roles, see [Identity provider groups](/docs/identity-provider-groups/). Do not combine group roles with `ARTIFACT_SERVER_OIDC_AUTO_ADMIT=true` or `ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS`: the server refuses to start.
+
 ### WorkOS
 
 Set the exact AuthKit issuer and client ID:

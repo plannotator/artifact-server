@@ -39,6 +39,8 @@ export interface ExternalIdentity {
    * an absent `email_verified` claim as verified (decision 0020).
    */
   readonly emailVerified: boolean;
+  /** Issuer group names, or null when the provider did not report any. */
+  readonly groups: readonly string[] | null;
   /**
    * The provider positively asserted the address: an OIDC `email_verified`
    * claim that is exactly boolean `true`, or the provider's own verified flag.

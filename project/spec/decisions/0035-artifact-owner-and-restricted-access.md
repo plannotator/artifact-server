@@ -71,7 +71,11 @@ the gate today:
 - MCP: every artifact, version, diff, comment, Git history, and linked-source
   tool, and the dispatch mailbox, which assembles bundles through the same
   services as the agent's principal.
-- The web interface and the CLI, which use the HTTP API.
+- The web interface and the CLI, which use the HTTP API. Review's Markdown
+  preview (decision 0036) reads each file through the version file route or a
+  Review lease, and its link relay only selects another file of the same
+  version, which is read the same way. The diagram renderer it loads is a
+  static application asset that carries no artifact data.
 
 The Kanban board in the local workspace specification is not implemented yet.
 When it is, its cards must read artifacts through the same gate.

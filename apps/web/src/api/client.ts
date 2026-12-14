@@ -1312,9 +1312,12 @@ export const api = {
     { headers: mutationHeaders(), method: "POST" },
   ).then(({ dispatch }) => dispatch),
   members: () => request(
-    z.object({ members: z.array(memberSchema) }),
+    z.object({
+      members: z.array(memberSchema),
+      membershipSource: z.enum(["administrators", "issuer-groups"]),
+    }),
     "/api/v1/members",
-  ).then(({ members }) => members),
+  ),
   admitMember: (
     displayName: string,
     email: string,
