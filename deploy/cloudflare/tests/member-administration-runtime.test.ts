@@ -34,6 +34,19 @@ const issuedKeySchema = z.object({
   token: z.string().startsWith("as_key_"),
 });
 const apiKeyListSchema = z.object({apiKeys: z.array(apiKeySchema)});
+const uploadPlanSchema = z.object({
+  commitUrl: z.url(),
+  files: z.array(z.object({uploadUrl: z.url()})).length(1),
+});
+const artifactEnvelopeSchema = z.object({
+  artifact: z.object({
+    accessSetting: z.string(),
+    currentVersionId: z.string(),
+    id: z.string(),
+    ownerPrincipalId: z.string().nullable(),
+  }).loose(),
+}).loose();
+const failureSchema = z.object({error: z.object({code: z.string()}).loose()});
 
 interface SeededMember {
   readonly csrf: string;
@@ -235,6 +248,127 @@ describe("Cloudflare D1 member administration", () => {
       ].toSorted());
   });
 });
+
+describe("Cloudflare D1 restricted artifacts", () => {
+  it("hides a restricted artifact from members and lets an administrator hand it to one", async () => {
+    const published = await publishArtifact("cloudflare-restricted-handover-0001");
+    const restricted = await artifactMutation(
+      firstAdministrator,
+      `/api/v1/artifacts/${published.id}/access`,
+      {accessSetting: "restricted", expectedCurrentVersionId: published.currentVersionId},
+      "PATCH",
+    );
+    expect(restricted.status).toBe(200);
+    expect((await readArtifact(plainMember, published.id)).status).toBe(404);
+    const kept = await readArtifact(firstAdministrator, published.id);
+    expect(kept.status).toBe(200);
+    expect(artifactEnvelopeSchema.parse(await kept.json()).artifact.accessSetting)
+      .toBe("restricted");
+
+    const refused = await artifactMutation(
+      firstAdministrator,
+      `/api/v1/artifacts/${published.id}/owner`,
+      {expectedCurrentVersionId: published.currentVersionId, ownerPrincipalId: "member_cf_missing"},
+      "PUT",
+    );
+    expect(refused.status).toBe(404);
+    expect(failureSchema.parse(await refused.json()).error.code).toBe("IDENTITY_NOT_FOUND");
+    const outsider = await artifactMutation(
+      plainMember,
+      `/api/v1/artifacts/${published.id}/owner`,
+      {expectedCurrentVersionId: published.currentVersionId, ownerPrincipalId: plainMember.id},
+      "PUT",
+    );
+    expect(outsider.status).toBe(404);
+
+    const handedOver = await artifactMutation(
+      firstAdministrator,
+      `/api/v1/artifacts/${published.id}/owner`,
+      {expectedCurrentVersionId: published.currentVersionId, ownerPrincipalId: plainMember.id},
+      "PUT",
+    );
+    expect(handedOver.status).toBe(200);
+    const owned = await readArtifact(plainMember, published.id);
+    expect(owned.status).toBe(200);
+    expect(artifactEnvelopeSchema.parse(await owned.json()).artifact).toMatchObject({
+      accessSetting: "restricted",
+      ownerPrincipalId: plainMember.id,
+    });
+    expect((await readArtifact(secondAdministrator, published.id)).status).toBe(200);
+  }, 60_000);
+});
+
+function readArtifact(member: SeededMember, artifactId: string) {
+  return worker.fetch(`${origin}/api/v1/artifacts/${artifactId}`, {
+    headers: {Cookie: sessionCookie(member)},
+  });
+}
+
+function artifactMutation(
+  member: SeededMember,
+  path: string,
+  body: Readonly<Record<string, string>>,
+  method: "PATCH" | "PUT",
+) {
+  return worker.fetch(`${origin}${path}`, {
+    body: JSON.stringify(body),
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: sessionCookie(member),
+      "Idempotency-Key": randomUUID(),
+      Origin: origin,
+      "Sec-Fetch-Mode": "cors",
+      "Sec-Fetch-Site": "same-origin",
+      "X-CSRF-Token": member.csrf,
+    },
+    method,
+  });
+}
+
+async function publishArtifact(
+  idempotencyKey: string,
+): Promise<{readonly currentVersionId: string; readonly id: string}> {
+  const bytes = new TextEncoder().encode("<h1>Handover</h1>");
+  const bearer = {Authorization: `Bearer ${apiToken}`};
+  const createUpload = await worker.fetch(`${origin}/api/v1/uploads`, {
+    body: JSON.stringify({
+      entryPath: "index.html",
+      files: [{
+        mediaType: "text/html; charset=utf-8",
+        path: "index.html",
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        size: bytes.byteLength,
+      }],
+    }),
+    headers: {...bearer, "Content-Type": "application/json"},
+    method: "POST",
+  });
+  expect(createUpload.status).toBe(201);
+  const plan = uploadPlanSchema.parse(await createUpload.json());
+  const file = plan.files[0];
+  if (file === undefined) throw new Error("The upload plan is empty.");
+  expect((await worker.fetch(file.uploadUrl, {
+    body: bytes,
+    headers: bearer,
+    method: "PUT",
+  })).status).toBe(200);
+  const committed = await worker.fetch(plan.commitUrl, {
+    body: JSON.stringify({target: {
+      accessSetting: "account_required",
+      kind: "new_artifact",
+      name: "Handover",
+      tags: [],
+    }}),
+    headers: {
+      ...bearer,
+      "Content-Type": "application/json",
+      "Idempotency-Key": idempotencyKey,
+    },
+    method: "POST",
+  });
+  expect(committed.status).toBe(201);
+  return artifactEnvelopeSchema.parse(await committed.json()).artifact;
+}
 
 function seededMember(id: string): SeededMember {
   return {

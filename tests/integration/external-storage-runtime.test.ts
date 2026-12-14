@@ -2158,6 +2158,39 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
       expect(await listedFor({kind: "all"})).toEqual(["Kept page", "Shared page"]);
       expect((await repository.findArtifact(projectId, shared.body.artifact.id))
         ?.accessSetting).toBe("public_link");
+
+      // An administrator hands the restricted page to another member.
+      const transferred = await repository.transferOwnership({
+        artifactId: kept.body.artifact.id,
+        authorizedByPrincipalId: null,
+        createdAt: new Date().toISOString(),
+        expectedCurrentVersionId: kept.body.version.id,
+        idempotencyKey: `owner-transfer-${randomUUID()}`,
+        inputDigest: "owner-transfer",
+        ownerPrincipalId: "member_new_owner",
+        principalId: "member_administrator",
+        projectId,
+      });
+      expect(transferred.artifact).toMatchObject({
+        accessSetting: "restricted",
+        ownerPrincipalId: "member_new_owner",
+      });
+      expect(await listedFor({kind: "owned", principalId: "member_new_owner"}))
+        .toEqual(["Kept page", "Shared page"]);
+      expect(await listedFor({kind: "owned", principalId: owner}))
+        .toEqual(["Shared page"]);
+
+      // A restricted artifact is left out of the Git history estimate, and
+      // the claim step's sweep for restricted mirror jobs runs cleanly.
+      expect((await repository.estimateProjectGitHistory(projectId, {
+        fileCopyBytes: 1_000_000,
+        versionCopyBytes: 1_000_000,
+      })).repositories).toBe(1);
+      const now = new Date();
+      expect(await repository.claimGitHistoryJob(
+        now.toISOString(),
+        new Date(now.getTime() + 45_000).toISOString(),
+      )).toBeNull();
     } finally {
       await database.close();
       await server.stop();
