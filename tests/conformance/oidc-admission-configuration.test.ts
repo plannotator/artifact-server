@@ -133,6 +133,8 @@ describe("OIDC automatic-admission configuration", () => {
     expect((await completeCallback(server)).status).toBe(303);
     provider.claims.email = "new-member@example.test";
     provider.claims.subject = "new-member";
+    expect((await completeCallback(server)).status).toBe(403);
+    provider.claims.emailVerified = true;
     expect((await completeCallback(server)).status).toBe(303);
   });
 });

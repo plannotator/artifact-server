@@ -34,12 +34,26 @@ export interface InstallationMember {
 export interface ExternalIdentity {
   readonly displayName: string;
   readonly email: string;
+  /**
+   * The provider did not refute the address. Generic OIDC browser login treats
+   * an absent `email_verified` claim as verified (decision 0020).
+   */
   readonly emailVerified: boolean;
+  /**
+   * The provider positively asserted the address: an OIDC `email_verified`
+   * claim that is exactly boolean `true`, or the provider's own verified flag.
+   * Automatic admission requires it (decision 0033); an absent claim, `false`,
+   * or any non-boolean value never counts.
+   */
+  readonly emailVerifiedAsserted: boolean;
   readonly provider: string;
   readonly subject: string;
 }
 
-/** Optional automatic admission for one interactive identity provider. */
+/**
+ * Opt-in automatic admission for one interactive identity provider. Admission
+ * grants only the member role, and an empty domain list means any domain.
+ */
 export interface ExternalIdentityAdmissionPolicy {
   readonly allowedEmailDomains: readonly string[];
   readonly provider: string;

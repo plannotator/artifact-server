@@ -28,6 +28,8 @@ const sessionSchema = z.object({
 });
 const memberSchema = z.object({member: z.object({id: z.string()})});
 const countSchema = z.object({total: z.number()});
+const statusSchema = z.object({status: z.string()});
+const errorSchema = z.object({error: z.object({code: z.string()})});
 
 interface ApplicationCookies {
   readonly csrf: string;
@@ -94,7 +96,7 @@ describe("OIDC automatic browser admission", () => {
     return sessionSchema.parse(await session.json()).principal;
   }
 
-  test("AUTH-037-F: an unadmitted OIDC user remains denied by default", async () => {
+  test("AUTH-037: an unadmitted OIDC user remains denied by default", async () => {
     const running = await startServer(null);
     await bootstrap(running);
     provider.claims.email = "member@ackstorm.com";
@@ -162,6 +164,7 @@ describe("OIDC automatic browser admission", () => {
     expect(denied.headers.getSetCookie()).toEqual([]);
     expect(rowCount(installation, "installation_members")).toBe(3);
     expect(rowCount(installation, "application_sessions")).toBe(sessionCount);
+    expect(memberStatus(installation, member.id)).toBe("inactive");
     const revoked = await fetch(`${running.baseUrl}/api/v1/session`, {
       headers: {Cookie: applicationCookies(admitted).header},
     });
@@ -187,16 +190,28 @@ describe("OIDC automatic browser admission", () => {
     expect(rowCount(installation, "external_identities")).toBe(2);
   });
 
-  test("AUTH-037: enabled admission still refuses an explicitly unverified email", async () => {
-    const running = await startServer();
+  test.each([
+    {case: "an absent email_verified claim", email: "member@ackstorm.com", emailVerified: null, status: 403, code: "IDENTITY_ADMISSION_DENIED"},
+    {case: "email_verified false", email: "member@ackstorm.com", emailVerified: false, status: 403, code: "IDENTITY_ADMISSION_DENIED"},
+    {case: "the string \"true\"", email: "member@ackstorm.com", emailVerified: "true", status: 502, code: "IDENTITY_PROVIDER_FAILURE"},
+    {case: "an unlisted domain", email: "member@gmail.com", emailVerified: true, status: 403, code: "IDENTITY_ADMISSION_DENIED"},
+    {case: "a subdomain of a listed domain", email: "member@sub.ackstorm.com", emailVerified: true, status: 403, code: "IDENTITY_ADMISSION_DENIED"},
+    {case: "a listed domain as a prefix", email: "member@ackstorm.com.attacker.test", emailVerified: true, status: 403, code: "IDENTITY_ADMISSION_DENIED"},
+    {case: "a listed domain as a suffix", email: "member@evil-ackstorm.com", emailVerified: true, status: 403, code: "IDENTITY_ADMISSION_DENIED"},
+    {case: "a quoted local part naming a listed domain", email: "\"member@ackstorm.com\"@attacker.test", emailVerified: true, status: 403, code: "IDENTITY_ADMISSION_DENIED"},
+  ])("AUTH-037-F: enabled admission refuses $case without a member or session", async ({code, email, emailVerified, status}) => {
+    const running = await startServer(["ackstorm.com"]);
     await bootstrap(running);
-    provider.claims.email = "member@ackstorm.com";
-    provider.claims.subject = "member-subject";
-    provider.claims.emailVerified = false;
+    provider.claims.email = email;
+    provider.claims.subject = "unverified-or-unlisted-subject";
+    provider.claims.emailVerified = emailVerified;
     const denied = await login(running);
-    expect(denied.status).toBe(403);
+    expect(denied.status).toBe(status);
+    expect(errorSchema.parse(await denied.json()).error.code).toBe(code);
     expect(denied.headers.getSetCookie()).toEqual([]);
     expect(rowCount(installation, "installation_members")).toBe(1);
+    expect(rowCount(installation, "external_identities")).toBe(1);
+    expect(rowCount(installation, "application_sessions")).toBe(1);
   });
 
   test("AUTH-037: a policy for another issuer cannot admit a verified user", async () => {
@@ -248,20 +263,6 @@ describe("OIDC automatic browser admission", () => {
     expect(rowCount(installation, "installation_members")).toBe(2);
   });
 
-  test.each(["member@gmail.com", "member@sub.ackstorm.com", "member@ackstorm.com.attacker.test"])(
-    "AUTH-037: domain allowlisting refuses %s", async (email) => {
-      const running = await startServer(["ackstorm.com"]);
-      await bootstrap(running);
-      provider.claims.email = email;
-      provider.claims.subject = "domain-member-subject";
-      const denied = await login(running);
-      expect(denied.status).toBe(403);
-      expect(denied.headers.getSetCookie()).toEqual([]);
-      expect(rowCount(installation, "installation_members")).toBe(1);
-      expect(rowCount(installation, "application_sessions")).toBe(1);
-    },
-  );
-
   test("AUTH-037: the domain allowlist preserves explicit admission outside its domains", async () => {
     const running = await startServer(["ackstorm.com"]);
     const cookies = await bootstrap(running);
@@ -303,6 +304,17 @@ function rowCount(installation: TestInstallation, table: string): number {
   const database = new DatabaseSync(path.join(installation.dataDirectory, "artifact-server.db"), {readOnly: true});
   try {
     return countSchema.parse(database.prepare(`SELECT COUNT(*) AS total FROM ${table}`).get()).total;
+  } finally {
+    database.close();
+  }
+}
+
+function memberStatus(installation: TestInstallation, memberId: string): string {
+  const database = new DatabaseSync(path.join(installation.dataDirectory, "artifact-server.db"), {readOnly: true});
+  try {
+    return statusSchema.parse(
+      database.prepare("SELECT status FROM installation_members WHERE id = ?").get(memberId),
+    ).status;
   } finally {
     database.close();
   }

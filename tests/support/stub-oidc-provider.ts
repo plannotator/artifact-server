@@ -66,7 +66,8 @@ export interface StubTokenRequest {
 export interface StubOidcClaims {
   audience: string | null;
   email: string | null;
-  emailVerified: boolean | null;
+  /** A string reproduces issuers that send `"true"` instead of a boolean. */
+  emailVerified: boolean | string | null;
   expiresInSeconds: number;
   familyName: string | null;
   givenName: string | null;

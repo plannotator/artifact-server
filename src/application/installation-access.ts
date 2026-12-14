@@ -544,11 +544,9 @@ function makeInstallationAccessService(
         dependencies.bootstrapAdministratorEmail,
       );
       const bootstrap = !hasMembers && email === bootstrapAdministratorEmail;
-      if (!bootstrap && (
-        policy === null || !hasMembers ||
-        (policy.allowedEmailDomains.length > 0 &&
-          !policy.allowedEmailDomains.includes(email.slice(email.lastIndexOf("@") + 1)))
-      )) {
+      const automatic = hasMembers && policy !== null &&
+        admitsAutomatically(policy, identity, email);
+      if (!bootstrap && !automatic) {
         return yield* Effect.fail(new IdentityAdmissionDenied({
           message: "This person has not been admitted to the Artifact Server.",
         }));
@@ -1029,6 +1027,23 @@ function invalidApiKey(): Effect.Effect<never, AuthenticationRequired> {
   return Effect.fail(new AuthenticationRequired({
     message: "A valid Artifact Server API key is required.",
   }));
+}
+
+/**
+ * Decide whether an opt-in policy admits an unknown browser identity. The
+ * provider must have asserted the email verified, and a nonempty domain list
+ * must contain the exact domain after the last `@`. The caller admits only
+ * with the member role.
+ */
+function admitsAutomatically(
+  policy: ExternalIdentityAdmissionPolicy,
+  identity: ExternalIdentity,
+  normalizedEmail: string,
+): boolean {
+  if (!identity.emailVerifiedAsserted) return false;
+  if (policy.allowedEmailDomains.length === 0) return true;
+  const domain = normalizedEmail.slice(normalizedEmail.lastIndexOf("@") + 1);
+  return policy.allowedEmailDomains.includes(domain);
 }
 
 const normalizeEmail = Effect.fn("InstallationAccessService.normalizeEmail")(
