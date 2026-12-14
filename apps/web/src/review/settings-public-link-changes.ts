@@ -1,5 +1,6 @@
 import {
   api,
+  ApiError,
   type MakePublicLinkPrivateItem,
   type PublicLinkItem,
   type PublicLinkMutationResult,
@@ -35,7 +36,13 @@ export function prepareChange(item: PublicLinkItem): LinkChange {
 export async function prepareRetry(failure: LinkFailure): Promise<LinkChange | null> {
   const {command, item, result} = failure;
   if (result.retry === "same_command") return {command, item};
-  const details = await api.artifact(item.project.id, item.artifact.id);
+  let details;
+  try {
+    details = await api.artifact(item.project.id, item.artifact.id);
+  } catch (caught) {
+    if (caught instanceof ApiError && [404, 410].includes(caught.status)) return null;
+    throw caught;
+  }
   if (details.artifact.accessSetting !== "public_link") return null;
   const updated = {...item, artifact: details.artifact, currentVersion: details.current.version};
   const change = prepareChange(updated);

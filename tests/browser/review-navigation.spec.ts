@@ -89,6 +89,44 @@ test("CMT-015-B CMT-015-F: shortcut preferences persist, fields keep their keys 
   }
 });
 
+test("CMT-015-F: Review stays usable when the browser denies access to site preferences", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page} = fixture;
+  try {
+    const {body} = await publishNew(fixture.server, fixture.installation, {
+      accessSetting: "account_required", content: pageHtml, idempotencyKey: "review-preferences-denied",
+    });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.addInitScript(() => {
+      if (window !== window.top) return;
+      Object.defineProperty(window, "localStorage", {
+        get() { throw new DOMException("Site data unavailable", "SecurityError"); },
+      });
+    });
+    await page.goto(regular(body.links.review));
+    await expect(documentIn(page).getByText("North shore")).toBeVisible();
+    const separator = page.getByRole("separator", {name: "Artifact catalog width"});
+    const original = await separator.getAttribute("aria-valuenow");
+    if (original === null) throw new Error("Missing catalog width.");
+    await separator.press("ArrowRight");
+    await expect(separator).not.toHaveAttribute("aria-valuenow", original);
+    await separator.press("Shift+Enter");
+    await expect(separator).toHaveAttribute("aria-valuenow", original);
+    await page.getByRole("button", {name: "Use light theme"}).click();
+    await expect(page.getByRole("button", {name: "Use dark theme"})).toBeVisible();
+    await page.getByRole("button", {name: "Keyboard shortcuts"}).click();
+    await page.getByRole("checkbox", {name: "Enable single-key shortcuts"}).uncheck();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.keyboard.press("c");
+    await expect(page.getByRole("button", {name: "Add a comment"})).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    await stopBrowserFixture(fixture);
+  }
+});
+
 test("CMT-015-B CMT-015-F: touch and keyboard reach every tablet control, dismiss the top layer and leave the document intact", async ({browser}) => {
   const fixture = await startBrowserFixture(browser, {hasTouch: true});
   const {page} = fixture;

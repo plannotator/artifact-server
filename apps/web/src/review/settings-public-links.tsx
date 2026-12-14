@@ -291,10 +291,11 @@ export function PublicLinksScreen() {
         <PublicLinkDialog
           changes={confirmation.changes}
           key={confirmation.changes[0]?.command.idempotencyKey}
-          onClose={() => setConfirmation(null)}
+          onClose={() => setConfirmation((pending) => pending === confirmation ? null : pending)}
           onResult={({succeeded, failed, warning}) => {
             const attempted = new Set(confirmation.changes.map(({item}) => linkKey(item)));
             removeItems(succeeded);
+            setSelected((previous) => new Set([...previous].filter((key) => !attempted.has(key))));
             setError(null);
             setFailures([...failures.filter(({item}) => !attempted.has(linkKey(item))), ...failed]);
             setNotice(succeeded.size === 0 ? null :

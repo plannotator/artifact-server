@@ -92,6 +92,74 @@ test("CMT-001-B CMT-003-F DRF-001-B: anchored drafts survive a failed request an
   }
 });
 
+test("CMT-003-F DRF-001-F: Escape and Shift-click cannot move a pending comment or duplicate a lost response", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page} = fixture;
+  const first = Promise.withResolvers<void>();
+  const retry = Promise.withResolvers<void>();
+  const attempts: string[] = [];
+  try {
+    const {body} = await publishNew(fixture.server, fixture.installation, {
+      accessSetting: "account_required", content: sample, idempotencyKey: "pending-selection",
+    });
+    await localLogin(fixture);
+    const url = new URL(body.links.review);
+    url.searchParams.delete("view");
+    await page.goto(url.href);
+    const document = page.frameLocator(".as-artifact-frame").frameLocator("iframe");
+    const heading = document.getByRole("heading", {name: "Estuary"});
+    const paragraph = document.locator("#paragraph");
+    const field = page.getByRole("textbox", {name: "Comment on selection"});
+    const targets = page.getByRole("list", {name: "Selected targets"}).getByRole("listitem");
+    await heading.click();
+    await field.fill("One copy only");
+    await page.route("**/api/v1/artifacts/*/versions/*/comments?*", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      attempts.push(route.request().headers()["idempotency-key"] ?? "");
+      if (attempts.length === 1) {
+        // The server persisted the comment but the reply never arrived.
+        await first.promise;
+        return route.fulfill({status: 503, json: {error: {code: "TEMPORARILY_UNAVAILABLE", message: "Lost response."}}});
+      }
+      await retry.promise;
+      return route.continue();
+    });
+    await page.getByRole("button", {name: "Post comment"}).click();
+    await expect(field).toBeDisabled();
+    await page.keyboard.press("Escape");
+    first.resolve();
+    await expect(field).toHaveValue("One copy only");
+    await expect(targets).toHaveText(["Estuary"]);
+    await page.getByRole("button", {name: "Retry post"}).click();
+    await expect(field).toBeDisabled();
+    await expect.poll(() => attempts.length).toBe(2);
+    expect(attempts[0]).toBeTruthy();
+    expect(attempts[1]).toBe(attempts[0]);
+
+    const spot = await paragraph.boundingBox();
+    if (spot === null) throw new Error("Missing second target.");
+    await page.keyboard.down("Shift");
+    await page.mouse.click(spot.x + 8, spot.y + 8);
+    await page.keyboard.up("Shift");
+    await page.keyboard.press("Escape");
+    retry.resolve();
+    await expect(field).toHaveCount(0);
+    await expect(page.getByRole("article")).toContainText("One copy only");
+    await expect(page.getByText(/Draft saved/u)).toHaveCount(0);
+    const threads = await listThreadsOverApi(fixture, body.artifact.id);
+    expect(threads).toMatchObject([{anchor: {originalText: "Estuary"}, body: "One copy only"}]);
+    await heading.click();
+    await expect(field).toHaveValue("");
+    await paragraph.click({modifiers: ["Shift"]});
+    await expect(targets).toHaveCount(2);
+    await expect(field).toHaveValue("");
+  } finally {
+    first.resolve();
+    retry.resolve();
+    await stopBrowserFixture(fixture);
+  }
+});
+
 test("CMT-003-B CMT-003-F: coincident notes share one margin control and open the selected thread without hiding the text", async ({browser}) => {
   const clock = new MutableClock();
   const fixture = await startBrowserFixture(browser, {clock});
@@ -323,6 +391,22 @@ test("DRF-001-B DRF-001-F: separate drafts for textless parts of an illustration
     // A private draft position must never be promoted into a pin or submitted as metadata.
     expect(threads[0]?.anchor).toEqual({htmlAnchor: null, originalText: "[element: Boat positions]"});
     await expect(page.getByRole("article").getByText("Boat positions", {exact: true})).toBeVisible();
+    await comments.tap();
+    await document.getByRole("heading", {name: "Harbor"}).tap();
+    await page.getByRole("button", {name: "Add target"}).tap();
+    await boats.first().tap();
+    await expect(page.getByRole("list", {name: "Selected targets"}).getByRole("listitem")).toHaveCount(2);
+    await field.fill("Link the two places.");
+    await page.getByRole("button", {name: "Post comment"}).tap();
+    await expect(field).toHaveCount(0);
+    const stored = await listThreadsOverApi(fixture, body.artifact.id);
+    expect(stored).toHaveLength(2);
+    const linked = stored.find((thread) => thread.body === "Link the two places.");
+    expect(linked?.anchor).toMatchObject({
+      htmlAdditionalTargets: [{text: "[element: Boat positions]"}],
+      originalText: "Harbor",
+    });
+    expect(JSON.stringify(linked?.anchor)).not.toContain("draftPosition");
   } finally {
     await stopBrowserFixture(fixture);
   }

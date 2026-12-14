@@ -250,7 +250,7 @@ describe("Cloudflare D1 member administration", () => {
 });
 
 describe("Cloudflare D1 restricted artifacts", () => {
-  it("hides a restricted artifact from members and lets an administrator hand it to one", async () => {
+  it("VIS-002: protects restricted artifacts from stale access changes and lets an administrator transfer ownership", async () => {
     const published = await publishArtifact("cloudflare-restricted-handover-0001");
     const restricted = await artifactMutation(
       firstAdministrator,

@@ -59,7 +59,13 @@ const commands = new Map<string, Command>([
 
 /** Native controls and the document in the isolated frame keep their own keys. */
 export function useReviewShortcuts(onCommand: (command: Command) => void) {
-  const [enabled, setEnabled] = useState(() => localStorage.getItem(storageKey) !== "off");
+  const [enabled, setEnabled] = useState(() => {
+    try {
+      return localStorage.getItem(storageKey) !== "off";
+    } catch {
+      return true;
+    }
+  });
   const [open, setOpen] = useState(false);
   const origin = useRef<HTMLElement | null>(null);
   const show = (trigger: Element | null = document.activeElement): void => {
@@ -91,7 +97,11 @@ export function useReviewShortcuts(onCommand: (command: Command) => void) {
   }, []);
   const change = (value: boolean): void => {
     setEnabled(value);
-    localStorage.setItem(storageKey, value ? "on" : "off");
+    try {
+      localStorage.setItem(storageKey, value ? "on" : "off");
+    } catch {
+      // This tab still honours the user's choice when browser storage is unavailable.
+    }
   };
   return {change, enabled, open, origin, setOpen, show};
 }

@@ -24,6 +24,9 @@ interface SelectionDraft {
 export interface SelectionEditor {
   readonly active: SelectionDraft | null;
   readonly notice: string | null;
+  readonly isPending: () => boolean;
+  readonly begin: (draft: SelectionDraft) => void;
+  readonly finish: (draft: SelectionDraft, posted: boolean) => void;
   readonly receive: (selection: PageSelection | null) => void;
   readonly close: (draft: SelectionDraft) => void;
 }
@@ -52,7 +55,9 @@ export function useSelectionEditor(
   const [notice, setNotice] = useState<string | null>(null);
   const generation = useRef(0);
   const current = useRef<SelectionDraft | null>(null);
+  const pending = useRef<SelectionDraft | null>(null);
   useEffect(() => {
+    pending.current = null;
     current.current = null;
     setActive(null);
     setNotice(null);
@@ -80,6 +85,7 @@ export function useSelectionEditor(
   };
 
   const receive = async (selection: PageSelection | null): Promise<void> => {
+    if (pending.current !== null) return;
     const request = ++generation.current;
     if (selection === null) {
       if (current.current !== null) update(null);
@@ -87,17 +93,29 @@ export function useSelectionEditor(
     }
     if (artifactId === null || versionId === null || path !== selection.path) return;
     const threadId = await targetIdentity(selection);
-    if (generation.current !== request) return;
+    if (generation.current !== request || pending.current !== null) return;
     update({context: {artifactId, principalId, threadId, versionId}, selection});
   };
 
   return {
     active: active?.selection.path === path && active.context.artifactId === artifactId
       && active.context.versionId === versionId && active.context.principalId === principalId ? active : null,
+    isPending: () => pending.current !== null,
+    begin: (draft) => {
+      if (current.current === draft) pending.current = draft;
+    },
     close: (draft) => {
-      if (current.current !== draft) return;
+      if (current.current !== draft || pending.current === draft) return;
       draft.selection.edit("clear");
       update(null);
+    },
+    finish: (draft, posted) => {
+      if (pending.current !== draft) return;
+      pending.current = null;
+      if (posted && current.current === draft) {
+        draft.selection.edit("clear");
+        update(null);
+      }
     },
     notice,
     receive: (selection) => void receive(selection),
@@ -201,11 +219,12 @@ export function SelectionComposer({
           close();
         }}
         onSubmit={async (body, key) => {
+          editor.begin(draft);
           setPending(true);
           const posted = await saved.post(() => session.submit(body, anchor, path, key));
+          editor.finish(draft, posted);
           setPending(false);
           setFailed(!posted);
-          if (posted) close();
           return posted;
         }}
         submitLabel={failed ? "Retry post" : "Post comment"}

@@ -82,6 +82,7 @@ test("PRV-004-B PRV-004-F: keyboard file search distinguishes 500 nested paths a
   const fixture = await startBrowserFixture(browser);
   const {page} = fixture;
   try {
+    await publishFiles(fixture, [htmlFile("index.html", "Earlier")], {name: "Earlier guide"});
     const release = await publishFiles(fixture, [
       htmlFile("index.html", "Home"), htmlFile("birds/index.html", "Bird key"),
       ...Array.from({length: 498}, (_, i) => htmlFile(`areas/${i}/map.html`, `Zone ${i}`)),
@@ -95,7 +96,19 @@ test("PRV-004-B PRV-004-F: keyboard file search distinguishes 500 nested paths a
     const selected = page.getByRole("region", {name: "Selected file"});
     await expect(results.getByRole("button")).toHaveCount(500);
     await search.fill("INDEX.HTML");
-    await expect(results.getByRole("button")).toHaveCount(2);
+    const matches = results.getByRole("button");
+    await expect(matches).toHaveCount(2);
+    await search.press("ArrowDown");
+    await expect(matches.first()).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(matches.last()).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(matches.last()).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(matches.first()).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(search).toBeFocused();
+    expect(new URL(page.url()).searchParams.get("artifact")).toBe(release.artifact.id);
     await search.fill("birds/");
     await search.press("ArrowDown");
     await expect(results.getByRole("button", {name: /birds\/index.html/u})).toBeFocused();

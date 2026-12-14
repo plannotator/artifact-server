@@ -189,7 +189,11 @@ export function ReviewApp() {
   useEffect(() => {
     document.documentElement.dataset["reviewTheme"] = theme;
     document.documentElement.classList.toggle("dark", theme === "moon");
-    window.localStorage.setItem("artifact-review-theme", theme);
+    try {
+      window.localStorage.setItem("artifact-review-theme", theme);
+    } catch {
+      // Keep the active theme in this tab when browser storage is unavailable.
+    }
   }, [theme]);
 
   const createProject = useCallback(async (name: string): Promise<Project> => {
@@ -1684,6 +1688,7 @@ function ArtifactReview({
                 }}
                 onSelectionChange={(selection) => {
                   editor.receive(selection);
+                  if (editor.isPending()) return;
                   if (selection === null) {
                     if (openedForSelection.current) closeFocusComments();
                     openedForSelection.current = false;
@@ -2056,9 +2061,13 @@ function ReviewGate({
 }
 
 function readInitialTheme(): ReviewTheme {
-  return window.localStorage.getItem("artifact-review-theme") === "dawn"
-    ? "dawn"
-    : "moon";
+  try {
+    return window.localStorage.getItem("artifact-review-theme") === "dawn"
+      ? "dawn"
+      : "moon";
+  } catch {
+    return "moon";
+  }
 }
 
 function reviewPreviewKind(

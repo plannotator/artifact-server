@@ -209,9 +209,12 @@ export function ReviewFrame(): React.ReactNode {
         anchor: reviewAnchorFrom(
           draft.text,
           draft.anchor ?? undefined,
-          draft.targets.slice(1).map(({anchor, label, text}) => ({
-            anchor: anchor ?? undefined, label, text,
-          })),
+          draft.targets.slice(1).map(({anchor, label, text}) => {
+            if (anchor !== null && label !== undefined) return {anchor, label, text};
+            if (anchor !== null) return {anchor, text};
+            if (label !== undefined) return {label, text};
+            return {text};
+          }),
         ),
         draftPositions: draft.targets.map(({draftPosition}) => draftPosition ?? null),
         keys: draft.targets.map(({key}) => key),

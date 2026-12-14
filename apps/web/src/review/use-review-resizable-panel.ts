@@ -50,7 +50,12 @@ function readStoredWidth(
   minWidth: number,
   maxWidth: number,
 ): number {
-  const storedValue = window.localStorage.getItem(storageKey);
+  let storedValue: string | null;
+  try {
+    storedValue = window.localStorage.getItem(storageKey);
+  } catch {
+    storedValue = null;
+  }
   if (storedValue === null) return clamp(defaultWidth, minWidth, maxWidth);
   const stored = Number(storedValue);
   return Number.isFinite(stored)
@@ -101,17 +106,31 @@ export function useReviewResizablePanel({
   }, [liveWidth, maxWidth, minWidth]);
 
   const resetWidth = useCallback((): void => {
-    window.localStorage.removeItem(storageKey);
+    try {
+      window.localStorage.removeItem(storageKey);
+    } catch {
+      // Reset the panel in this tab even if storage is blocked.
+    }
     commitWidth(defaultWidth);
   }, [commitWidth, defaultWidth, storageKey]);
 
   const resizeTo = useCallback((requestedWidth: number): void => {
     commitWidth(requestedWidth);
-    window.localStorage.setItem(storageKey, String(widthRef.current));
+    try {
+      window.localStorage.setItem(storageKey, String(widthRef.current));
+    } catch {
+      // The resize still applies in this tab.
+    }
   }, [commitWidth, storageKey]);
 
   useLayoutEffect(() => {
-    if (draggingRef.current || window.localStorage.getItem(storageKey) !== null) return;
+    let stored = false;
+    try {
+      stored = window.localStorage.getItem(storageKey) !== null;
+    } catch {
+      // The default width is used when storage is blocked.
+    }
+    if (draggingRef.current || stored) return;
     commitWidth(defaultWidth);
   }, [commitWidth, defaultWidth, storageKey]);
   const onClickRef = useRef(onClick);

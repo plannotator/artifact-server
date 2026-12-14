@@ -154,6 +154,15 @@ export function FilesInspector({
               aria-current={selectedPath === entry.path ? "true" : undefined}
               data-selected={selectedPath === entry.path}
               onClick={() => onSelect(entry.path)}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                event.preventDefault();
+                event.stopPropagation();
+                const buttons = Array.from(list.current?.querySelectorAll("button") ?? []);
+                const index = buttons.indexOf(event.currentTarget);
+                if (event.key === "ArrowUp" && index === 0) searchField.current?.focus();
+                else buttons[Math.max(0, Math.min(buttons.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)))]?.focus();
+              }}
               type="button"
             >
               <HugeiconsIcon aria-hidden="true" icon={File01Icon} size={16} strokeWidth={1.6} />

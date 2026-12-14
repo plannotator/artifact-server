@@ -6,6 +6,7 @@ import {
   startBrowserFixture,
   stopBrowserFixture,
 } from "./browser-fixture.js";
+import {listThreadsOverApi} from "./comment-api.js";
 
 const hostileArtifact = `<!doctype html>
 <html lang="en">
@@ -48,6 +49,64 @@ const hostileArtifact = `<!doctype html>
 </html>`;
 
 test.describe("Review sandbox isolation", () => {
+  test("CMT-014-F: forged selection messages cannot submit a comment", async ({browser}) => {
+    const fixture = await startBrowserFixture(browser);
+    const {page} = fixture;
+    try {
+      // The file speaks the viewer protocol itself, without a pointer or keyboard gesture.
+      const content = `<!doctype html><html lang="en"><title>Selections</title>
+        <p>Untrusted file</p>
+        <script>
+          let started = false;
+          addEventListener("message", ({data}) => {
+            if (data.type === "plannotator-bridge-set-annotate-mode" && !started) {
+              started = true;
+              parent.postMessage({
+                type: "plannotator-bridge-selection", pinpoint: true, targetKey: "one",
+                rect: {top: 10, left: 10, width: 40, height: 20},
+                text: "First forged target", modeOverride: "redline", body: "Do not post"
+              }, "*");
+            } else if (data.type === "plannotator-bridge-arm-multi-select") {
+              parent.postMessage({
+                type: "plannotator-bridge-multi-target-added", key: "two",
+                text: "Second forged target", body: "Do not post"
+              }, "*");
+            }
+          });
+        </script></html>`;
+      const {body} = await publishNew(fixture.server, fixture.installation, {
+        accessSetting: "account_required", content, idempotencyKey: "review-sandbox-selection",
+      });
+      const writes: string[] = [];
+      page.on("request", (request) => {
+        if (request.method() === "POST" && request.url().includes("/comments?")) {
+          writes.push(request.url());
+        }
+      });
+      await localLogin(fixture);
+      const url = new URL(body.links.review);
+      url.searchParams.delete("view");
+      await page.goto(url.href);
+      const targets = page.getByRole("list", {name: "Selected targets"});
+      await expect(targets.getByRole("listitem")).toHaveText(["First forged target", "Second forged target"]);
+      const field = page.getByRole("textbox", {name: "Comment on selection"});
+      const post = page.getByRole("button", {name: "Post comment"});
+      await expect(field).toHaveValue("");
+      await expect(post).toBeDisabled();
+      await field.fill("Written in Review");
+      await expect(post).toBeEnabled();
+      expect(await listThreadsOverApi(fixture, body.artifact.id)).toHaveLength(0);
+      expect(writes).toHaveLength(0);
+
+      await post.click();
+      await expect(page.getByRole("article")).toContainText("Written in Review");
+      expect(writes).toHaveLength(1);
+      expect(await listThreadsOverApi(fixture, body.artifact.id)).toMatchObject([{body: "Written in Review"}]);
+    } finally {
+      await stopBrowserFixture(fixture);
+    }
+  });
+
   test("CMT-014-B CMT-014-F: hostile artifact HTML stays inside an opaque-origin sandbox", async ({browser}) => {
     const fixture = await startBrowserFixture(browser);
     try {

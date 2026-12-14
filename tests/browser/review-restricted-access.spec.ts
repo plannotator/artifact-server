@@ -14,6 +14,7 @@ test("VIS-002-B VIS-002-F ADM-005-F: an older Public links confirmation cannot w
     const {artifact} = await client.publish(owner, installation, "Dune report", "public_link");
     await page.goto(`${server.baseUrl}/review/settings/public-links`);
     const row = page.getByRole("row").filter({hasText: artifact.name});
+    await row.getByRole("checkbox", {name: `Select ${artifact.name}`}).check();
     const address = await row.getByRole("link", {name: "Review Dune report"}).getAttribute("href");
     if (address === null) throw new Error("Missing Review link.");
     await row.getByRole("button", {name: "Make private"}).tap();
@@ -43,6 +44,7 @@ test("VIS-002-B VIS-002-F ADM-005-F: an older Public links confirmation cannot w
     expect((await client.read(owner, artifact.id)).accessSetting).toBe("restricted");
     expect(await client.listedNames(other)).not.toContain(artifact.name);
     await expect(page.getByText("1 link was not changed")).toBeVisible();
+    await expect(page.getByRole("region", {name: "Bulk selection"})).toContainText("0 selected");
     await page.getByRole("button", {name: "Retry failed"}).tap();
     await expect(page.getByRole("heading", {name: "No public links"})).toBeVisible();
     await expect(page.getByText("1 link was already private.")).toBeVisible();
