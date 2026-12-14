@@ -1617,8 +1617,29 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect(fixture.page.getByText(/1 public link is now private/u)).toBeVisible();
       await expect(fixture.page.getByText("First public link")).toHaveCount(0);
       await expect(fixture.page.getByRole("link", {name: "Stale public link"})).toBeVisible();
-      await fixture.page.getByRole("button", {name: "Retry failed"}).click();
+      const retry = fixture.page.getByRole("button", {name: "Retry failed"});
+      const confirmRetry = fixture.page.getByRole("dialog", {name: "Make 1 public link private?"});
+      await retry.click();
+      await expect(confirmRetry).toContainText("Version 1 → Version 2");
+      await expect(confirmRetry).toContainText("Stale public link");
+      await expect(confirmRetry).not.toContainText("First public link");
+      await confirmRetry.getByRole("button", {name: "Cancel"}).click();
+      await expect(retry).toBeFocused();
+      expect((await fetchVersion(fixture.server, staleUpdate.body.links.version)).status).toBe(200);
+      await retry.click();
+      await expect(confirmRetry).toContainText("Version 1 → Version 2");
+      const [resubmission] = await Promise.all([
+        fixture.page.waitForRequest((request) => request.url().endsWith("/public-links/make-private")),
+        confirmRetry.getByRole("button", {name: "Make private"}).click(),
+      ]);
+      expect(z.object({
+        items: z.array(z.object({artifactId: z.string(), expectedCurrentVersionId: z.string()})),
+      }).parse(resubmission.postDataJSON()).items).toEqual([{
+        artifactId: stale.body.artifact.id,
+        expectedCurrentVersionId: staleUpdate.body.version.id,
+      }]);
       await expect(fixture.page.getByRole("heading", {name: "No public links"})).toBeVisible();
+      await expect(fixture.page.getByRole("button", {name: "Reload"})).toBeEnabled();
 
       expect((await fetch(first.body.links.artifact, {redirect: "manual"})).status).toBe(401);
       expect((await fetch(other.body.links.artifact, {redirect: "manual"})).status).toBe(401);

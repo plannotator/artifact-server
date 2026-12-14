@@ -33,12 +33,18 @@ body:has(.as-settings) button.text-destructive:hover {
   background-color: color-mix(in oklab, var(--as-love) 8%, transparent);
 }
 
-html:has(.as-settings),
+/* Keep one scrolling ancestor for the sticky header, navigation and bulk actions. */
+html:has(.as-settings) {
+  height: auto;
+  min-height: 100%;
+  overflow: auto;
+}
+
 body:has(.as-settings),
 #review-root:has(.as-settings) {
   height: auto;
   min-height: 100%;
-  overflow: auto;
+  overflow: visible;
 }
 
 .as-settings .font-heading {
