@@ -12,12 +12,12 @@ import {
 } from "../support/runtime-harness.js";
 import {publishNew, type PublishResponse} from "../support/publishing.js";
 
-const publicBody = "ROE1315 public artifact body";
-const privateBody = "ROE1315 private artifact body";
+const publicBody = "AUTH036 public artifact body";
+const privateBody = "AUTH036 private artifact body";
 
 const missingAnswer = {error: {code: "ARTIFACT_NOT_FOUND"}};
 
-describe("ROE-1315 public short link on the review path", () => {
+describe("AUTH-036 public short link on the review path", () => {
   let installation: TestInstallation;
   let server: RunningTestServer;
   let published: PublishResponse;
@@ -42,15 +42,15 @@ describe("ROE-1315 public short link on the review path", () => {
     published = (await publishNew(server, installation, {
       accessSetting: "public_link",
       content: publicBody,
-      idempotencyKey: "roe1315-public-artifact-key",
-      name: "ROE1315 public",
+      idempotencyKey: "auth036-public-artifact-key",
+      name: "AUTH036 public",
       projectId: "prj_default",
     })).body;
     privateArtifact = (await publishNew(server, installation, {
       accessSetting: "account_required",
       content: privateBody,
-      idempotencyKey: "roe1315-private-artifact-key",
-      name: "ROE1315 private",
+      idempotencyKey: "auth036-private-artifact-key",
+      name: "AUTH036 private",
       projectId: "prj_default",
     })).body;
   });
@@ -90,7 +90,7 @@ describe("ROE-1315 public short link on the review path", () => {
     await expect(response.json()).resolves.toMatchObject(missingAnswer);
   });
 
-  test("review/<public id> redirects signed out with no-store", async () => {
+  test("AUTH-036-B review/<public id> redirects signed out with no-store", async () => {
     const response = await fetch(shortLink(published.artifact.id), {redirect: "manual"});
     expect(response.status).toBe(302);
     expect(response.headers.get("cache-control")).toBe("no-store");
@@ -102,7 +102,7 @@ describe("ROE-1315 public short link on the review path", () => {
     await expect(content.text()).resolves.toContain(publicBody);
   });
 
-  test("review/<missing, unpublished, private> share one identical answer", async () => {
+  test("AUTH-036-F review/<missing, unpublished, private> share one identical answer", async () => {
     const unknownBody = await expectMissing(shortLink(`art_${randomUUID()}`));
 
     const privateBodyResponse = await expectMissing(shortLink(privateArtifact.artifact.id));
@@ -127,7 +127,7 @@ describe("ROE-1315 public short link on the review path", () => {
           accessSetting: "account_required",
           expectedCurrentVersionId: published.version.id,
         }),
-        headers: apiHeaders(installation, "roe1315-unpublish-key"),
+        headers: apiHeaders(installation, "auth036-unpublish-key"),
         method: "PATCH",
       },
     );

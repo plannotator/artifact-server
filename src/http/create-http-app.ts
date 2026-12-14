@@ -2695,10 +2695,14 @@ async function resolvePublicShortLink(
     dependencies,
     ContentAccessService.use((contentAccess) =>
       contentAccess.resolvePublicArtifact(artifactId).pipe(
-        Effect.match({
-          onFailure: (failure) => ({failure, kind: "unavailable" as const}),
-          onSuccess: (current) => ({current, kind: "public" as const}),
-        }),
+        Effect.map((current) => ({current, kind: "public"}) as const),
+        // Only "unknown" and "not public" become the shared 404. A storage or
+        // project failure still reaches the error handler as a 5xx, so an outage
+        // is logged and never cached as a missing artifact.
+        Effect.catchTag("ArtifactNotFound", () =>
+          Effect.succeed({kind: "unavailable"} as const)),
+        Effect.catchTag("ContentSessionRequired", () =>
+          Effect.succeed({kind: "unavailable"} as const)),
       )
     ),
   );
