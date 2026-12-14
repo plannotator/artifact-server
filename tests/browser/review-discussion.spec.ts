@@ -8,7 +8,8 @@ async function publishDiscussion(fixture: BrowserFixture) {
   const {body} = await publishNew(fixture.server, fixture.installation, {
     accessSetting: "account_required",
     content: `<!doctype html><html lang="en"><title>Visit</title>
-      <h1 id="survey">Marsh survey</h1><p>North inlet, 9:40 AM.</p></html>`,
+      <h1 id="survey">Marsh survey</h1><p>North inlet, 9:40 AM.</p>
+      <div style="height:1600px"></div><p id="outlet">South outlet</p></html>`,
     idempotencyKey: "review-discussion-guide",
   });
   const subject = {artifactId: body.artifact.id, versionId: body.version.id};
@@ -25,7 +26,13 @@ async function publishDiscussion(fixture: BrowserFixture) {
   return {first, second, url: url.href, ...subject};
 }
 
-test("CMT-019-F DRF-001-B: retry the same request, correct it and keep newer text when its response arrives late", async ({browser}) => {
+function reviewAddress(link: URL) {
+  const address = new URL(link);
+  address.searchParams.sort();
+  return address.href;
+}
+
+test("CMT-010-B DRF-001-B: retry the same request, correct it and keep newer text when its response arrives late", async ({browser}) => {
   const fixture = await startBrowserFixture(browser);
   const {page} = fixture;
   const gate = Promise.withResolvers<void>();
@@ -187,6 +194,102 @@ test("CMT-019-B CMT-019-F: keyboard edits stay on the chosen reply and a short w
     await expect(note).toBeInViewport({ratio: 1});
     await expect(thread.getByText("6 herons")).toBeInViewport({ratio: 1});
   } finally {
+    await stopBrowserFixture(fixture);
+  }
+});
+
+test("CMT-005-B CMT-019-B: resolving a pin moves focus, Undo handles a conflict and restores the same replies", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page} = fixture;
+  try {
+    const {first, artifactId, url} = await publishDiscussion(fixture);
+    const body = "The tide turns just before noon.";
+    await createReplyOverApi(fixture, {
+      artifactId, body, threadId: first.id, idempotencyKey: "reply-before-resolving",
+    });
+    await page.goto(url);
+    const marker = page.frameLocator(".as-artifact-frame").frameLocator("iframe")
+      .getByRole("button", {name: "Comment 1"});
+    await marker.click();
+    const marked = page.getByRole("article").filter({hasText: "Check the tide"});
+    const next = page.getByRole("article").filter({hasText: "Add a date"});
+    await expect(marked).toHaveAttribute("aria-current", "true");
+    await marked.getByRole("button", {name: "Resolve"}).press("Enter");
+    await expect(page.getByRole("status").filter({hasText: "Comment resolved"})).toBeVisible();
+    await expect(next).toBeFocused();
+    await expect(marked).toHaveCount(0);
+    await expect(marker).toBeHidden();
+    const undo = page.getByRole("button", {name: "Undo", exact: true});
+    const endpoint = `**/comments/${first.id}?*`;
+    await page.route(endpoint, (route) => route.request().method() === "PATCH"
+      ? route.fulfill({status: 409, json: {error: {code: "CONFLICT", message: "This conversation has changed."}}})
+      : route.continue());
+    await undo.click();
+    await expect(page.getByRole("alert")).toContainText("This conversation has changed.");
+    await expect(marker).toBeHidden();
+    await expect(undo).toBeEnabled();
+    await page.unroute(endpoint);
+    await undo.press("Enter");
+    await expect(marked).toBeFocused();
+    await expect(marked.getByText(body)).toBeVisible();
+    await expect(marker).toBeVisible();
+    await expect(undo).toHaveCount(0);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(page).toHaveURL((actual) => reviewAddress(actual) === reviewAddress(new URL(url)));
+    await page.reload();
+    await expect(marked.getByText(body)).toBeVisible();
+    await expect(marker).toBeVisible();
+  } finally {
+    await stopBrowserFixture(fixture);
+  }
+});
+
+test("DRF-001-F CMT-016-B: repeated comment refresh failures show stale data and keep the draft and scroll position", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page} = fixture;
+  const retry = Promise.withResolvers<void>();
+  try {
+    const {url} = await publishDiscussion(fixture);
+    await page.goto(url);
+    const target = page.frameLocator(".as-artifact-frame").frameLocator("iframe").locator("#outlet");
+    await target.scrollIntoViewIfNeeded();
+    const scrollTop = () => target.evaluate((element) => element.ownerDocument.defaultView?.scrollY ?? 0);
+    const position = await scrollTop();
+    expect(position).toBeGreaterThan(300);
+    const notes = page.getByRole("article");
+    await expect(notes).toHaveCount(2);
+    await page.getByRole("button", {name: "Add a comment"}).click();
+    const draft = page.getByRole("textbox", {name: "Add a comment"});
+    await draft.fill("Does this include the south outlet?");
+    let attempts = 0;
+    await page.route("**/artifacts/*/comments?*", async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.has("dispatched") || params.has("since")) return route.continue();
+      if (++attempts === 2) await retry.promise;
+      if (attempts > 2) return route.continue();
+      return route.fulfill({status: 503, json: {error: {
+        code: "TEMPORARILY_UNAVAILABLE", message: `Read failure ${attempts}.`,
+      }}});
+    });
+    await page.getByRole("button", {name: "Reload", exact: true}).click();
+    const problem = page.getByRole("alert");
+    await expect(problem).toContainText("Showing previously loaded comments.");
+    await expect(problem).toContainText("Read failure 1.");
+    await expect(notes).toHaveCount(2);
+    const again = page.getByRole("button", {name: "Retry comments"});
+    await again.click();
+    await expect(page.getByRole("button", {name: "Retrying…"})).toBeDisabled();
+    retry.resolve();
+    await expect(problem).toContainText("Read failure 2.");
+    await again.press("Enter");
+    await expect(problem).toHaveCount(0);
+    await expect(notes).toHaveCount(2);
+    await expect(draft).toHaveValue("Does this include the south outlet?");
+    await expect(page).toHaveURL((actual) => reviewAddress(actual) === reviewAddress(new URL(url)));
+    expect(await scrollTop()).toBe(position);
+    expect(attempts).toBe(3);
+  } finally {
+    retry.resolve();
     await stopBrowserFixture(fixture);
   }
 });

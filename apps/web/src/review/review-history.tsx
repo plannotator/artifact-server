@@ -6,7 +6,7 @@ import {useCallback, useEffect, useState} from "react";
 import {api, type ArtifactAction, type Session, type Version} from "@/api/client";
 import {actionLabel, formatTimestamp} from "@/lib/presentation";
 import {InspectorSection} from "./inspector-section.tsx";
-import type {ReviewCommentSession} from "./review-comments.tsx";
+import type {ReviewCommentSession} from "./use-review-comments.ts";
 
 export interface VersionListItem {
   readonly version: Version;

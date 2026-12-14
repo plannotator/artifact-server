@@ -2598,7 +2598,33 @@ select:focus-visible {
   padding: 1rem 0.75rem;
 }
 
+.as-resolution {
+  align-items: center;
+  background: var(--as-iris-soft);
+  color: var(--as-text);
+  display: flex;
+  flex-shrink: 0;
+  font-size: 0.875rem;
+  gap: 0.25rem;
+  margin: 0 0.5rem;
+  padding: 0.25rem 0.25rem 0.25rem 0.75rem;
+  border-radius: 0.5rem;
+}
+
+.as-resolution > span {
+  flex: 1;
+}
+
+.as-resolution .as-button {
+  color: var(--as-iris);
+  font-weight: 600;
+}
+
 .as-comments__error {
+  flex-shrink: 0;
+  max-height: 8rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
   border-bottom: 1px solid color-mix(in oklab, var(--as-love) 34%, transparent);
   color: var(--as-love);
   font-size: 0.75rem;
@@ -2606,6 +2632,7 @@ select:focus-visible {
 }
 
 .as-comments__error button {
+  min-height: 1.5rem;
   background: none;
   border: 0;
   color: inherit;

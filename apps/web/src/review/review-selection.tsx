@@ -12,7 +12,7 @@ import {
 } from "@/components/comments/comment-drafts";
 import {maximumCommentBodyCharacters} from "@/components/comments/comment-limits";
 
-import type {ReviewCommentSession} from "./review-comments.tsx";
+import type {ReviewCommentSession} from "./use-review-comments.ts";
 import type {PageSelection} from "./review-document-frame.tsx";
 
 interface SelectionDraft {
