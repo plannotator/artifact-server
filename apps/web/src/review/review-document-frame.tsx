@@ -8,7 +8,7 @@ import {
   frameMessageSchema,
   reviewProtocolVersion,
   type HostMessage,
-  type ReviewAnchor,
+  type ReviewSelection,
   type ReviewAnnotation,
   type ReviewLink,
 } from "@/review-frame/protocol";
@@ -34,8 +34,15 @@ export interface PreviewEntry {
 
 export interface PreviewActions {
   readonly downloadUrl: string | null;
+  readonly entryPath: string;
+  readonly onViewFiles: () => void;
   readonly onOpenRawArtifact: () => void;
   readonly opening: boolean;
+}
+
+export interface PageSelection extends ReviewSelection {
+  readonly path: string;
+  readonly edit: (action: "clear" | "flash" | "remove" | "pick" | "stop", key?: string) => void;
 }
 
 /** What every annotated document surface shares with the Review shell. */
@@ -45,11 +52,8 @@ export interface ReviewFrameBindings {
   readonly isLight: boolean;
   readonly onAnnotateModeChange: (active: boolean) => void;
   readonly onSelectAnnotation: (threadId: string | null) => void;
-  readonly onSubmitAnnotation: (
-    body: string,
-    anchor: ReviewAnchor | null,
-    path: string,
-  ) => Promise<boolean>;
+  readonly onSelectionChange: (selection: PageSelection | null) => void;
+  readonly selectionRequest: number;
   readonly onUnanchoredChange: (threadIds: readonly string[]) => void;
   readonly readOnly: boolean;
   readonly selectedThreadId: string | null;
@@ -97,7 +101,8 @@ export function ReviewDocumentFrame({
     isLight,
     onAnnotateModeChange,
     onSelectAnnotation,
-    onSubmitAnnotation,
+    onSelectionChange,
+    selectionRequest,
     onUnanchoredChange,
     readOnly,
     selectedThreadId,
@@ -126,7 +131,9 @@ export function ReviewDocumentFrame({
         return;
       }
       if (message.type === "as-review-select") {
-        onSelectAnnotation(message.threadId);
+        if (message.threadId === null || annotations.some((item) =>
+          item.threadId === message.threadId && item.anchor !== null
+        )) onSelectAnnotation(message.threadId);
         return;
       }
       if (message.type === "as-review-unanchored") {
@@ -137,21 +144,19 @@ export function ReviewDocumentFrame({
         if (linkRelay && !suspended) onOpenLink?.(message.link);
         return;
       }
-      if (suspended || entryPath === null) return;
+      if (readOnly || suspended || entryPath === null || !initialisedRef.current) return;
       if (message.type === "as-review-annotate-mode-request") {
         onAnnotateModeChange(message.active);
         return;
       }
-      void (async () => {
-        const saved = await onSubmitAnnotation(message.body, message.anchor, entryPath);
-        if (!saved) {
-          postToFrame({
-            annotations: [...annotations],
-            type: "as-review-annotations",
-            v: reviewProtocolVersion,
-          });
-        }
-      })();
+      const selection = message.selection;
+      onSelectionChange(selection === null ? null : {
+        ...selection,
+        edit: (action, key) => postToFrame({
+          action, key, serial: selection.serial, type: "as-review-edit-selection", v: reviewProtocolVersion,
+        }),
+        path: entryPath,
+      });
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -162,9 +167,10 @@ export function ReviewDocumentFrame({
     onAnnotateModeChange,
     onOpenLink,
     onSelectAnnotation,
-    onSubmitAnnotation,
+    onSelectionChange,
     onUnanchoredChange,
     postToFrame,
+    readOnly,
     suspended,
   ]);
 
@@ -227,7 +233,7 @@ export function ReviewDocumentFrame({
       type: "as-review-focus",
       v: reviewProtocolVersion,
     });
-  }, [postToFrame, selectedThreadId]);
+  }, [postToFrame, selectedThreadId, selectionRequest]);
 
   return (
     <iframe
@@ -294,32 +300,42 @@ export function TerminalPreviewState({
 }) {
   return (
     <div className="as-preview-state as-preview-state--terminal" data-tone="error" role="alert">
-      <span aria-hidden="true" className="as-preview-state__mark" />
       <h3>{title}</h3>
       <p>{description}</p>
       <dl className="as-preview-state__details">
         <div><dt>Path</dt><dd><code>{path}</code></dd></div>
-        <div><dt>Type</dt><dd><code>{mediaType}</code></dd></div>
+        {size === null ? null : <div><dt>Type</dt><dd><code>{mediaType}</code></dd></div>}
         {size === null ? null : (
           <div><dt>Size</dt><dd>{formatBytes(size)}</dd></div>
         )}
       </dl>
       <div className="as-preview-state__actions">
         {onRetry === undefined ? null : (
-          <button className="as-button" onClick={onRetry} type="button">Retry preview</button>
+          <button className="as-button as-button--primary" onClick={onRetry} type="button">Retry preview</button>
+        )}
+        {actions.downloadUrl === null ? (
+          <button className="as-button as-button--primary" onClick={actions.onViewFiles} type="button">View files</button>
+        ) : (
+          <a
+            className={onRetry === undefined ? "as-button as-button--primary" : "as-button as-button--secondary"}
+            download
+            href={actions.downloadUrl}
+          >
+            Download file
+          </a>
         )}
         <button
-          className="as-button as-button--primary"
+          aria-description={`Opens the entry file ${actions.entryPath} in a new tab without Review controls`}
+          className="as-button"
           disabled={actions.opening}
           onClick={actions.onOpenRawArtifact}
+          title="Open the entry file in a new tab"
           type="button"
         >
           <HugeiconsIcon aria-hidden="true" icon={ExternalLinkIcon} strokeWidth={1.8} />
           {actions.opening ? "Opening…" : "Open raw artifact"}
+          {actions.entryPath === path ? null : <span>({actions.entryPath})</span>}
         </button>
-        {actions.downloadUrl === null ? null : (
-          <a className="as-button" download href={actions.downloadUrl}>Download file</a>
-        )}
       </div>
     </div>
   );

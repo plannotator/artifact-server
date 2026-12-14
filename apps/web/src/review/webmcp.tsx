@@ -95,13 +95,14 @@ export function webmcpEnabled(): boolean {
   }
 }
 
-function setWebmcpEnabled(enabled: boolean): void {
+function setWebmcpEnabled(enabled: boolean): boolean {
   try {
     window.localStorage.setItem(storageKey, enabled ? "on" : "off");
   } catch {
-    // Preference storage is best-effort, exactly like the theme.
+    return false;
   }
   window.dispatchEvent(new Event(changeEvent));
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -611,23 +612,38 @@ export function useWebmcp(ref: BindingsRef): void {
 /** The per-user browser-agent preference shown on the WebMCP settings page. */
 export function WebmcpSettingsCard() {
   const [enabled, setEnabled] = useState(webmcpEnabled);
+  const [failed, setFailed] = useState(false);
+  const available = readModelContext() !== null;
   return (
-    <label className="as-settings__webmcp">
-      <input
-        checked={enabled}
-        onChange={(event) => {
-          setEnabled(event.currentTarget.checked);
-          setWebmcpEnabled(event.currentTarget.checked);
-        }}
-        type="checkbox"
-      />
-      <span>
-        <strong>Browser agent tools</strong>
-        <small>
-          Let a browser-resident AI agent operate Review through WebMCP tools in this session.
-          Dispatching to coding agents stays a human action.
-        </small>
-      </span>
-    </label>
+    <div className="grid max-w-3xl gap-4">
+      <label className="as-settings__webmcp">
+        <input
+          aria-describedby="browser-tools-state"
+          checked={enabled}
+          onChange={(event) => {
+            const next = event.currentTarget.checked;
+            const saved = setWebmcpEnabled(next);
+            if (saved) setEnabled(next);
+            setFailed(!saved);
+          }}
+          type="checkbox"
+        />
+        <span>
+          <strong>Browser agent tools</strong>
+          <small>
+            Allow an agent in this browser to read a review, reply to comments and resolve threads.
+            Only you can send comments to a coding agent.
+          </small>
+        </span>
+      </label>
+      <p className="text-sm" id="browser-tools-state" role="status">
+        {!available
+          ? "WebMCP is unavailable in this browser. Your preference applies when a browser supports it."
+          : enabled
+            ? "WebMCP is available. Tools are enabled when you open Review."
+            : "WebMCP is available. Tools are off for this browser profile."}
+      </p>
+      {failed ? <p className="text-sm text-destructive" role="alert">Couldn’t save this preference. Check browser storage and try again.</p> : null}
+    </div>
   );
 }

@@ -250,7 +250,7 @@ describe("Cloudflare D1 member administration", () => {
 });
 
 describe("Cloudflare D1 restricted artifacts", () => {
-  it("hides a restricted artifact from members and lets an administrator hand it to one", async () => {
+  it("VIS-002: protects restricted artifacts from stale access changes and lets an administrator transfer ownership", async () => {
     const published = await publishArtifact("cloudflare-restricted-handover-0001");
     const restricted = await artifactMutation(
       firstAdministrator,
@@ -259,6 +259,18 @@ describe("Cloudflare D1 restricted artifacts", () => {
       "PATCH",
     );
     expect(restricted.status).toBe(200);
+    const stale = await artifactMutation(
+      firstAdministrator,
+      `/api/v1/artifacts/${published.id}/access`,
+      {
+        accessSetting: "public_link",
+        expectedAccessSetting: "account_required",
+        expectedCurrentVersionId: published.currentVersionId,
+      },
+      "PATCH",
+    );
+    expect(stale.status).toBe(409);
+    expect(failureSchema.parse(await stale.json()).error.code).toBe("ARTIFACT_MUTATION_CONFLICT");
     expect((await readArtifact(plainMember, published.id)).status).toBe(404);
     const kept = await readArtifact(firstAdministrator, published.id);
     expect(kept.status).toBe(200);

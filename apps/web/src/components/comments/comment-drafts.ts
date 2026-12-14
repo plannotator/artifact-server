@@ -185,7 +185,7 @@ export interface CommentDraft {
   readonly initialBody: string;
   readonly onBodyChange: (body: string) => void;
   readonly onDiscard: () => void;
-  readonly onPosted: () => void;
+  readonly post: (submit: () => Promise<boolean>) => Promise<boolean>;
   readonly restored: boolean;
 }
 
@@ -197,8 +197,18 @@ export function useCommentDraft(context: DraftContext): CommentDraft {
   const onBodyChange = useCallback((body: string) => {
     writeDraft(contextRef.current, body);
   }, []);
-  const onPosted = useCallback(() => {
+  const onDiscard = useCallback(() => {
     clearDraft(contextRef.current);
+  }, []);
+  const post = useCallback(async (submit: () => Promise<boolean>) => {
+    // The same conversation may have been opened and edited again by the
+    // time this response arrives. Only clear the text we actually submitted.
+    const submitted = contextRef.current;
+    const key = draftKey(submitted);
+    const snapshot = memory.get(key);
+    const accepted = await submit();
+    if (accepted && snapshot !== undefined && memory.get(key) === snapshot) clearDraft(submitted);
+    return accepted;
   }, []);
   useEffect(() => () => {
     // Unmounting mid-debounce must not lose the mirror write.
@@ -214,8 +224,8 @@ export function useCommentDraft(context: DraftContext): CommentDraft {
   return useMemo(() => ({
     initialBody,
     onBodyChange,
-    onDiscard: onPosted,
-    onPosted,
+    onDiscard,
+    post,
     restored: initialBody.trim() !== "",
-  }), [initialBody, onBodyChange, onPosted]);
+  }), [initialBody, onBodyChange, onDiscard, post]);
 }

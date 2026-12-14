@@ -14,13 +14,12 @@ import {
   InvalidPagination,
 } from "../core/errors.js";
 import type {Principal} from "../core/identity.js";
-import {
-  accessSettings,
-  type ArtifactRecord,
-  type ArtifactState,
-  type PageCursor,
-  type ProjectRecord,
-  type VersionRecord,
+import type {
+  ArtifactRecord,
+  ArtifactState,
+  PageCursor,
+  ProjectRecord,
+  VersionRecord,
 } from "../core/model.js";
 
 const maximumPageSize = 100;
@@ -163,8 +162,7 @@ function makePublicLinkAdministrationService(
     return yield* Effect.forEach(
       command.items,
       (item) =>
-        artifacts.changeAccess({
-          accessSetting: accessSettings.accountRequired,
+        artifacts.makePublicLinkPrivate({
           artifactId: item.artifactId,
           expectedCurrentVersionId: item.expectedCurrentVersionId,
           idempotencyKey: item.idempotencyKey,

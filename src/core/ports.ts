@@ -151,6 +151,8 @@ export interface RestoreArtifactVersion {
 /** Values used to atomically change one artifact's read setting. */
 export interface ChangeArtifactAccessSetting {
   readonly accessSetting: AccessSetting;
+  /** Compare inside the write transaction, after checking for an idempotent replay. */
+  readonly expectedAccessSetting: AccessSetting;
   readonly artifactId: string;
   readonly authorizedByPrincipalId: string | null;
   readonly createdAt: string;

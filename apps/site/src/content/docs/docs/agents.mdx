@@ -12,7 +12,7 @@ Artifact Server sends review comments to the agent that did the work. You commen
     An extension in the agent's harness registers it with your Artifact Server and polls for work. The agent appears in the review as a presence avatar. Its status ring shows whether it is idle, thinking, or replying.
   </Step>
   <Step title="You review and send">
-    Leave comments on the version. The main control reads **Send all open (N) to ‹agent›**. One click sends the batch. An Undo toast appears for the next few seconds. To send one comment, use the send control on its card.
+    Open **Comments** on the version you want reviewed. Check the destination before selecting **Send all open (N) to ‹agent›**. One click sends the batch. To send one thread, use the send control on that thread. If no agent is available, **Connect agent** opens the connection options.
   </Step>
   <Step title="The agent replies and resolves">
     The agent receives the bundle as follow-up work after its current task. The agent reads each thread, replies, and resolves the completed work. The review shows each reply with the agent's identity.
@@ -155,6 +155,14 @@ Pick the agent you use. The choice is remembered across pages.
 ## Several agents at once
 
 With more than one connected agent, the send control becomes a split button. The main button uses the last agent selected for this project. The menu lists the other agents and their presence states. If that agent disconnects, the control asks you to select another agent.
+
+If two sessions have the same name, use the folder and session details to tell them apart. Select an agent’s icon to check its status.
+
+## Check a send or cancel it
+
+Select **Undo** just after sending or choose **Sent** in the comment filter. A queued or claimed send still offers **Cancel send**. Canceling a batch returns the entire batch to **Open**. Once the agent receives the comments, you can no longer cancel.
+
+**Delivered** means the agent received the work. **Addressed** means all comments in that send have been resolved. If only part of a batch went through, **Retry remaining** sends just the outstanding comments.
 
 ## Build an extension for another agent
 

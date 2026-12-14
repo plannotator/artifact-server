@@ -1,16 +1,16 @@
-import {useEffect, useId, useRef, useState} from "react";
-import {z} from "zod";
+import {useId, useRef, useState} from "react";
 
 import {ArrowDown01Icon} from "@hugeicons/core-free-icons";
 import {HugeiconsIcon} from "@hugeicons/react";
 
 import {api, type AgentDispatch, type AgentPresence} from "@/api/client";
-import type {DispatchBundle} from "@/components/dispatch/dispatch-bundle";
+import {bundleOf, type DispatchBundle} from "@/components/dispatch/dispatch-bundle";
 import {
   maximumDispatchBundleSize,
   maximumDispatchNoteCharacters,
 } from "@/components/dispatch/dispatch-limits";
 import type {DispatchFeedback} from "@/components/dispatch/dispatch-toast";
+import type {AgentDestination} from "@/components/dispatch/use-agent-destination";
 import {PresenceGlyph, presenceRing} from "@/components/dispatch/presence-avatar";
 import {Button} from "@/components/ui/button";
 import {
@@ -29,38 +29,6 @@ import {errorMessage, formatRelativeTime} from "@/lib/presentation";
 
 function annotationCount(count: number): string {
   return count === 1 ? "1 annotation" : `${count} annotations`;
-}
-
-function defaultAgentStorageKey(principalId: string, projectId: string): string {
-  return `dispatch-default:${principalId}:${projectId}`;
-}
-
-interface RememberedAgent {
-  readonly displayName: string;
-  readonly id: string;
-}
-
-interface RememberedAgentPreference {
-  readonly agent: RememberedAgent | null;
-  readonly storageKey: string;
-}
-
-const rememberedAgentSchema = z.object({
-  displayName: z.string().min(1),
-  id: z.string().min(1),
-});
-
-function readRememberedAgent(storageKey: string): RememberedAgent | null {
-  const stored = window.localStorage.getItem(storageKey);
-  if (stored === null) return null;
-  try {
-    const parsed = rememberedAgentSchema.safeParse(JSON.parse(stored));
-    if (parsed.success) return parsed.data;
-  } catch {
-    // Invalid local convenience state is disposable; it is never authority.
-  }
-  window.localStorage.removeItem(storageKey);
-  return null;
 }
 
 function dispatchBatches(threadIds: readonly string[]): readonly (readonly string[])[] {
@@ -122,31 +90,28 @@ async function createDispatchBatches(
  * split into ordered batches while one human click remains the initiating act.
  */
 export function SendToAgentControl({
-  agents,
+  destination,
   buttonSize = "xs",
   buttonVariant = "outline",
   feedback,
   label,
-  onSent,
+  onRefresh,
   oneAgentLabel,
   openCount,
-  principalId,
   projectId,
   reasonDisplay = "inline",
   resolveBundle,
 }: {
-  /** The polled presence list, or null while the surface is reading it. */
-  readonly agents: readonly AgentPresence[] | null;
+  readonly destination: AgentDestination;
   readonly buttonSize?: "default" | "sm" | "xs";
   readonly buttonVariant?: "default" | "outline" | "secondary";
   readonly feedback: DispatchFeedback;
   /** Label used before the first destination is chosen. */
   readonly label: string;
-  readonly onSent: () => Promise<void>;
+  readonly onRefresh: () => Promise<void>;
   /** Exact number of open, undispatched annotations represented. */
   readonly openCount: number;
   readonly oneAgentLabel?: (name: string) => string;
-  readonly principalId: string;
   readonly projectId: string;
   /** Whether this control repeats its disabled-state explanation beside the buttons. */
   readonly reasonDisplay?: "hidden" | "inline";
@@ -161,61 +126,25 @@ export function SendToAgentControl({
   const [bundle, setBundle] = useState<DispatchBundle | null>(null);
   const [agentId, setAgentId] = useState<string | null>(null);
   const [note, setNote] = useState("");
-  const [error, setError] = useState<Error | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const attemptKeys = useRef<readonly string[]>([]);
   const dialogId = useId();
-  const storageKey = defaultAgentStorageKey(principalId, projectId);
-  const [rememberedPreference, setRememberedPreference] =
-    useState<RememberedAgentPreference>(() => ({
-      agent: readRememberedAgent(storageKey),
-      storageKey,
-    }));
-
-  useEffect(() => {
-    setRememberedPreference({
-      agent: readRememberedAgent(storageKey),
-      storageKey,
-    });
-  }, [storageKey]);
-
-  const rememberedDefault = rememberedPreference.storageKey === storageKey
-    ? rememberedPreference.agent
-    : null;
-  const knownConnected = agents?.filter((agent) => agent.connected) ?? null;
-  const rememberedAgent = agents?.find((agent) => agent.id === rememberedDefault?.id) ?? null;
-  const rememberedDefaultMissing = agents !== null
-    && rememberedDefault !== null
-    && rememberedAgent === null;
-
-  useEffect(() => {
-    if (!rememberedDefaultMissing) return;
-    window.localStorage.removeItem(storageKey);
-    setRememberedPreference({agent: null, storageKey});
-  }, [rememberedDefaultMissing, storageKey]);
-
-  const mainAgent = rememberedAgent?.connected === true
-    ? rememberedAgent
-    : (rememberedDefault === null || rememberedDefaultMissing)
-        && knownConnected?.length === 1
-      ? knownConnected[0] ?? null
-      : null;
-  const disconnectedDefaultName = rememberedAgent !== null && !rememberedAgent.connected
-    ? rememberedAgent.displayName
-    : null;
-  const noAgents = knownConnected !== null && knownConnected.length === 0;
+  const primary = useRef<HTMLButtonElement>(null);
+  const {mainAgent, disconnectedName, connected, busy, setBusy} = destination;
+  const noAgents = connected.length === 0;
   const nothingToSend = openCount === 0;
   const mainReason = nothingToSend
     ? "Nothing open to send."
-    : disconnectedDefaultName !== null
-      ? `${disconnectedDefaultName} disconnected — pick another`
+    : disconnectedName !== null
+      ? `${disconnectedName} disconnected — pick another`
       : noAgents
         ? "No agent connected — connect one to send."
         : null;
   const mainLabel = mainAgent === null
-    ? disconnectedDefaultName === null || oneAgentLabel === undefined
+    ? disconnectedName === null || oneAgentLabel === undefined
       ? label
-      : oneAgentLabel(disconnectedDefaultName)
+      : oneAgentLabel(disconnectedName)
     : oneAgentLabel === undefined
       ? label
       : oneAgentLabel(mainAgent.displayName);
@@ -224,44 +153,23 @@ export function SendToAgentControl({
   const connectedDialogAgents = dialogAgents.filter((agent) => agent.connected);
   const threadIds = bundle?.threadIds ?? [];
 
-  const rememberAgent = (agent: AgentPresence): void => {
-    const next = {displayName: agent.displayName, id: agent.id};
-    window.localStorage.setItem(storageKey, JSON.stringify(next));
-    setRememberedPreference({agent: next, storageKey});
-  };
-
-  const reportAttempt = async (
-    agent: AgentPresence,
-    resolved: DispatchBundle,
-    result: DispatchAttemptResult,
-  ): Promise<void> => {
-    if (result.dispatches.length > 0) {
-      rememberAgent(agent);
-      const sentCount = result.dispatches.reduce(
-        (count, dispatch) => count + dispatch.threadIds.length,
-        0,
-      );
-      if (result.failure === null) {
-        feedback.sent({agent, dispatches: result.dispatches});
-      } else {
-        feedback.sent({
-          agent,
-          dispatches: result.dispatches,
-          incompleteCount: resolved.threadIds.length - sentCount,
-        });
-      }
-      await onSent();
-      return;
-    }
-    feedback.sendFailed(result.failure ?? new Error("Sending failed."));
-  };
-
   const dispatchTo = async (
     agent: AgentPresence,
     resolved: DispatchBundle,
     dispatchNote: string | null,
     keys: readonly string[],
-  ): Promise<void> => {
+  ): Promise<string | null> => {
+    // Presence may have gone stale while a menu or the note was open.
+    // Recheck the exact registration, never a peer with the same name.
+    const listed = await api.agentPresence();
+    const latest = listed.find((item) => item.id === agent.id);
+    if (!latest?.connected || latest.workingDirectory !== agent.workingDirectory ||
+        latest.displayName !== agent.displayName) {
+      setAgentId(null);
+      setDialogAgents(listed);
+      await onRefresh();
+      return `${agent.displayName} is no longer available. Choose a connected agent.`;
+    }
     const result = await createDispatchBatches(
       projectId,
       agent.id,
@@ -269,28 +177,47 @@ export function SendToAgentControl({
       dispatchBatches(resolved.threadIds),
       keys,
     );
-    await reportAttempt(agent, resolved, result);
+    if (result.dispatches.length === 0) throw result.failure ?? new Error("Sending failed.");
+    destination.remember(agent);
+    const sentCount = result.dispatches.reduce((count, dispatch) => count + dispatch.threadIds.length, 0);
+    const remaining = resolved.threadIds.slice(sentCount);
+    if (remaining.length === 0) {
+      feedback.sent({agent, dispatches: result.dispatches});
+    } else {
+      feedback.sent({
+        agent,
+        dispatches: result.dispatches,
+        remaining: {
+          ids: remaining,
+          retry: () => dispatchTo(agent, bundleOf(remaining), dispatchNote, keys.slice(result.dispatches.length)),
+        },
+      });
+    }
+    await onRefresh();
+    return null;
   };
 
   const quickSend = async (agent: AgentPresence): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
     setQuickPending(true);
     try {
       const resolved = await resolveBundle();
       if (resolved.threadIds.length === 0) {
-        feedback.sendFailed(new Error("Nothing open to send."));
+        feedback.sendFailed("Nothing open to send.");
         return;
       }
-      await dispatchTo(
+      const issue = await dispatchTo(
         agent,
         resolved,
         null,
         dispatchBatches(resolved.threadIds).map(() => crypto.randomUUID()),
       );
+      if (issue !== null) feedback.sendFailed(issue);
     } catch (caught) {
-      feedback.sendFailed(
-        caught instanceof Error ? caught : new Error("Sending failed."),
-      );
+      feedback.sendFailed(caught instanceof Error ? errorMessage(caught) : "Sending failed.");
     } finally {
+      setBusy(false);
       setQuickPending(false);
     }
   };
@@ -306,21 +233,18 @@ export function SendToAgentControl({
       ]);
       setDialogAgents(listedAgents);
       setBundle(resolved);
-      const preferred = listedAgents.find((agent) =>
-        agent.id === rememberedDefault?.id && agent.connected
-      ) ?? listedAgents.find((agent) => agent.connected) ?? null;
+      const preferred = listedAgents.find((agent) => agent.id === mainAgent?.id && agent.connected);
       setAgentId(preferred?.id ?? null);
       setNow(Date.now());
     } catch (caught) {
-      setError(
-        caught instanceof Error ? caught : new Error("Agent loading failed."),
-      );
+      setError(caught instanceof Error ? errorMessage(caught) : "Couldn’t load agents.");
     } finally {
       setLoading(false);
     }
   };
 
   const changeNoteOpen = (nextOpen: boolean): void => {
+    if (pending) return;
     setNoteOpen(nextOpen);
     if (nextOpen) {
       void prepareNote();
@@ -338,40 +262,46 @@ export function SendToAgentControl({
     const chosen = dialogAgents.find((agent) =>
       agent.id === agentId && agent.connected
     ) ?? null;
-    if (chosen === null || bundle === null || threadIds.length === 0 || noteTooLong) return;
+    if (busy || chosen === null || bundle === null || threadIds.length === 0 || noteTooLong) return;
     const batches = dispatchBatches(threadIds);
     if (attemptKeys.current.length !== batches.length) {
       attemptKeys.current = batches.map(() => crypto.randomUUID());
     }
+    setBusy(true);
     setPending(true);
     setError(null);
     try {
-      await dispatchTo(
+      const issue = await dispatchTo(
         chosen,
         bundle,
         trimmedNote === "" ? null : trimmedNote,
         attemptKeys.current,
       );
-      changeNoteOpen(false);
+      if (issue === null) changeNoteOpen(false);
+      else setError(issue);
     } catch (caught) {
-      setError(caught instanceof Error ? caught : new Error("Sending failed."));
+      setError(caught instanceof Error ? errorMessage(caught) : "Sending failed.");
     } finally {
+      setBusy(false);
       setPending(false);
     }
   };
 
-  const menuAgents = knownConnected?.filter((agent) =>
-    mainAgent === null || agent.id !== mainAgent.id
-  ) ?? [];
-  const caretDisabled = agents === null || noAgents || nothingToSend || quickPending;
+  const menuAgents = connected.filter((agent) => agent.id !== mainAgent?.id);
+  const caretDisabled = noAgents || nothingToSend || busy;
+  const folder = mainAgent !== null && destination.ambiguous(mainAgent)
+    ? destination.directory(mainAgent) : null;
 
   return (
     <div className="as-send-to-agent inline-flex flex-wrap items-center gap-2">
       <span className="as-send-to-agent__buttons inline-flex">
         <Button
-          aria-busy={quickPending || agents === null}
+          aria-busy={quickPending}
+          aria-label={folder === null ? undefined : `${mainLabel} · ${folder}`}
+          ref={primary}
+          title={mainReason ?? (folder === null ? mainLabel : `${mainLabel} · ${folder}`)}
           className="as-send-to-agent__primary"
-          disabled={mainAgent === null || mainReason !== null || quickPending}
+          disabled={mainAgent === null || mainReason !== null || busy}
           onClick={() => {
             if (mainAgent !== null) void quickSend(mainAgent);
           }}
@@ -379,12 +309,7 @@ export function SendToAgentControl({
           type="button"
           variant={buttonVariant}
         >
-          {agents === null ? (
-            <span
-              aria-hidden
-              className="size-3 animate-spin rounded-full border border-current border-t-transparent motion-reduce:animate-none"
-            />
-          ) : mainAgent === null ? null : (
+          {mainAgent === null ? null : (
             <PresenceGlyph
               className="-my-1"
               kind={mainAgent.kind}
@@ -410,7 +335,7 @@ export function SendToAgentControl({
           >
             <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.8} />
           </PopoverTrigger>
-          <PopoverContent align="end" className="w-80 gap-2 p-2">
+          <PopoverContent align="end" aria-label="Send options" className="as-agent-options gap-2 p-2">
             {menuAgents.length === 0 ? null : (
               <div className="grid gap-1">
                 {menuAgents.map((agent) => (
@@ -419,16 +344,24 @@ export function SendToAgentControl({
                     key={agent.id}
                     onClick={() => {
                       setMenuOpen(false);
-                      void quickSend(agent);
+                      if (destination.ambiguous(agent)) {
+                        destination.choose(agent);
+                        window.requestAnimationFrame(() => primary.current?.focus());
+                      } else {
+                        void quickSend(agent);
+                      }
                     }}
                     type="button"
                   >
                     <PresenceGlyph kind={agent.kind} ring={presenceRing(agent)} />
-                    <span className="min-w-0">
-                      <strong className="block truncate text-sm">{agent.displayName}</strong>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {agent.workingDirectory}
+                    <span className="min-w-0 flex-1">
+                      <strong className="block text-sm"><bdi>{agent.displayName}</bdi></strong>
+                      <span className="block text-xs text-muted-foreground" dir="auto">
+                        {destination.directory(agent)}
                       </span>
+                    </span>
+                    <span className="as-agent-options__verb">
+                      {destination.ambiguous(agent) ? "Choose" : "Send"}
                     </span>
                   </button>
                 ))}
@@ -447,6 +380,12 @@ export function SendToAgentControl({
           </PopoverContent>
         </Popover>
       </span>
+      {folder === null || reasonDisplay === "hidden" ? null : (
+        <span className="as-agent-folder" dir="auto">{folder}</span>
+      )}
+      {mainAgent?.capabilities?.evidence === "mailbox" && !nothingToSend && reasonDisplay !== "hidden" ? (
+        <span className="as-agent-hint">Waits for the agent’s next check-in.</span>
+      ) : null}
       {mainReason === null || reasonDisplay === "hidden" ? null : (
         <span className="text-xs text-muted-foreground" role="status">
           {mainReason}
@@ -458,13 +397,12 @@ export function SendToAgentControl({
           <DialogHeader>
             <DialogTitle>Send with a note</DialogTitle>
             <DialogDescription>
-              The annotations in this send leave the open list when it succeeds.
-              Undo can call them back while the agent has not completed the send.
+              Sent comments leave Open. You can cancel until the agent receives them.
             </DialogDescription>
           </DialogHeader>
 
           {error === null ? null : (
-            <p className="text-sm leading-6 text-destructive">{errorMessage(error)}</p>
+            <p className="text-sm leading-6 text-destructive" role="alert">{error}</p>
           )}
 
           {loading ? (
@@ -477,7 +415,7 @@ export function SendToAgentControl({
             <>
               <fieldset className="grid gap-2">
                 <legend className="mb-2 text-xs font-semibold tracking-wide uppercase">
-                  Connected agents
+                  Destination
                 </legend>
                 {dialogAgents.map((agent) => (
                   <label className="flex items-start gap-3 border p-3" key={agent.id}>
@@ -503,7 +441,7 @@ export function SendToAgentControl({
                         {agent.displayName}
                       </span>
                       <span className="block font-mono text-xs break-all text-muted-foreground">
-                        {agent.workingDirectory}
+                        {destination.directory(agent)}
                       </span>
                       <span className="block text-xs text-muted-foreground">
                         {agent.connected
@@ -522,8 +460,11 @@ export function SendToAgentControl({
                   aria-invalid={noteTooLong}
                   disabled={pending}
                   id={`${dialogId}-note`}
-                  onChange={(event) => setNote(event.currentTarget.value)}
-                  placeholder="Optional context for the whole bundle."
+                  onChange={(event) => {
+                    setNote(event.currentTarget.value);
+                    attemptKeys.current = [];
+                  }}
+                  placeholder="What should the agent do with these comments?"
                   value={note}
                 />
                 {noteTooLong ? (
@@ -543,7 +484,7 @@ export function SendToAgentControl({
             </DialogClose>
             {connectedDialogAgents.length === 0 ? null : (
               <Button
-                disabled={pending || loading || agentId === null
+                disabled={busy || pending || loading || agentId === null
                   || threadIds.length === 0 || noteTooLong}
                 onClick={() => void sendWithNote()}
                 type="button"

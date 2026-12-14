@@ -1623,6 +1623,9 @@ export class SqliteArtifactRepository implements
           artifact,
           command.expectedCurrentVersionId,
         );
+        if (artifact.accessSetting !== command.expectedAccessSetting) {
+          throw changedDuringManagement();
+        }
         const stored = storedAccessSetting(command.accessSetting);
         const update = this.#database
           .prepare(

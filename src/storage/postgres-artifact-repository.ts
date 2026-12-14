@@ -1461,7 +1461,10 @@ export class PostgresArtifactRepository implements
       "change_access",
       command.accessSetting,
       null,
-      (sql) => {
+      (sql, artifact) => {
+        if (artifact.accessSetting !== command.expectedAccessSetting) {
+          return Effect.fail(changedDuringManagement());
+        }
         const installationId = this.#installationId;
         const stored = storedAccessSetting(command.accessSetting);
         const update = sql`UPDATE artifacts

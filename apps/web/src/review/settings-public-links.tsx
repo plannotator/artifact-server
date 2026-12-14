@@ -1,572 +1,309 @@
-import {useEffect, useMemo, useState} from "react";
+import {useEffect, useMemo, useRef, useState} from "react";
 
+import {api, type PublicLinkItem, type PublicLinkPage} from "@/api/client";
+import {ErrorPanel, PageHeader, StatePanel} from "@/components/product";
+import {Button} from "@/components/ui/button";
+import {errorMessage} from "@/lib/presentation";
 import {
-  api,
-  type MakePublicLinkPrivateItem,
-  type PublicLinkItem,
-  type PublicLinkMutationResult,
-  type PublicLinkPage,
-} from "@/api/client";
-import {ErrorPanel, PageHeader, StatePanel, StatusBadge} from "@/components/product";
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-} from "@/components/ui/alert";
-import {Button, ButtonLink} from "@/components/ui/button";
-import {Checkbox} from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {formatTimestamp} from "@/lib/presentation";
+  linkKey,
+  prepareChange,
+  prepareRetry,
+  type LinkChange,
+  type LinkFailure,
+} from "./settings-public-link-changes.ts";
+import {PublicLinkDialog} from "./settings-public-link-dialog.tsx";
+import {PublicLinkInventory, ReleaseName} from "./settings-public-link-inventory.tsx";
 
 const maximumBulkSize = 100;
+type RequestKind = "reload" | "next" | "refresh";
 
-type FailedMutationResult = Extract<
-  PublicLinkMutationResult,
-  {readonly status: "failed"}
->;
-
-interface FailedMutation {
-  readonly command: MakePublicLinkPrivateItem;
-  readonly item: PublicLinkItem;
-  readonly result: FailedMutationResult;
+interface Confirmation {
+  readonly changes: readonly LinkChange[];
+  readonly origin: HTMLElement;
 }
 
-/** Administrator-only cross-project inventory and shutdown surface for public links. */
+/** Administrator-only inventory across all projects. Pages keep their own cursors while access changes. */
 export function PublicLinksScreen() {
   const [pages, setPages] = useState<readonly PublicLinkPage[]>([]);
   const [pageIndex, setPageIndex] = useState(0);
-  const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(new Set());
-  const [confirmation, setConfirmation] = useState<readonly PublicLinkItem[]>([]);
-  const [failures, setFailures] = useState<readonly FailedMutation[]>([]);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [failures, setFailures] = useState<readonly LinkFailure[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
-  const [selectionMessage, setSelectionMessage] = useState<string | null>(null);
-  const [error, setError] = useState<Error | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [pending, setPending] = useState(false);
+  const [limitReached, setLimitReached] = useState(false);
+  const [error, setError] = useState<{kind: RequestKind; cause: Error} | null>(null);
+  const [loading, setLoading] = useState<RequestKind | null>("reload");
+  const toolbar = useRef<HTMLDivElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const problem = useRef<HTMLDivElement>(null);
+  const busy = loading !== null;
+  const loaded = useMemo(() => pages.flatMap((page) => page.publicLinks), [pages]);
+  const current = pages[pageIndex];
+  const visible = current?.publicLinks ?? [];
+  const fullyLoaded = pages.at(-1)?.nextCursor === null;
+  const retryable = failures.filter(({result}) => result.retry !== "not_retryable");
 
-  const loadedItems = useMemo(
-    () => pages.flatMap((page) => page.publicLinks),
-    [pages],
-  );
-  const currentPage = pages[pageIndex] ?? null;
-  const visibleItems = currentPage?.publicLinks ?? [];
-  const selectedItems = loadedItems.filter((item) =>
-    selectedKeys.has(selectionKey(item))
-  );
-  const fullyLoaded = pages.length > 0 && pages.at(-1)?.nextCursor === null;
-  const allVisibleSelected = visibleItems.length > 0 && visibleItems.every((item) =>
-    selectedKeys.has(selectionKey(item))
-  );
-
-  const loadFirstPage = async () => {
-    setLoading(true);
+  const load = async (kind: "reload" | "next") => {
+    const cursor = kind === "reload" ? null : current?.nextCursor;
+    if (cursor === undefined || (kind === "next" && cursor === null)) return;
+    setLoading(kind);
     setError(null);
     try {
-      const firstPage = await api.publicLinks(null);
-      setPages([firstPage]);
-      setPageIndex(0);
-      setSelectedKeys(new Set());
-      setFailures([]);
+      const page = await api.publicLinks(cursor);
+      if (kind === "reload") {
+        setPages([page]);
+        setPageIndex(0);
+        setSelected(new Set());
+        setLimitReached(false);
+        setFailures([]);
+        setNotice(null);
+      } else {
+        setPages((previous) => [...previous, page]);
+        setPageIndex((index) => index + 1);
+      }
     } catch (caught) {
-      setError(caught instanceof Error ? caught : new Error("Public-link inventory failed."));
+      setError({kind, cause: caught instanceof Error ? caught : new Error("Couldn’t load public links.")});
     } finally {
-      setLoading(false);
+      setLoading(null);
     }
   };
-
+  useEffect(() => { void load("reload"); }, []);
   useEffect(() => {
-    void loadFirstPage();
-  }, []);
-
-  const showNextPage = async () => {
-    const cached = pages[pageIndex + 1];
-    if (cached !== undefined) {
-      setPageIndex((current) => current + 1);
-      return;
-    }
-    if (currentPage?.nextCursor === null || currentPage === null) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const nextPage = await api.publicLinks(currentPage.nextCursor);
-      setPages((current) => [...current, nextPage]);
-      setPageIndex((current) => current + 1);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught : new Error("Public-link page failed."));
-    } finally {
-      setLoading(false);
-    }
-  };
+    if (error !== null) problem.current?.focus();
+  }, [error]);
+  const lastPage = useRef(0);
+  useEffect(() => {
+    if (lastPage.current === pageIndex) return;
+    lastPage.current = pageIndex;
+    toolbar.current?.focus({preventScroll: true});
+    toolbar.current?.scrollIntoView({block: "start"});
+  }, [pageIndex]);
 
   const selectItems = (items: readonly PublicLinkItem[], checked: boolean) => {
-    setSelectionMessage(null);
-    setSelectedKeys((current) => {
-      const next = new Set(current);
-      for (const item of items) {
-        const key = selectionKey(item);
-        if (!checked) {
-          next.delete(key);
-          continue;
-        }
-        if (next.size >= maximumBulkSize && !next.has(key)) {
-          setSelectionMessage(
-            `Bulk changes are limited to ${maximumBulkSize} public links. Clear part of the selection before adding more.`,
-          );
-          break;
-        }
-        next.add(key);
-      }
-      return next;
-    });
+    const next = new Set(selected);
+    for (const item of items) {
+      if (checked) next.add(linkKey(item));
+      else next.delete(linkKey(item));
+    }
+    // A page selection is one action. Never silently add only part of it.
+    setLimitReached(next.size > maximumBulkSize);
+    if (next.size <= maximumBulkSize) setSelected(next);
   };
 
   const removeItems = (keys: ReadonlySet<string>) => {
-    setPages((current) => current.map((page) => ({
+    if (keys.size === 0) return;
+    setPages((previous) => previous.map((page) => ({
       ...page,
-      publicLinks: page.publicLinks.filter((item) => !keys.has(selectionKey(item))),
+      publicLinks: page.publicLinks.filter((item) => !keys.has(linkKey(item))),
     })));
-    setSelectedKeys((current) => {
-      const next = new Set(current);
-      for (const key of keys) next.delete(key);
-      return next;
-    });
+    setSelected((previous) => new Set([...previous].filter((key) => !keys.has(key))));
+    setLimitReached(false);
   };
 
-  const executeMutation = async (
-    items: readonly PublicLinkItem[],
-    commands: readonly MakePublicLinkPrivateItem[],
-    retainedFailures: readonly FailedMutation[] = [],
-  ) => {
-    setPending(true);
+  const confirm = (items: readonly PublicLinkItem[], origin: HTMLElement) => {
+    setConfirmation({changes: items.map(prepareChange), origin});
+  };
+
+  const reviewFailures = async () => {
+    const origin = retryButton.current;
+    if (origin === null) return;
+    setLoading("refresh");
     setError(null);
-    setNotice(null);
     try {
-      const response = await api.makePublicLinksPrivate(commands);
-      const itemByKey = new Map(items.map((item) => [selectionKey(item), item]));
-      const commandByKey = new Map(commands.map((command) => [commandKey(command), command]));
-      const succeeded = new Set<string>();
-      const nextFailures: FailedMutation[] = [...retainedFailures];
-      for (const result of response.results) {
-        const key = resultKey(result);
-        if (result.status === "made_private") {
-          succeeded.add(key);
-          continue;
-        }
-        const item = itemByKey.get(key);
-        const command = commandByKey.get(key);
-        if (item === undefined || command === undefined) {
-          throw new Error("A public-link mutation result did not match its bounded request.");
-        }
-        nextFailures.push({command, item, result});
+      const batch = retryable.slice(0, maximumBulkSize);
+      const refreshed = await Promise.all(batch.map(prepareRetry));
+      const alreadyPrivate = new Set(batch
+        .filter((_, index) => refreshed[index] === null)
+        .map(({item}) => linkKey(item)));
+      if (alreadyPrivate.size > 0) {
+        removeItems(alreadyPrivate);
+        setFailures((previous) => previous.filter(({item}) => !alreadyPrivate.has(linkKey(item))));
+        setNotice(`${alreadyPrivate.size} ${alreadyPrivate.size === 1 ? "link was" : "links were"} already private.`);
       }
-      removeItems(succeeded);
-      setFailures(nextFailures);
-      setSelectedKeys(new Set(nextFailures.map(({item}) => selectionKey(item))));
-      if (response.summary.succeeded > 0) {
-        setNotice(
-          `${response.summary.succeeded} public ${response.summary.succeeded === 1 ? "link is" : "links are"} now private. ${response.warning}`,
-        );
-      }
+      const changes = refreshed.filter((entry) => entry !== null);
+      if (changes.length > 0) setConfirmation({changes, origin});
     } catch (caught) {
-      setError(caught instanceof Error ? caught : new Error("Making public links private failed."));
+      setError({kind: "refresh", cause: caught instanceof Error ? caught : new Error("Couldn’t check access.")});
     } finally {
-      setPending(false);
+      setLoading(null);
     }
   };
 
-  const confirmMutation = async () => {
-    const items = confirmation;
-    setConfirmation([]);
-    await executeMutation(items, items.map(makePrivateCommand));
-  };
-
-  const retryFailures = async () => {
-    const retained = failures.filter(({result}) =>
-      result.retry === "not_retryable"
-    );
-    const retryable = failures.filter(({result}) =>
-      result.retry !== "not_retryable"
-    );
-    setPending(true);
-    setError(null);
-    try {
-      const prepared = await Promise.all(retryable.map(async (failure) => {
-        if (failure.result.retry === "same_command") return failure;
-        const details = await api.artifact(
-          failure.item.project.id,
-          failure.item.artifact.id,
-        );
-        if (details.artifact.accessSetting === "account_required") {
-          return {alreadyPrivate: failure.item} as const;
-        }
-        return {
-          command: {
-            ...failure.command,
-            expectedCurrentVersionId: details.artifact.currentVersionId,
-            idempotencyKey: crypto.randomUUID(),
-          },
-          item: {
-            ...failure.item,
-            artifact: details.artifact,
-            currentVersion: details.current.version,
-          },
-        } as const;
-      }));
-      const alreadyPrivate = new Set(prepared.flatMap((entry) =>
-        "alreadyPrivate" in entry ? [selectionKey(entry.alreadyPrivate)] : []
-      ));
-      removeItems(alreadyPrivate);
-      const ready = prepared.flatMap((entry) =>
-        "alreadyPrivate" in entry ? [] : [entry]
-      );
-      if (ready.length === 0) {
-        setFailures(retained);
-        if (alreadyPrivate.size > 0) {
-          setNotice("The remaining public links were already private when their current state was refreshed.");
-        }
-        return;
-      }
-      await executeMutation(
-        ready.map(({item}) => item),
-        ready.map(({command}) => command),
-        retained,
-      );
-    } catch (caught) {
-      setError(caught instanceof Error ? caught : new Error("Retrying public links failed."));
-    } finally {
-      setPending(false);
-    }
-  };
-
-  if (loading && pages.length === 0) {
-    return (
-      <StatePanel
-        description="Loading active public links across every project."
-        title="Loading public links"
-      />
-    );
-  }
-  if (error !== null && pages.length === 0) {
-    return <ErrorPanel error={error} onRetry={() => void loadFirstPage()} />;
+  if (pages.length === 0) {
+    return error === null
+      ? <StatePanel title="Loading public links" description="Checking access across all projects." />
+      : <ErrorPanel error={error.cause} onRetry={() => void load("reload")} />;
   }
 
+  const empty = loaded.length === 0 && fullyLoaded;
+  const summary = (
+    <span aria-atomic="true" className="as-public-links__counts" role="status">
+      <strong>{selected.size} selected</strong> · {loaded.length} loaded · {visible.length} visible
+    </span>
+  );
   return (
-    <div className="flex flex-col gap-8">
+    <div className="as-public-links">
       <PageHeader
         actions={(
-          <Button onClick={() => void loadFirstPage()} type="button" variant="outline">
-            Reload
+          <Button disabled={busy} onClick={() => void load("reload")} type="button" variant="outline">
+            {loading === "reload" ? "Reloading…" : "Reload"}
           </Button>
         )}
-        description="See every active artifact that currently allows public-link access, then make individual links or a bounded selection private."
-        eyebrow="Administration"
+        description="Review opens the version shown. Open raw follows the public link to the latest version."
         title="Public links"
       />
-
-      {error === null ? null : <ErrorPanel error={error} onRetry={() => void loadFirstPage()} />}
-      {notice === null ? null : (
-        <Alert>
-          <AlertTitle>Public access changed</AlertTitle>
-          <AlertDescription>{notice}</AlertDescription>
-        </Alert>
+      {error === null ? null : (
+        <div className="as-public-links__problem" ref={problem} role="alert" tabIndex={-1}>
+          <p>{errorMessage(error.cause)}</p>
+          <Button
+            disabled={busy}
+            onClick={() => error.kind === "refresh" ? void reviewFailures() : void load(error.kind)}
+            type="button"
+            variant="outline"
+          >
+            Try again
+          </Button>
+        </div>
       )}
-      {failures.length === 0 ? null : (
-        <Alert variant="destructive">
-          <AlertTitle>
-            {failures.length} {failures.length === 1 ? "link was" : "links were"} not changed
-          </AlertTitle>
-          <AlertDescription>
-            <ul className="mt-2 flex list-disc flex-col gap-1 pl-5 text-left text-sm">
-              {failures.map(({item, result}) => (
-                <li key={selectionKey(item)}>
-                  {item.project.name} / {item.artifact.name}: {result.error.message}
-                </li>
-              ))}
-            </ul>
-            {failures.some(({result}) => result.retry !== "not_retryable")
-              ? (
+      {notice === null && failures.length === 0 ? null : (
+        <div className="as-public-links__result" id="public-link-result" tabIndex={-1}>
+          {notice === null ? null : <p role="status">{notice}</p>}
+          {failures.length === 0 ? null : (
+            <>
+              <div role="alert">
+                <h2>{failures.length} {failures.length === 1 ? "link was" : "links were"} not changed</h2>
+              </div>
+              <ul aria-label="Unchanged public links" className="as-link-dialog__list" tabIndex={0}>
+                {failures.map(({item, result}) => (
+                  <li key={linkKey(item)}>
+                    <ReleaseName item={item} showId />
+                    <p>{result.retry === "refresh_current_version"
+                      ? "The release or access changed. Retry to check the latest version."
+                      : result.error.message}</p>
+                  </li>
+                ))}
+              </ul>
+              {retryable.length === 0 ? null : (
                 <Button
-                  className="mt-3"
-                  disabled={pending}
-                  onClick={() => void retryFailures()}
-                  size="sm"
+                  disabled={busy}
+                  onClick={() => void reviewFailures()}
+                  ref={retryButton}
                   type="button"
                   variant="outline"
                 >
-                  {pending ? "Retrying…" : "Retry failed"}
+                  {loading === "refresh" ? "Checking versions…" : retryable.length > maximumBulkSize
+                    ? `Retry first ${maximumBulkSize} failed`
+                    : "Retry failed"}
                 </Button>
-              )
-              : null}
-          </AlertDescription>
-        </Alert>
+              )}
+            </>
+          )}
+        </div>
       )}
-
-      {loadedItems.length === 0 && fullyLoaded
-        ? (
-          <StatePanel
-            description="No active artifact in this installation currently allows public-link access."
-            title="No public links"
+      {empty ? (
+        <StatePanel title="No public links" description="No artifacts are currently public in any project." />
+      ) : (
+        <>
+          <div aria-label={`Public links, page ${pageIndex + 1}`} className="as-public-links__toolbar" ref={toolbar} role="group" tabIndex={-1}>
+            <div className="as-public-links__choose">
+              {(visible.length !== loaded.length || !fullyLoaded) && (
+                <Button
+                  disabled={busy || visible.length === 0}
+                  onClick={() => selectItems(visible, true)}
+                  type="button"
+                  variant="outline"
+                >
+                  Select visible ({visible.length})
+                </Button>
+              )}
+              {(visible.length !== loaded.length || fullyLoaded) && (
+                <Button
+                  disabled={busy || loaded.length === 0 || loaded.length > maximumBulkSize}
+                  onClick={() => selectItems(loaded, true)}
+                  type="button"
+                  variant="outline"
+                >
+                  {fullyLoaded ? "Select all" : "Select all loaded"} ({loaded.length})
+                </Button>
+              )}
+            </div>
+            <span className="as-public-links__meta">Up to {maximumBulkSize} at a time</span>
+          </div>
+          <PublicLinkInventory
+            disabled={busy}
+            items={visible}
+            onChange={selectItems}
+            onConfirm={confirm}
+            selected={selected}
           />
-        )
-        : (
-          <>
-            <section
-              aria-label="Bulk selection"
-              className="flex flex-col gap-3 border p-4 sm:flex-row sm:items-center sm:justify-between"
+          <nav aria-label="Public links pagination" className="as-public-links__pagination">
+            <Button
+              disabled={busy || pageIndex === 0}
+              onClick={() => { setError(null); setPageIndex(pageIndex - 1); }}
+              type="button"
+              variant="outline"
             >
-              <div className="flex flex-wrap gap-2">
+              Previous
+            </Button>
+            <span>Page {pageIndex + 1}</span>
+            <Button
+              disabled={busy || current?.nextCursor === null}
+              onClick={() => {
+                if (pages[pageIndex + 1] === undefined) void load("next");
+                else { setError(null); setPageIndex(pageIndex + 1); }
+              }}
+              type="button"
+              variant="outline"
+            >
+              {loading === "next" ? "Loading…" : "Next"}
+            </Button>
+          </nav>
+          <section aria-label="Bulk selection" className="as-public-links__selection">
+            {summary}
+            {limitReached ? <p role="alert">Select up to {maximumBulkSize} links. Your selection hasn’t changed.</p> : null}
+            {selected.size === 0 ? null : (
+              <div className="as-public-links__actions">
                 <Button
-                  disabled={visibleItems.length === 0}
-                  onClick={() => selectItems(visibleItems, true)}
-                  size="sm"
-                  type="button"
-                  variant="outline"
-                >
-                  Select visible ({visibleItems.length})
-                </Button>
-                <Button
-                  disabled={loadedItems.length === 0 || loadedItems.length > maximumBulkSize}
-                  onClick={() => selectItems(loadedItems, true)}
-                  size="sm"
-                  type="button"
-                  variant="outline"
-                >
-                  {fullyLoaded ? "Select all" : "Select all loaded"} ({loadedItems.length})
-                </Button>
-                <Button
-                  disabled={selectedKeys.size === 0}
-                  onClick={() => setSelectedKeys(new Set())}
-                  size="sm"
+                  disabled={busy}
+                  onClick={() => {
+                    setSelected(new Set());
+                    setLimitReached(false);
+                    toolbar.current?.focus({preventScroll: true});
+                  }}
                   type="button"
                   variant="ghost"
                 >
                   Clear selection
                 </Button>
-              </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="text-sm text-muted-foreground">
-                  {selectedItems.length} selected · maximum {maximumBulkSize}
-                </span>
                 <Button
-                  disabled={pending || selectedItems.length === 0}
-                  onClick={() => setConfirmation(selectedItems)}
-                  size="sm"
+                  disabled={busy}
+                  onClick={(event) => confirm(loaded.filter((item) => selected.has(linkKey(item))), event.currentTarget)}
                   type="button"
                 >
-                  Make {selectedItems.length} private
+                  Make {selected.size} private
                 </Button>
               </div>
-              <p className="basis-full text-xs leading-5 text-muted-foreground sm:order-3">
-                {fullyLoaded
-                  ? "All inventory pages are loaded, so Select all covers every listed public link."
-                  : "More inventory pages exist. Select all loaded never includes pages you have not visited."}
-                {loadedItems.length > maximumBulkSize
-                  ? ` Select visible or choose up to ${maximumBulkSize} links for one bulk change.`
-                  : ""}
-              </p>
-              {selectionMessage === null ? null : (
-                <p className="basis-full text-sm text-destructive sm:order-4" role="alert">
-                  {selectionMessage}
-                </p>
-              )}
-            </section>
-
-            <div className="as-public-links-inventory">
-              <table aria-label="Public links inventory" className="as-public-links-table">
-                <colgroup>
-                  <col className="as-public-links-table__select-column" />
-                  <col className="as-public-links-table__artifact-column" />
-                  <col className="as-public-links-table__link-column" />
-                  <col className="as-public-links-table__actions-column" />
-                </colgroup>
-                <thead className="border-b bg-muted/50 text-xs tracking-widest text-muted-foreground uppercase">
-                  <tr>
-                    <th className="as-public-links-table__select-cell font-semibold">
-                      <Checkbox
-                        aria-label="Select all visible public links"
-                        checked={allVisibleSelected}
-                        onCheckedChange={(checked) => selectItems(visibleItems, checked)}
-                      />
-                    </th>
-                    <th className="font-semibold">Artifact</th>
-                    <th className="font-semibold">Public link</th>
-                    <th className="text-right font-semibold">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleItems.length === 0
-                    ? (
-                      <tr className="as-public-links-table__empty-row">
-                        <td className="text-center text-muted-foreground" colSpan={4}>
-                          {currentPage?.nextCursor === null
-                            ? "Every public link on this page is now private. Return to a previous page to inspect the remaining loaded links."
-                            : "Every public link on this loaded page is now private. Continue to the next page to inspect older public links."}
-                        </td>
-                      </tr>
-                    )
-                    : visibleItems.map((item) => {
-                    const selected = selectedKeys.has(selectionKey(item));
-                    return (
-                      <tr className="as-public-links-table__row" key={selectionKey(item)}>
-                        <td className="as-public-links-table__select-cell">
-                          <Checkbox
-                            aria-label={`Select ${item.artifact.name}`}
-                            checked={selected}
-                            onCheckedChange={(checked) => selectItems([item], checked)}
-                          />
-                        </td>
-                        <td className="as-public-links-table__artifact-cell">
-                          <div className="as-public-links-table__artifact-heading">
-                            <a
-                              className="as-public-links-table__artifact-link"
-                              href={`/review?${new URLSearchParams({
-                                artifact: item.artifact.id,
-                                project: item.project.id,
-                              })}`}
-                            >
-                              {item.artifact.name}
-                            </a>
-                            {item.project.archivedAt === null
-                              ? null
-                              : <StatusBadge>Archived</StatusBadge>}
-                          </div>
-                          <p className="as-public-links-table__meta">{item.project.name}</p>
-                        </td>
-                        <td className="as-public-links-table__link-cell">
-                          <a
-                            className="as-public-links-table__url"
-                            href={item.links.public}
-                            rel="noreferrer"
-                            target="_blank"
-                            title={item.links.public}
-                          >
-                            {item.links.public}
-                          </a>
-                          <p className="as-public-links-table__meta">
-                            <span>Version {item.currentVersion.number}</span>
-                            <span aria-hidden="true"> · </span>
-                            <span>Saved {formatTimestamp(item.currentVersion.createdAt)}</span>
-                          </p>
-                        </td>
-                        <td className="as-public-links-table__actions-cell">
-                          <div className="as-public-links-table__actions">
-                            <ButtonLink
-                              href={item.links.public}
-                              rel="noreferrer"
-                              size="xs"
-                              target="_blank"
-                              variant="outline"
-                            >
-                              Open
-                            </ButtonLink>
-                            <Button
-                              disabled={pending}
-                              onClick={() => setConfirmation([item])}
-                              size="xs"
-                              type="button"
-                              variant="ghost"
-                            >
-                              Make private
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                    })}
-                </tbody>
-              </table>
-            </div>
-
-            <nav aria-label="Public links pagination" className="flex items-center justify-between">
-              <Button
-                disabled={loading || pageIndex === 0}
-                onClick={() => setPageIndex((current) => current - 1)}
-                type="button"
-                variant="outline"
-              >
-                Previous
-              </Button>
-              <span className="text-sm text-muted-foreground">Page {pageIndex + 1}</span>
-              <Button
-                disabled={loading || currentPage?.nextCursor === null}
-                onClick={() => void showNextPage()}
-                type="button"
-                variant="outline"
-              >
-                {loading ? "Loading…" : "Next"}
-              </Button>
-            </nav>
-          </>
-        )}
-
-      <Dialog
-        onOpenChange={(open) => {
-          if (!open) setConfirmation([]);
-        }}
-        open={confirmation.length > 0}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              Make {confirmation.length} public {confirmation.length === 1 ? "link" : "links"} private?
-            </DialogTitle>
-            <DialogDescription>
-              New requests to successful items will require an admitted account. Copies already
-              downloaded or cached outside Artifact Server cannot be recalled.
-            </DialogDescription>
-          </DialogHeader>
-          <p className="text-sm leading-6 text-muted-foreground">
-            Each item is checked against the current version shown when you selected it. If an
-            artifact changed, that item fails without changing its access and can be retried after
-            refreshing its version.
-          </p>
-          <DialogFooter>
-            <Button
-              disabled={pending}
-              onClick={() => setConfirmation([])}
-              type="button"
-              variant="outline"
-            >
-              Cancel
-            </Button>
-            <Button
-              disabled={pending}
-              onClick={() => void confirmMutation()}
-              type="button"
-            >
-              {pending ? "Making private…" : "Make private"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            )}
+          </section>
+        </>
+      )}
+      {confirmation === null ? null : (
+        <PublicLinkDialog
+          changes={confirmation.changes}
+          key={confirmation.changes[0]?.command.idempotencyKey}
+          onClose={() => setConfirmation((pending) => pending === confirmation ? null : pending)}
+          onResult={({succeeded, failed, warning}) => {
+            const attempted = new Set(confirmation.changes.map(({item}) => linkKey(item)));
+            removeItems(succeeded);
+            setSelected((previous) => new Set([...previous].filter((key) => !attempted.has(key))));
+            setError(null);
+            setFailures([...failures.filter(({item}) => !attempted.has(linkKey(item))), ...failed]);
+            setNotice(succeeded.size === 0 ? null :
+              `${succeeded.size} public ${succeeded.size === 1 ? "link is" : "links are"} now private. ${warning}`);
+          }}
+          origin={confirmation.origin}
+        />
+      )}
     </div>
   );
-}
-
-function makePrivateCommand(item: PublicLinkItem): MakePublicLinkPrivateItem {
-  return {
-    artifactId: item.artifact.id,
-    expectedCurrentVersionId: item.artifact.currentVersionId,
-    idempotencyKey: crypto.randomUUID(),
-    projectId: item.project.id,
-  };
-}
-
-function selectionKey(item: PublicLinkItem): string {
-  return `${item.project.id}\0${item.artifact.id}`;
-}
-
-function commandKey(command: MakePublicLinkPrivateItem): string {
-  return `${command.projectId}\0${command.artifactId}`;
-}
-
-function resultKey(result: PublicLinkMutationResult): string {
-  return `${result.projectId}\0${result.artifactId}`;
 }

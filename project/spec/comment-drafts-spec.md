@@ -37,12 +37,12 @@ reload or browser restart restores them:
 Posting the comment deletes the store entry and the localStorage mirror;
 so does the explicit discard.
 
-Two behaviors added at build time, recorded here: a **failed** in-frame
-pinpoint submit stashes its text as the version's new-thread draft rather
-than losing it (only on failure — a success never leaves a draft); and
-because the app's only new-thread composer lives inside the
-`@plannotator/ui` viewer popup with no draft API, a minimal
-"Comment on this version" composer is the drafted new-thread surface.
+The viewer sends a selection to the Review shell. The shell owns the
+composer and saves the draft separately from whole-version comments.
+Selecting the same target again restores its draft. The key includes a
+digest of the file path and ordered targets so the storage key contains
+no quoted text. A failed post keeps the selection and text available for
+retry. Only a confirmed post or an explicit discard clears the draft.
 
 ## 3. Accepted trades (owner decision)
 

@@ -1,5 +1,6 @@
 import {expect, type Browser, type BrowserContext, type Page} from "@playwright/test";
 
+import type {Clock} from "../../src/core/ports.js";
 import {
   createTestInstallation,
   removeTestInstallation,
@@ -18,10 +19,14 @@ export interface BrowserFixture {
 
 export async function startBrowserFixture(
   browser: Browser,
-  options: {readonly timezoneId?: string} = {},
+  {clock, ...options}: {
+    readonly clock?: Clock;
+    readonly hasTouch?: boolean;
+    readonly timezoneId?: string;
+  } = {},
 ): Promise<BrowserFixture> {
   const installation = await createTestInstallation();
-  const server = await startTestServer(installation);
+  const server = await startTestServer(installation, clock === undefined ? {} : {clock});
   const context = await browser.newContext(options);
   const page = await context.newPage();
   return {context, installation, page, server};
@@ -58,7 +63,8 @@ export async function browserStorage(page: Page): Promise<{
     indexedDatabaseNames: (await indexedDB.databases())
       .map((database) => database.name)
       .filter((name): name is string => name !== undefined),
-    localStorageKeys: Object.keys(localStorage),
+    // Browsers enumerate the same stored preferences in different orders.
+    localStorageKeys: Object.keys(localStorage).toSorted(),
     sessionStorageKeys: Object.keys(sessionStorage),
   }));
 }

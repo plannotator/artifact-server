@@ -108,7 +108,7 @@ export function SettingsProjects({
             </DialogContent>
           </Dialog>
         ) : undefined}
-        description="Create projects, open their artifacts, or manage their lifecycle."
+        description="Open a project’s artifacts, change its name, or archive it."
         title="Projects"
       />
 
@@ -118,8 +118,8 @@ export function SettingsProjects({
           title="No projects"
         />
       ) : (
-        <div className="overflow-x-auto border">
-          <table className="w-full min-w-2xl text-left text-sm">
+        <div className="as-settings-table as-projects-table">
+          <table className="w-full text-left text-sm">
             <thead className="border-b bg-muted/50 text-xs tracking-widest text-muted-foreground uppercase">
               <tr>
                 <th className="px-4 py-3 font-semibold">Project</th>
@@ -144,7 +144,7 @@ export function SettingsProjects({
                       {project.archivedAt === null ? "Active" : "Archived"}
                     </StatusBadge>
                   </td>
-                  <td className="px-4 py-4 whitespace-nowrap text-muted-foreground">
+                  <td className="px-4 py-4 text-muted-foreground"><span className="as-settings-table__label">Created </span>
                     {formatTimestamp(project.createdAt)}
                   </td>
                   <td className="px-4 py-4">

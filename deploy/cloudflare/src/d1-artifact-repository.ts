@@ -2785,6 +2785,14 @@ export function createD1ArtifactRepository(
         ]
         : [];
       return applyManagementMutation(command, artifactActionKinds.changeAccess, [
+        // D1 batches are atomic. Check access inside the batch, before revocations or audit writes.
+        ...mutationGuardStatements(
+          `access:${command.projectId}:${command.idempotencyKey}`,
+          `SELECT 1 FROM artifacts
+           WHERE project_id = ? AND id = ? AND current_version_id = ?
+             AND deleted_at IS NULL AND ${accessSettingSql()} = ?`,
+          [command.projectId, command.artifactId, command.expectedCurrentVersionId, command.expectedAccessSetting],
+        ),
         database.prepare(`
           UPDATE artifacts SET access_setting = ?, restricted = ?
           WHERE project_id = ? AND id = ? AND current_version_id = ? AND deleted_at IS NULL

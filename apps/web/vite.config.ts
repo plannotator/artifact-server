@@ -7,6 +7,14 @@ import {diagramSandboxPlugin} from "./diagram-sandbox-plugin.ts";
 export default defineConfig({
   build: {
     emptyOutDir: true,
+    // WebKit can reuse a failed module preload even after a full reload.
+    // Let import() fetch Settings itself. Keep its CSS and shared dependencies.
+    modulePreload: {
+      resolveDependencies: (file, dependencies, {hostType}) =>
+        hostType === "js" && file.startsWith("assets/review-settings-")
+          ? dependencies.filter((dependency) => dependency !== file)
+          : dependencies,
+    },
     outDir: "../../dist/web",
     rollupOptions: {
       // Review is the only trusted application. The isolated frame remains a

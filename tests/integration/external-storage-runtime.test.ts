@@ -2396,6 +2396,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
 
       const restrict = {
         accessSetting: "restricted",
+        expectedAccessSetting: "public_link",
         artifactId: kept.body.artifact.id,
         authorizedByPrincipalId: null,
         createdAt: new Date().toISOString(),
@@ -2412,6 +2413,15 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
         artifact: {accessSetting: "restricted"},
         replayed: true,
       });
+
+      await expect(repository.changeAccessSetting({
+        ...restrict,
+        accessSetting: "account_required",
+        idempotencyKey: `stale-access-${randomUUID()}`,
+        inputDigest: "stale-access",
+      })).rejects.toMatchObject({_tag: "ArtifactMutationConflict"});
+      expect((await repository.findArtifact(projectId, kept.body.artifact.id))
+        ?.accessSetting).toBe("restricted");
 
       const listedFor = async (
         restrictedScope: Parameters<typeof repository.listArtifacts>[0]["restrictedScope"],

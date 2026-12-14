@@ -69,8 +69,8 @@ export function errorMessage(error: Error): string {
 export function accessSettingLabel(
   value: "account_required" | "public_link" | "restricted",
 ): string {
-  if (value === "restricted") return "Only me";
-  return value === "account_required" ? "Account required" : "Public link";
+  if (value === "restricted") return "Restricted";
+  return value === "account_required" ? "Members" : "Public link";
 }
 
 /** Converts one action kind into compact action-history text. */

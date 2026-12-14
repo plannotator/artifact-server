@@ -1,0 +1,341 @@
+.as-share-positioner {
+  isolation: isolate;
+  z-index: 50;
+}
+
+.as-share-backdrop {
+  background: rgb(0 0 0 / 12%);
+  inset: 0;
+  position: fixed;
+  transition: opacity 140ms ease;
+  z-index: 49;
+}
+
+.as-share-backdrop[data-starting-style],
+.as-share-backdrop[data-ending-style] {
+  opacity: 0;
+}
+
+:root[data-review-theme="dawn"] .as-share-backdrop {
+  background: rgb(0 0 0 / 7%);
+}
+
+:root[data-review-theme="dawn"] .as-share-popover {
+  box-shadow:
+    0 1.75rem 5rem rgb(0 0 0 / 20%),
+    0 0.35rem 1.2rem rgb(0 0 0 / 10%);
+}
+
+.as-share-popover {
+  background: var(--as-surface);
+  border: 1px solid var(--as-border-strong);
+  border-radius: 0.875rem;
+  box-shadow: 0 1.25rem 3.5rem rgb(0 0 0 / 40%), 0 3px 14px rgb(0 0 0 / 18%);
+  color: var(--as-text);
+  font-size: 0.875rem;
+  line-height: 1.4;
+  max-height: min(calc(100dvh - 1.5rem), var(--available-height, 100dvh));
+  outline: none;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: 4rem;
+  transform-origin: var(--transform-origin);
+  transition: transform 150ms cubic-bezier(.2,.7,.2,1);
+  width: min(25.5rem, calc(100vw - 1rem));
+}
+
+.as-share-popover[data-starting-style],
+.as-share-popover[data-ending-style] {
+  transform: translateY(-0.2rem) scale(0.988);
+}
+
+.as-share-popover__header,
+.as-share-files > header,
+.as-share-agents,
+.as-share-audience,
+.as-share-mode {
+  align-items: center;
+  display: flex;
+  gap: 0.5rem;
+  justify-content: space-between;
+}
+
+.as-share-popover__header {
+  background: var(--as-surface);
+  border-bottom: 1px solid var(--as-border);
+  gap: 0.375rem;
+  padding: 0.625rem 0.625rem 0.625rem 1rem;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.as-share-popover__header > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.as-share-popover :is(h2, h3, h4, p) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.as-share-popover :is(h2, h3, h4) {
+  font-weight: 600;
+}
+
+.as-share-popover h2 {
+  font-size: 1rem;
+  outline: none;
+}
+
+.as-share-popover__header :is(h2, p) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.as-share-popover :is(h3, h4) {
+  font-size: inherit;
+}
+
+.as-share-popover p {
+  color: var(--as-subtle);
+  font-size: 0.8125rem;
+  margin-block: 0.18rem 0.45rem;
+}
+
+.as-share-popover .as-share-path {
+  color: var(--as-text);
+  margin-bottom: 0;
+}
+
+.as-share-review,
+.as-share-files,
+.as-share-agent,
+.as-share-access-editor {
+  padding: 0.875rem 1rem;
+}
+
+.as-share-review,
+.as-share-files {
+  border-bottom: 1px solid var(--as-border);
+}
+
+.as-share-files {
+  padding-top: 0.375rem;
+}
+
+.as-share-files > div {
+  margin-top: 0.875rem;
+}
+
+.as-share-files header .as-button {
+  color: var(--as-iris);
+  font-size: 0.8125rem;
+  margin-right: -0.4rem;
+  padding-inline: 0.375rem;
+}
+
+.as-share-popover .as-share-audience {
+  align-items: flex-start;
+  justify-content: flex-start;
+  margin-top: 0;
+}
+
+.as-share-audience svg {
+  flex: none;
+  margin-top: 0.09375rem;
+}
+
+.as-share-mode {
+  color: var(--as-subtle);
+  font-size: 0.8125rem;
+  justify-content: flex-start;
+  margin: 0.5rem 0;
+}
+
+.as-share-mode select {
+  background: var(--as-surface-raised);
+  border: 1px solid var(--as-border);
+  border-radius: 0.375rem;
+  color: var(--as-text);
+  cursor: pointer;
+  font: inherit;
+  min-height: 2rem;
+  padding: 0 0.4rem;
+}
+
+.as-share-agents {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  min-height: 3rem;
+  padding: 0.5rem 1rem;
+  width: 100%;
+}
+
+.as-share-agents:focus-visible {
+  outline-offset: -3px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .as-share-agents:hover {
+    background: var(--as-surface-raised);
+  }
+}
+
+.as-share-agent > section {
+  border-top: 1px solid var(--as-border);
+  margin-top: 1rem;
+  padding-top: 0.875rem;
+}
+
+.as-share-message {
+  border: 1px solid var(--as-border);
+  border-radius: 0.5rem;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  margin: 0.5rem 0 0;
+  padding: 0.55rem 0.65rem;
+}
+
+.as-share-message[data-tone="error"] p {
+  color: inherit;
+}
+
+.as-share-message[data-tone="error"] {
+  border-color: color-mix(in oklab, var(--as-love) 55%, var(--as-border));
+  color: var(--as-love);
+}
+
+.as-share-message[data-tone="notice"] {
+  background: var(--as-iris-soft);
+  border-color: color-mix(in oklab, var(--as-iris) 45%, var(--as-border));
+}
+
+
+.as-share-access-editor fieldset {
+  border: 0;
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.875rem 0 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.as-share-access-option {
+  align-items: flex-start;
+  border: 1px solid var(--as-border);
+  border-radius: var(--as-radius);
+  cursor: pointer;
+  display: grid;
+  gap: 0.65rem;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-height: 3.6rem;
+  padding: 0.7rem;
+}
+
+.as-share-access-option[data-checked="true"] {
+  background: var(--as-iris-soft);
+  border-color: color-mix(in oklab, var(--as-iris) 62%, var(--as-border));
+}
+
+.as-share-access-option:has(input:focus-visible) {
+  outline: 1px solid var(--as-iris);
+  outline-offset: 2px;
+}
+
+.as-share-access-option input {
+  height: 1rem;
+  opacity: 0;
+  position: absolute;
+  width: 1rem;
+}
+
+.as-share-access-option__indicator {
+  border: 1px solid var(--as-subtle);
+  border-radius: 50%;
+  height: 0.9rem;
+  margin-top: 0.12rem;
+  pointer-events: none;
+  position: relative;
+  width: 0.9rem;
+}
+
+.as-share-access-option[data-checked="true"] .as-share-access-option__indicator::after {
+  background: var(--as-iris);
+  border-radius: 50%;
+  content: "";
+  inset: 0.2rem;
+  position: absolute;
+}
+
+.as-share-access-option strong,
+.as-share-access-option small {
+  display: block;
+}
+
+.as-share-access-option strong {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.as-share-access-option small {
+  color: var(--as-subtle);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  margin-top: 0.18rem;
+}
+
+.as-share-popover .as-share-access-warning {
+  margin-top: 0.75rem;
+  padding: 0.625rem;
+  border-radius: var(--as-radius);
+  border: 1px solid color-mix(in oklab, var(--as-gold) 50%, var(--as-border));
+  color: var(--as-text);
+}
+
+.as-share-access-editor__actions {
+  display: flex;
+  gap: 0.45rem;
+  justify-content: flex-end;
+  margin-top: 0.8rem;
+}
+
+
+@media (max-width: 35rem) {
+  /* Pin the sheet to the viewport even when its trigger is in the bottom dock. */
+  .as-share-positioner {
+    inset: auto 0 0 !important;
+    position: fixed !important;
+    transform: none !important;
+    width: 100% !important;
+  }
+
+  .as-share-popover {
+    border-radius: 1rem 1rem 0 0;
+    max-height: calc(100dvh - max(0.75rem, env(safe-area-inset-top)));
+    padding-bottom: env(safe-area-inset-bottom);
+    transform-origin: bottom;
+    width: 100%;
+  }
+
+  .as-share-popover[data-starting-style],
+  .as-share-popover[data-ending-style] {
+    transform: translateY(0.5rem);
+  }
+
+  .as-share-review .as-copy {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (pointer: coarse) {
+  .as-share-popover :is(.as-button, .as-icon-button, select) {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+}

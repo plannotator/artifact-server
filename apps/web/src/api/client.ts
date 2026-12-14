@@ -1031,13 +1031,14 @@ export const api = {
     projectId: string,
     artifactId: string,
     expectedCurrentVersionId: string,
+    expectedAccessSetting: AccessSetting,
     accessSetting: AccessSetting,
     idempotencyKey: string,
   ) => request(
     artifactStateSchema.extend({ warning: z.string().nullable() }),
     `/api/v1/artifacts/${encodeURIComponent(artifactId)}/access?${projectQuery(projectId)}`,
     {
-      body: JSON.stringify({ accessSetting, expectedCurrentVersionId }),
+      body: JSON.stringify({ accessSetting, expectedAccessSetting, expectedCurrentVersionId }),
       headers: mutationHeaders(idempotencyKey),
       method: "PATCH",
     },

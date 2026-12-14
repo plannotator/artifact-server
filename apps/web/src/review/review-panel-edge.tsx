@@ -18,19 +18,21 @@ interface CursorPosition {
   readonly y: number;
 }
 
-/** Quiet, sibling-compatible resize and collapse edge for a Review side panel. */
+/** Keep resizing, collapsing and resetting available without a mouse. */
 export function ReviewPanelEdge({
+  controls,
   label,
   onCollapse,
   resize,
   side,
 }: {
+  readonly controls: string;
   readonly label: string;
   readonly onCollapse: () => void;
   readonly resize: ReviewPanelResize;
   readonly side: "left" | "right";
 }) {
-  const tooltipId = useId();
+  const instructionsId = useId();
   const tooltipTimerRef = useRef<number | null>(null);
   const [cursor, setCursor] = useState<CursorPosition | null>(null);
   const [tooltipOpen, setTooltipOpen] = useState(false);
@@ -51,6 +53,11 @@ export function ReviewPanelEdge({
   }, []);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key === "Enter" && event.shiftKey) {
+      event.preventDefault();
+      resize.resetWidth();
+      return;
+    }
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       onCollapse();
@@ -80,12 +87,15 @@ export function ReviewPanelEdge({
 
   return (
     <div
-      aria-describedby={tooltipOpen ? tooltipId : undefined}
+      aria-controls={controls}
+      aria-describedby={instructionsId}
+      aria-keyshortcuts="Shift+Enter"
       aria-label={label}
       aria-orientation="vertical"
       aria-valuemax={resize.maxWidth}
       aria-valuemin={resize.minWidth}
       aria-valuenow={Math.round(resize.width)}
+      aria-valuetext={`${Math.round(resize.width)} pixels`}
       className="as-panel-edge"
       data-dragging={resize.isDragging}
       data-side={side}
@@ -93,6 +103,9 @@ export function ReviewPanelEdge({
       role="separator"
       tabIndex={0}
     >
+      <span className="as-visually-hidden" id={instructionsId}>
+        Use the left and right arrows to resize, Enter to close or Shift and Enter to reset the width.
+      </span>
       <span aria-hidden="true" className="as-panel-edge__track" data-resize-track={side} />
       <div
         className="as-panel-edge__hit"
@@ -108,11 +121,13 @@ export function ReviewPanelEdge({
         ? createPortal(
           <div
             className="as-panel-edge__tooltip"
-            id={tooltipId}
             role="tooltip"
-            style={{left: cursor.x + 14, top: cursor.y + 16}}
+            style={{
+              ...(side === "left" ? {left: cursor.x + 14} : {right: window.innerWidth - cursor.x + 14}),
+              ...(cursor.y < window.innerHeight / 2 ? {top: cursor.y + 16} : {bottom: window.innerHeight - cursor.y + 16}),
+            }}
           >
-            Click to close · Drag to resize
+            Click to close · Drag to resize<br />Shift-click to reset width
           </div>,
           document.body,
         )

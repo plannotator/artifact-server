@@ -68,7 +68,7 @@ test.describe("Native Markdown review", () => {
       await expect(fixture.page.getByRole("tab", {name: "Source", exact: true})).toBeFocused();
       await expect(fixture.page.getByRole("tab", {name: "Source", exact: true})).toHaveAttribute("aria-selected", "true");
       expect(await fixture.page.locator(".as-markdown-source code").textContent()).toBe(richSource);
-      const download = fixture.page.getByRole("link", {name: "Download", exact: true});
+      const download = fixture.page.getByRole("link", {name: "Download file", exact: true});
       const href = await download.getAttribute("href");
       expect(href).toContain(first.version.id);
       if (href === null) throw new Error("Markdown download is unavailable.");
@@ -80,7 +80,7 @@ test.describe("Native Markdown review", () => {
       await fixture.page.getByRole("tab", {name: "Preview", exact: true}).click();
       await expect(document.getByRole("heading", {name: "Native document"})).toBeVisible();
       await expect.poll(() => document.locator("html").evaluate((node) => getComputedStyle(node).colorScheme)).toBe("light");
-      await fixture.page.getByRole("button", {name: /^Annotate mode:/u}).click();
+      await fixture.page.getByRole("button", {name: "Interact mode"}).click();
       await document.getByRole("link", {name: "Jump to title"}).click();
       await expect(document.getByRole("heading", {name: "Native document"})).toBeVisible();
       await expect.poll(() => document.locator("html").evaluate(() => window.location.hash)).toBe("#native-document");
@@ -253,15 +253,14 @@ test.describe("Native Markdown review", () => {
       await fixture.context.route("https://example.test/**", async (route) => {
         await route.fulfill({body: "<!doctype html><title>Project site</title>", contentType: "text/html"});
       });
-      const reviewFrame = fixture.page.frameLocator(".as-artifact-frame");
       await document.getByText("Review this paragraph.", {exact: true}).click();
-      const composer = reviewFrame.getByPlaceholder("Add a comment...");
+      const composer = fixture.page.getByRole("textbox", {name: "Comment on selection"});
       await expect(composer).toBeVisible();
       await composer.fill("Markdown anchored feedback");
       await fixture.page.getByRole("button", {name: "Use light theme"}).click();
       await expect.poll(() => document.locator("html").evaluate((node) => getComputedStyle(node).colorScheme)).toBe("light");
       await expect(composer).toHaveValue("Markdown anchored feedback");
-      await reviewFrame.getByRole("button", {name: "Save", exact: true}).click();
+      await fixture.page.getByRole("button", {name: "Post comment", exact: true}).click();
       await expect(fixture.page.getByText("Markdown anchored feedback", {exact: true})).toBeVisible();
       await expect(async () => {
         const stored = await listThreadsOverApi(fixture, publication.artifact.id);
@@ -275,7 +274,7 @@ test.describe("Native Markdown review", () => {
 
       // In Interact mode, a web link opens a new tab from Review and a link to
       // another file in this version selects that file.
-      await fixture.page.getByRole("button", {name: /^Annotate mode:/u}).click();
+      await fixture.page.getByRole("button", {name: "Interact mode"}).click();
       const popup = fixture.page.waitForEvent("popup");
       await document.getByRole("link", {name: "Project site"}).click();
       const opened = await popup;
@@ -330,7 +329,7 @@ test.describe("Native Markdown review", () => {
       });
       await fixture.page.goto(reviewUrl(fixture, first));
       await held;
-      await fixture.page.getByRole("tab", {name: /^Versions/u}).click();
+      await fixture.page.getByRole("tab", {name: /^History/u}).click();
       await fixture.page.getByRole("button", {name: /^Version 2/u}).click();
       const document = markdownDocument(fixture);
       await expect(document.getByRole("heading", {name: "Selected document"})).toBeVisible();

@@ -44,7 +44,7 @@ test.describe("Review owner controls", () => {
       await share.getByRole("button", {name: "Save"}).click();
       await expect(share.getByRole("button", {name: "Manage access"})).toBeVisible();
       await share.getByRole("button", {name: "Close Share"}).click();
-      await expect(accessRow(page).getByText("only me", {exact: true})).toBeVisible();
+      await expect(accessRow(page).getByText("restricted", {exact: true})).toBeVisible();
 
       await ownerRow(page).getByRole("button", {name: "Change"}).click();
       const dialog = page.getByRole("dialog", {name: "Change owner"});
@@ -134,7 +134,7 @@ test.describe("Review owner controls", () => {
       });
       await dialog.getByRole("button", {name: "Change owner"}).click();
       await expect(dialog.getByRole("alert")).toHaveText(
-        "This artifact changed while you were choosing. Nothing was changed; its latest state has been reloaded, so try again.",
+        "This artifact changed while you were choosing. Review the latest version and try again.",
       );
       expect((await client.read(client.administrator, artifact.id)).ownerPrincipalId)
         .toBe(ada.memberId);
@@ -144,7 +144,8 @@ test.describe("Review owner controls", () => {
       await dialog.getByRole("button", {name: "Change owner"}).click();
       await expect(dialog).toHaveCount(0);
       await expect(ownerRow(page).getByText("Lin", {exact: true})).toBeVisible();
-      await expect(page.getByRole("tab", {name: /Versions/u})).toContainText("2");
+      await expect(page.getByRole("tab", {name: "History 2", exact: true})).toBeVisible();
+      await expect(page.getByRole("tabpanel", {name: "Details"}).getByText("Past version · current is v2")).toBeVisible();
       expect((await client.read(lin, artifact.id)).ownerPrincipalId).toBe(lin.memberId);
     } finally {
       await stopBrowserFixture(fixture);

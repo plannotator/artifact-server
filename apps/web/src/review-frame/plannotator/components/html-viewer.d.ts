@@ -53,16 +53,35 @@ export interface Annotation {
 
 /** Imperative repaint handle for a prop-driven mount. */
 export interface ViewerHandle {
+  pickDraftTarget: (key: string, active: boolean) => void;
+  cancelDraft: () => void;
+  removeDraftTarget: (key: string) => void;
+  flashDraftTarget: (key: string) => void;
+  scrollToAnnotation: (id: string) => void;
   removeHighlight: (id: string) => void;
   clearAllHighlights: () => void;
   applySharedAnnotations: (annotations: Annotation[]) => void;
+}
+
+/** The host composer extension in the pinned viewer patch. */
+export interface HtmlDraft {
+  serial: number;
+  text: string;
+  anchor: HtmlElementAnchor | null;
+  targets: {
+    key: string;
+    draftPosition?: string;
+    text: string;
+    label?: string;
+    anchor: HtmlElementAnchor | null;
+  }[];
 }
 
 /** Inputs for the sandboxed raw-HTML viewer and its parent-side annotation UI. */
 export interface HtmlViewerProps {
   rawHtml: string;
   annotations: Annotation[];
-  onAddAnnotation: (annotation: Annotation) => void;
+  onDraftChange: (draft: HtmlDraft | null) => void;
   onSelectAnnotation: (id: string | null) => void;
   selectedAnnotationId: string | null;
   mode: "selection" | "comment" | "redline" | "quickLabel";

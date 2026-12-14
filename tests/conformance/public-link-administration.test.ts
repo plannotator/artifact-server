@@ -163,7 +163,7 @@ describe("public-link administration", () => {
     }));
   });
 
-  test("AUTH-018-F: bulk shutdown rejects invalid requests and preserves partial-failure retry semantics", async () => {
+  test("AUTH-018-F: bulk shutdown rejects invalid or stale changes and retries partial failures", async () => {
     const published = await publicArtifact(
       "Authorization fixture",
       "public-admin-authorization-fixture",
@@ -273,7 +273,90 @@ describe("public-link administration", () => {
     expect(replay.results[0]).toMatchObject({replayed: true, status: "made_private"});
 
     await expectNoPublicBytes(staleUpdate.body);
+    await expectRestrictionSurvivesStaleChanges();
+    await expectRemovalRetryAcrossUpgrade(published);
   });
+
+  async function expectRestrictionSurvivesStaleChanges(): Promise<void> {
+    const published = await publicArtifact("Now restricted", "public-admin-now-restricted");
+    const item = privateCommand(published, "public-admin-stale-removal");
+    const path = `/api/v1/artifacts/${item.artifactId}`;
+    const query = `?projectId=${item.projectId}`;
+    const {expectedCurrentVersionId} = item;
+    const expectRestricted = async () => {
+      const kept = await administratorFetch(`${path}${query}`);
+      expect(kept.status).toBe(200);
+      await expect(kept.json()).resolves.toMatchObject({
+        artifact: {accessSetting: "restricted", currentVersionId: expectedCurrentVersionId},
+      });
+    };
+    const restrict = await administratorFetch(`${path}/access${query}`, {
+      body: JSON.stringify({accessSetting: "restricted", expectedCurrentVersionId}),
+      headers: {"Idempotency-Key": "public-admin-restrict"},
+      method: "PATCH",
+    });
+    expect(restrict.status).toBe(200);
+
+    // The version stayed the same, but making it account-required would now widen access.
+    const bulk = await makePrivate([item]);
+    expect(bulk.status).toBe(200);
+    const body = mutationResponseSchema.parse(await bulk.json());
+    await expectRestricted();
+    expect(body.summary).toEqual({failed: 1, requested: 1, succeeded: 0});
+    expect(body.results).toMatchObject([{
+      artifactId: item.artifactId,
+      error: {code: "ARTIFACT_MUTATION_CONFLICT"},
+      retry: "refresh_current_version",
+      status: "failed",
+    }]);
+    const stale = await administratorFetch(`${path}/access${query}`, {
+      body: JSON.stringify({
+        accessSetting: "account_required",
+        expectedAccessSetting: "public_link",
+        expectedCurrentVersionId,
+      }),
+      headers: {"Idempotency-Key": "public-admin-stale-access"},
+      method: "PATCH",
+    });
+    expect(stale.status).toBe(409);
+    await expect(stale.json()).resolves.toMatchObject({
+      error: {code: "ARTIFACT_MUTATION_CONFLICT"},
+    });
+    await expectRestricted();
+    await expectNoPublicBytes(published);
+  }
+
+  async function expectRemovalRetryAcrossUpgrade(published: PublishResponse): Promise<void> {
+    const item = privateCommand(published, "public-upgrade-private");
+    const path = `/api/v1/artifacts/${item.artifactId}/access?projectId=${item.projectId}`;
+    const request = {
+      accessSetting: "account_required",
+      expectedCurrentVersionId: item.expectedCurrentVersionId,
+    };
+    const headers = {"Idempotency-Key": item.idempotencyKey};
+    // Before the audience check, Make private recorded this exact access change.
+    const previous = await administratorFetch(path, {
+      body: JSON.stringify(request),
+      headers,
+      method: "PATCH",
+    });
+    expect(previous.status).toBe(200);
+
+    const retry = mutationResponseSchema.parse(await (await makePrivate([item])).json());
+    expect(retry.results).toEqual([
+      expect.objectContaining({artifactId: item.artifactId, replayed: true, status: "made_private"}),
+    ]);
+    const changed = await administratorFetch(path, {
+      body: JSON.stringify({...request, expectedAccessSetting: "public_link"}),
+      headers,
+      method: "PATCH",
+    });
+    expect(changed.status).toBe(409);
+    await expect(changed.json()).resolves.toMatchObject({
+      error: {code: "IDEMPOTENCY_CONFLICT"},
+    });
+    await expectNoPublicBytes(published);
+  }
 
   async function publicArtifact(
     name: string,
