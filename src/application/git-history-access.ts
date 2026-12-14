@@ -1,5 +1,6 @@
 import {Context, Effect, Layer} from "effect";
 
+import {mayLeaveServer} from "../core/artifact-visibility.js";
 import {
   ArtifactNotFound,
   type ArtifactRepositoryFailure,
@@ -7,7 +8,6 @@ import {
   type AuthorizationDenied,
 } from "../core/errors.js";
 import type {Principal} from "../core/identity.js";
-import type {ArtifactRecord} from "../core/model.js";
 import type {
   GitCloneCredential,
   GitHistoryProvider,
@@ -22,6 +22,7 @@ import {
   ProjectManagementService,
 } from "./project-management.js";
 import type {StoredProjectGitHistorySetting} from "./project-git-history.js";
+import {ArtifactVisibilityService} from "./artifact-visibility.js";
 
 export const defaultGitCloneCredentialTtlSeconds = 15 * 60;
 export const maximumGitCloneCredentialTtlSeconds = 60 * 60;
@@ -40,11 +41,8 @@ export interface IssueGitHistoryCloneCommand {
   readonly ttlSeconds: number;
 }
 
+/** Git-history state; the artifact itself is read through the visibility gate. */
 export interface GitHistoryAccessRepository {
-  readonly findArtifact: (
-    projectId: string,
-    artifactId: string,
-  ) => Effect.Effect<ArtifactRecord | null, ArtifactRepositoryFailure>;
   readonly findGitHistoryRepository: (
     projectId: string,
     artifactId: string,
@@ -82,13 +80,19 @@ export class GitHistoryAccessService extends Context.Service<
   ): Layer.Layer<
     GitHistoryAccessService,
     never,
-    AuthorizationService | ProjectManagementService
+    ArtifactVisibilityService | AuthorizationService | ProjectManagementService
   > => Layer.effect(
     GitHistoryAccessService,
     Effect.gen(function*() {
       const authorization = yield* AuthorizationService;
       const projects = yield* ProjectManagementService;
-      return makeGitHistoryAccessService(dependencies, authorization, projects);
+      const visibility = yield* ArtifactVisibilityService;
+      return makeGitHistoryAccessService(
+        dependencies,
+        authorization,
+        projects,
+        visibility,
+      );
     }),
   );
 }
@@ -97,16 +101,20 @@ function makeGitHistoryAccessService(
   dependencies: GitHistoryAccessDependencies,
   authorization: AuthorizationOperations,
   projects: ProjectManagementService["Service"],
+  visibility: ArtifactVisibilityService["Service"],
 ): GitHistoryAccessOperations {
   const issueCloneCredential = Effect.fn(
     "GitHistoryAccessService.issueCloneCredential",
   )(function*(command: IssueGitHistoryCloneCommand) {
     yield* authorization.requireArtifactRead(command.principal);
     yield* projects.getProject(command);
-    const artifact = yield* dependencies.repository.findArtifact(
+    // Hidden and unknown artifacts answer exactly like an artifact without
+    // history, so the credential endpoint reveals nothing either.
+    const artifact = yield* visibility.requireArtifact(
+      command.principal,
       command.projectId,
       command.artifactId,
-    );
+    ).pipe(Effect.catchTag("ArtifactNotFound", () => Effect.fail(unavailable())));
     const setting = yield* dependencies.repository
       .readProjectGitHistorySetting(command.projectId);
     const coordinates = yield* dependencies.repository.findGitHistoryRepository(
@@ -114,19 +122,17 @@ function makeGitHistoryAccessService(
       command.artifactId,
     );
     if (
-      artifact === null || artifact.deletedAt !== null ||
+      artifact.deletedAt !== null ||
+      // A restricted artifact is never mirrored, so it never has history.
+      !mayLeaveServer(artifact) ||
       setting?.enabled !== true || coordinates?.status !== "provisioned" ||
       dependencies.provider === null
     ) {
-      return yield* new ArtifactNotFound({
-        message: "Git history is not available for this artifact.",
-      });
+      return yield* unavailable();
     }
     const provider = dependencies.provider;
     if (provider === null) {
-      return yield* new ArtifactNotFound({
-        message: "Git history is not available for this artifact.",
-      });
+      return yield* unavailable();
     }
     const credential = yield* Effect.tryPromise({
       try: () => provider.issueCredential(
@@ -141,6 +147,12 @@ function makeGitHistoryAccessService(
     return projectCloneAccess(coordinates, credential);
   });
   return GitHistoryAccessService.of({issueCloneCredential});
+}
+
+function unavailable(): ArtifactNotFound {
+  return new ArtifactNotFound({
+    message: "Git history is not available for this artifact.",
+  });
 }
 
 function projectCloneAccess(

@@ -10,6 +10,7 @@ import {
   type ProjectManagementFailure,
   ProjectManagementService,
 } from "./project-management.js";
+import {ArtifactVisibilityService} from "./artifact-visibility.js";
 import {
   AgentDispatchNotFound,
   AgentNotFound,
@@ -292,14 +293,20 @@ export class AgentDispatchService extends Context.Service<
   ): Layer.Layer<
     AgentDispatchService,
     never,
-    AuthorizationService | ProjectManagementService
+    ArtifactVisibilityService | AuthorizationService | ProjectManagementService
   > =>
     Layer.effect(
       AgentDispatchService,
       Effect.gen(function*() {
         const authorization = yield* AuthorizationService;
         const projects = yield* ProjectManagementService;
-        return makeAgentDispatchService(dependencies, authorization, projects);
+        const visibility = yield* ArtifactVisibilityService;
+        return makeAgentDispatchService(
+          dependencies,
+          authorization,
+          projects,
+          visibility,
+        );
       }),
     );
 }
@@ -308,6 +315,7 @@ function makeAgentDispatchService(
   dependencies: AgentDispatchDependencies,
   authorization: AuthorizationOperations,
   projects: ProjectManagementService["Service"],
+  visibility: ArtifactVisibilityService["Service"],
 ): AgentDispatchOperations {
   const now = Effect.fn("AgentDispatchService.now")(function*() {
     return DateTime.formatIso(yield* dependencies.clock.now);
@@ -570,6 +578,8 @@ function makeAgentDispatchService(
         installationId: dependencies.installationId,
         note,
         projectId: project.id,
+        // Threads of artifacts the sender cannot see count as unknown threads.
+        restrictedScope: visibility.listingScope(command.principal),
         sender: dispatchSender(command.principal),
         threadIds,
       });

@@ -76,6 +76,7 @@ import type {
   ChangeArtifactAccessSetting,
   ChangeArtifactReviewMode,
   ChangeArtifactTags,
+  TransferArtifactOwnership,
   ClearCommentThreads,
   CommentRepository,
   CommitArtifactVersion,
@@ -134,6 +135,11 @@ import {
   publicLinkPageFromRows,
 } from "./public-link-inventory-row.js";
 import {
+  accessSettingSql,
+  restrictedScopeParameters,
+  storedAccessSetting,
+} from "./restricted-access-storage.js";
+import {
   gitHistoryCopyPolicyDigest,
   gitHistoryJobId,
   gitHistoryJobKinds,
@@ -149,6 +155,7 @@ import {defaultGitHistoryMaximumCopiedFiles} from
 const accessSettingSchema = z.enum([
   accessSettings.accountRequired,
   accessSettings.publicLink,
+  accessSettings.restricted,
 ]);
 const reviewModeSchema = z.enum([reviewModes.annotate, reviewModes.interact]);
 const dispositionSchema = z.enum([
@@ -231,6 +238,7 @@ const artifactRowSchema = z.object({
   reviewMode: reviewModeSchema,
   accessSetting: accessSettingSchema,
   createdAt: z.string(),
+  ownerPrincipalId: z.string().nullable(),
   currentVersionId: z.string(),
   deletedAt: z.string().nullable(),
   id: z.string(),
@@ -257,6 +265,7 @@ const versionRowSchema = z.object({
 const publishedRowSchema = z.object({
   reviewMode: reviewModeSchema,
   accessSetting: accessSettingSchema,
+  ownerPrincipalId: z.string().nullable(),
   artifactCreatedAt: z.string(),
   artifactDeletedAt: z.string().nullable(),
   artifactId: z.string(),
@@ -286,6 +295,7 @@ const versionContentRowSchema = z.object({
   disposition: dispositionSchema,
   isCurrent: z.boolean(),
   mediaType: z.string(),
+  ownerPrincipalId: z.string().nullable(),
   path: z.string(),
   projectId: z.string(),
   sha256: z.string(),
@@ -700,6 +710,7 @@ export class PostgresArtifactRepository implements
           WHERE version.installation_id = $1
             AND version.project_id = $2
             AND artifact.deleted_at IS NULL
+            AND NOT artifact.restricted
         ), version_totals AS (
           SELECT active.id,
             COALESCE(SUM(entry.size), 0) AS total_bytes,
@@ -714,7 +725,7 @@ export class PostgresArtifactRepository implements
         SELECT
           (SELECT COUNT(*) FROM artifacts
             WHERE installation_id = $1 AND project_id = $2
-              AND deleted_at IS NULL) AS repositories,
+              AND deleted_at IS NULL AND NOT restricted) AS repositories,
           (SELECT COUNT(*) FROM active_versions) AS versions,
           COALESCE(SUM(CASE
             WHEN eligible_bytes > $4 THEN $4 ELSE eligible_bytes
@@ -802,7 +813,8 @@ export class PostgresArtifactRepository implements
               AND mapping.version_id = version.id
               AND mapping.status = 'recorded'
             WHERE version.installation_id = $1 AND version.project_id = $2
-              AND artifact.deleted_at IS NULL AND mapping.version_id IS NULL
+              AND artifact.deleted_at IS NULL AND NOT artifact.restricted
+              AND mapping.version_id IS NULL
             ORDER BY version.artifact_id, version.number
           `, [installationId, setting.projectId]);
           for (const version of versions) {
@@ -834,6 +846,20 @@ export class PostgresArtifactRepository implements
             available_at = $1, updated_at = $1
           WHERE installation_id = $2 AND state = 'claimed'
             AND lease_expires_at <= $1
+        `, [now, installationId]);
+        // A mirror job never runs for a restricted artifact, however queued.
+        yield* sql.unsafe(`
+          UPDATE git_history_jobs SET state = 'done', lease_expires_at = NULL,
+            last_error = 'artifact_restricted', updated_at = $1
+          WHERE installation_id = $2 AND kind = 'mirror-version'
+            AND state = 'queued'
+            AND EXISTS (
+              SELECT 1 FROM artifacts artifact
+              WHERE artifact.installation_id = git_history_jobs.installation_id
+                AND artifact.project_id = git_history_jobs.project_id
+                AND artifact.id = git_history_jobs.artifact_id
+                AND artifact.restricted
+            )
         `, [now, installationId]);
         const rows = yield* sql.unsafe<object>(`
           SELECT job.id, job.project_id AS "projectId",
@@ -1004,7 +1030,7 @@ export class PostgresArtifactRepository implements
             ON job.installation_id = $1 AND job.id = $2
           WHERE artifact.installation_id = $1 AND artifact.project_id = $3
             AND artifact.id = $4 AND artifact.deleted_at IS NULL
-            AND job.state = 'claimed'
+            AND NOT artifact.restricted AND job.state = 'claimed'
           FOR UPDATE OF artifact, job
         `, [installationId, job.id, mapping.projectId, mapping.artifactId]);
         if (eligible.length === 0) {
@@ -1272,12 +1298,16 @@ export class PostgresArtifactRepository implements
           command.manifest.digest,
           command.createdAt,
         );
+        const stored = storedAccessSetting(command.accessSetting);
         yield* sql`INSERT INTO artifacts (
-          installation_id, project_id, id, name, search_name, access_setting, review_mode,
-          current_version_id, created_at, deleted_at
+          installation_id, project_id, id, name, search_name, access_setting,
+          restricted, review_mode, owner_principal_id, current_version_id,
+          created_at, deleted_at
         ) VALUES (
           ${installationId}, ${command.projectId}, ${command.artifactId}, ${command.name},
-          ${normalizeArtifactSearchText(command.name)}, ${command.accessSetting}, ${command.reviewMode ?? reviewModes.annotate}, NULL,
+          ${normalizeArtifactSearchText(command.name)}, ${stored.accessSetting},
+          ${stored.restricted}, ${command.reviewMode ?? reviewModes.annotate},
+          ${command.principalId}, NULL,
           ${command.createdAt}, NULL
         )`;
         yield* this.#replaceTags(command.artifactId, command.tags);
@@ -1431,14 +1461,81 @@ export class PostgresArtifactRepository implements
       "change_access",
       command.accessSetting,
       null,
-      (sql) => sql`UPDATE artifacts
-        SET access_setting = ${command.accessSetting}
-        WHERE installation_id = ${this.#installationId}
-          AND project_id = ${command.projectId}
-          AND id = ${command.artifactId}
-          AND current_version_id = ${command.expectedCurrentVersionId}
-          AND deleted_at IS NULL
-        RETURNING id`,
+      (sql) => {
+        const installationId = this.#installationId;
+        const stored = storedAccessSetting(command.accessSetting);
+        const update = sql`UPDATE artifacts
+          SET access_setting = ${stored.accessSetting},
+            restricted = ${stored.restricted}
+          WHERE installation_id = ${installationId}
+            AND project_id = ${command.projectId}
+            AND id = ${command.artifactId}
+            AND current_version_id = ${command.expectedCurrentVersionId}
+            AND deleted_at IS NULL
+          RETURNING id, owner_principal_id AS "ownerPrincipalId"`;
+        if (!stored.restricted) return update;
+        // Content opened by anyone but the owner stops serving at once, and
+        // the artifact leaves the Git history mirror.
+        return update.pipe(
+          Effect.tap(() => Effect.forEach(
+            ["content_sessions", "content_bootstraps"] as const,
+            (table) => sql.unsafe(
+              `DELETE FROM ${table}
+               WHERE installation_id = $1 AND project_id = $2 AND artifact_id = $3
+                 AND principal_id IS DISTINCT FROM (
+                   SELECT owner_principal_id FROM artifacts
+                   WHERE installation_id = $1 AND project_id = $2 AND id = $3
+                 )`,
+              [installationId, command.projectId, command.artifactId],
+            ),
+            {discard: true},
+          )),
+          Effect.tap(() => this.#withdrawGitHistoryMirror(
+            command.projectId,
+            command.artifactId,
+            command.createdAt,
+          ).pipe(Effect.provideService(SqlClient, sql))),
+        );
+      },
+    );
+  }
+
+  async transferOwnership(
+    command: TransferArtifactOwnership,
+  ): Promise<ArtifactState> {
+    return this.#managementTransaction(
+      command,
+      "change_access",
+      null,
+      null,
+      (sql, artifact) => {
+        const installationId = this.#installationId;
+        const update = sql`UPDATE artifacts
+          SET owner_principal_id = ${command.ownerPrincipalId}
+          WHERE installation_id = ${installationId}
+            AND project_id = ${command.projectId}
+            AND id = ${command.artifactId}
+            AND current_version_id = ${command.expectedCurrentVersionId}
+            AND deleted_at IS NULL
+          RETURNING id`;
+        if (artifact.accessSetting !== accessSettings.restricted) return update;
+        // The previous owner's open content stops serving at once.
+        return update.pipe(Effect.tap(() => Effect.forEach(
+          ["content_sessions", "content_bootstraps"] as const,
+          (table) => sql.unsafe(
+            `DELETE FROM ${table}
+             WHERE installation_id = $1 AND project_id = $2 AND artifact_id = $3
+               AND principal_id <> $4`,
+            [
+              installationId,
+              command.projectId,
+              command.artifactId,
+              command.ownerPrincipalId,
+            ],
+          ),
+          {discard: true},
+        )));
+      },
     );
   }
 
@@ -1717,10 +1814,16 @@ export class PostgresArtifactRepository implements
             command.limit + 1,
           ];
       const limitPlaceholder = command.sort === "comments" ? "$8" : "$7";
+      // Appended after the limit so the existing placeholders keep their numbers.
+      queryParameters.push(...restrictedScopeParameters(command.restrictedScope));
+      const restrictedAllPlaceholder = `$${queryParameters.length - 1}`;
+      const restrictedOwnerPlaceholder = `$${queryParameters.length}`;
       const rows = yield* sql.unsafe<object>(
         `SELECT * FROM (
           SELECT id, project_id AS "projectId", name,
-            review_mode AS "reviewMode", access_setting AS "accessSetting",
+            review_mode AS "reviewMode",
+            ${accessSettingSql("", "postgres")} AS "accessSetting",
+            owner_principal_id AS "ownerPrincipalId",
             current_version_id AS "currentVersionId",
             created_at AS "createdAt", deleted_at AS "deletedAt",
             (
@@ -1738,6 +1841,8 @@ export class PostgresArtifactRepository implements
           FROM artifacts
           WHERE installation_id = $1 AND project_id = $2
             AND deleted_at IS NULL
+            AND (NOT restricted OR ${restrictedAllPlaceholder}::int = 1
+              OR owner_principal_id = ${restrictedOwnerPlaceholder}::text)
             AND ($3::text IS NULL
               OR strpos(search_name, $3) > 0
               OR EXISTS (
@@ -1777,7 +1882,9 @@ export class PostgresArtifactRepository implements
           artifact.id AS "artifactId",
           artifact.project_id AS "projectId",
           artifact.name AS "artifactName",
-          artifact.review_mode AS "reviewMode", artifact.access_setting AS "accessSetting",
+          artifact.review_mode AS "reviewMode",
+          artifact.access_setting AS "accessSetting",
+          artifact.owner_principal_id AS "ownerPrincipalId",
           artifact.current_version_id AS "currentVersionId",
           artifact.created_at AS "artifactCreatedAt",
           artifact.deleted_at AS "artifactDeletedAt",
@@ -1825,6 +1932,7 @@ export class PostgresArtifactRepository implements
         deletedAt: row.artifactDeletedAt,
         id: row.artifactId,
         name: row.artifactName,
+        ownerPrincipalId: row.ownerPrincipalId,
         projectId: row.projectId,
       })));
       return publicLinkPageFromRows(parsedRows, artifacts, command.limit);
@@ -1950,8 +2058,8 @@ export class PostgresArtifactRepository implements
     return this.#database.run(Effect.gen({self: this}, function*() {
       const sql = yield* SqlClient;
       const rows = yield* sql.unsafe<object>(
-        `SELECT a.review_mode AS "reviewMode", a.access_setting AS "accessSetting", a.id AS "artifactId",
-          a.project_id AS "projectId",
+        `SELECT a.review_mode AS "reviewMode", ${accessSettingSql("a", "postgres")} AS "accessSetting", a.id AS "artifactId",
+          a.owner_principal_id AS "ownerPrincipalId", a.project_id AS "projectId",
           v.content_token AS "contentToken", v.id AS "versionId",
           e.path, e.size, e.media_type AS "mediaType", e.sha256,
           e.disposition, v.id = a.current_version_id AS "isCurrent"
@@ -1988,6 +2096,7 @@ export class PostgresArtifactRepository implements
           size: parsed.size,
         },
         isCurrent: parsed.isCurrent,
+        ownerPrincipalId: parsed.ownerPrincipalId,
         projectId: parsed.projectId,
         versionId: parsed.versionId,
       };
@@ -3053,15 +3162,23 @@ export class PostgresArtifactRepository implements
         // sends can never double-book a thread and a rejected bundle leaves
         // no partial markers behind.
         for (const threadId of command.threadIds) {
+          // A thread of a restricted artifact the sender cannot see counts as missing.
+          const [restrictedAll, restrictedOwner] =
+            restrictedScopeParameters(command.restrictedScope);
           const checked = yield* sql`SELECT
               thread.id AS "id",
               thread.state AS "state",
               thread.dispatch_id AS "dispatchId"
             FROM comment_threads thread
+            JOIN artifacts artifact
+              ON artifact.installation_id = thread.installation_id
+              AND artifact.id = thread.artifact_id
             WHERE thread.installation_id = ${installationId}
               AND thread.project_id = ${command.projectId}
               AND thread.id = ${threadId}
-            FOR UPDATE`;
+              AND (NOT artifact.restricted OR ${restrictedAll}::int = 1
+                OR artifact.owner_principal_id = ${restrictedOwner}::text)
+            FOR UPDATE OF thread`;
           const row = dispatchThreadCheckRowSchema.nullable().parse(
             checked[0] ?? null,
           );
@@ -3343,11 +3460,18 @@ export class PostgresArtifactRepository implements
   }
 
   #managementTransaction(
-    command: ChangeArtifactAccessSetting | ChangeArtifactReviewMode,
+    command:
+      | ChangeArtifactAccessSetting
+      | ChangeArtifactReviewMode
+      | TransferArtifactOwnership,
     operation: "change_access" | "change_review_mode",
-    accessSetting: ArtifactRecord["accessSetting"] | null,
+    /** The setting after the change, or null to keep the artifact's own. */
+    nextAccessSetting: ArtifactRecord["accessSetting"] | null,
     tagsJson: string | null,
-    mutate: (sql: SqlClient) => Effect.Effect<readonly object[], unknown>,
+    mutate: (
+      sql: SqlClient,
+      artifact: ArtifactRecord,
+    ) => Effect.Effect<readonly object[], unknown>,
     reviewMode: ArtifactRecord["reviewMode"] | null = null,
   ): Promise<ArtifactState> {
     const installationId = this.#installationId;
@@ -3373,7 +3497,8 @@ export class PostgresArtifactRepository implements
           true,
         );
         yield* assertExpectedVersion(artifact, command.expectedCurrentVersionId);
-        const updated = yield* mutate(sql);
+        const accessSetting = nextAccessSetting ?? artifact.accessSetting;
+        const updated = yield* mutate(sql, artifact);
         if (updated.length !== 1) return yield* changedDuringManagement();
         yield* this.#insertAction(
           command,
@@ -3381,7 +3506,7 @@ export class PostgresArtifactRepository implements
           command.expectedCurrentVersionId,
         );
         yield* this.#insertIdempotency({
-          accessSetting: accessSetting ?? artifact.accessSetting,
+          accessSetting,
           artifactId: command.artifactId,
           createdAt: command.createdAt,
           idempotencyKey: command.idempotencyKey,
@@ -3395,7 +3520,7 @@ export class PostgresArtifactRepository implements
           command.projectId,
           command.artifactId,
           command.expectedCurrentVersionId,
-          accessSetting ?? artifact.accessSetting,
+          accessSetting,
           false,
           null,
           reviewMode,
@@ -3475,7 +3600,9 @@ export class PostgresArtifactRepository implements
       const sql = yield* SqlClient;
       const rows = yield* sql.unsafe<object>(
         `SELECT id, project_id AS "projectId", name,
-          review_mode AS "reviewMode", access_setting AS "accessSetting",
+          review_mode AS "reviewMode",
+          ${accessSettingSql("", "postgres")} AS "accessSetting",
+          owner_principal_id AS "ownerPrincipalId",
           current_version_id AS "currentVersionId",
           created_at AS "createdAt", deleted_at AS "deletedAt"
          FROM artifacts
@@ -3630,7 +3757,9 @@ export class PostgresArtifactRepository implements
       const rows = yield* sql.unsafe<object>(
         `SELECT a.id AS "artifactId", a.name AS "artifactName",
           a.project_id AS "projectId",
-          a.review_mode AS "reviewMode", a.access_setting AS "accessSetting",
+          a.review_mode AS "reviewMode",
+          ${accessSettingSql("a", "postgres")} AS "accessSetting",
+          a.owner_principal_id AS "ownerPrincipalId",
           a.current_version_id AS "currentVersionId",
           a.created_at AS "artifactCreatedAt", a.deleted_at AS "artifactDeletedAt",
           v.id AS "versionId", v.number AS "versionNumber",
@@ -3656,6 +3785,7 @@ export class PostgresArtifactRepository implements
           deletedAt: parsed.artifactDeletedAt,
           id: parsed.artifactId,
           name: parsed.artifactName,
+          ownerPrincipalId: parsed.ownerPrincipalId,
           projectId: parsed.projectId,
           tags: yield* this.#readTags(parsed.artifactId),
         },
@@ -3684,7 +3814,7 @@ export class PostgresArtifactRepository implements
     return Effect.gen({self: this}, function*() {
       const sql = yield* SqlClient;
       const rows = yield* sql.unsafe<object>(
-        `SELECT review_mode AS "reviewMode", access_setting AS "accessSetting", artifact_id AS "artifactId",
+        `SELECT review_mode AS "reviewMode", ${accessSettingSql("", "postgres")} AS "accessSetting", artifact_id AS "artifactId",
           input_digest AS "inputDigest", operation, tags_json AS "tagsJson",
           version_id AS "versionId"
          FROM idempotency_records
@@ -3935,14 +4065,18 @@ export class PostgresArtifactRepository implements
     const installationId = this.#installationId;
     return Effect.gen({self: this}, function*() {
       const sql = yield* SqlClient;
+      const stored = record.accessSetting === null
+        ? null
+        : storedAccessSetting(record.accessSetting);
       yield* sql`INSERT INTO idempotency_records (
         installation_id, project_id, idempotency_key, input_digest, artifact_id, version_id,
-        operation, access_setting, tags_json, created_at, review_mode
+        operation, access_setting, restricted, tags_json, created_at, review_mode
       ) VALUES (
         ${installationId}, ${record.projectId}, ${record.idempotencyKey},
         ${record.inputDigest},
         ${record.artifactId}, ${record.versionId}, ${record.operation},
-        ${record.accessSetting}, ${record.tagsJson}, ${record.createdAt},
+        ${stored?.accessSetting ?? null}, ${stored?.restricted ?? false},
+        ${record.tagsJson}, ${record.createdAt},
         (SELECT review_mode FROM artifacts WHERE installation_id = ${installationId}
           AND project_id = ${record.projectId} AND id = ${record.artifactId})
       )`;
@@ -4299,6 +4433,7 @@ export class PostgresArtifactRepository implements
     const installationId = this.#installationId;
     return Effect.gen({self: this}, function*() {
       const sql = yield* SqlClient;
+      // A restricted artifact is never mirrored.
       const rows = yield* sql.unsafe<object>(`
         SELECT file_copy_limit_bytes AS "fileCopyBytes",
           version_copy_limit_bytes AS "versionCopyBytes",
@@ -4306,7 +4441,12 @@ export class PostgresArtifactRepository implements
           storage_budget_bytes AS "storageBudgetBytes"
         FROM git_history_project_settings
         WHERE installation_id = $1 AND project_id = $2 AND enabled = TRUE
-      `, [installationId, projectId]);
+          AND NOT EXISTS (
+            SELECT 1 FROM artifacts
+            WHERE installation_id = $1 AND project_id = $2 AND id = $3
+              AND restricted
+          )
+      `, [installationId, projectId, artifactId]);
       const limits = z.object({
         fileCopyBytes: nonnegativeIntegerSchema,
         maximumCopiedFiles: positiveIntegerSchema,
@@ -4365,6 +4505,33 @@ export class PostgresArtifactRepository implements
         gitHistoryCopyPolicyDigest(limits, maximumCopiedFiles),
         createdAt,
       ]);
+    });
+  }
+
+  /**
+   * Stop mirroring a restricted artifact: retire its queued mirror jobs and
+   * queue deletion of any repository already pushed. A job already claimed
+   * finds the artifact ineligible at completion and deletes the repository.
+   */
+  #withdrawGitHistoryMirror(
+    projectId: string,
+    artifactId: string,
+    createdAt: string,
+  ): Effect.Effect<void, unknown, SqlClient> {
+    const installationId = this.#installationId;
+    return Effect.gen({self: this}, function*() {
+      const sql = yield* SqlClient;
+      yield* sql.unsafe(`
+        UPDATE git_history_jobs SET state = 'done', lease_expires_at = NULL,
+          last_error = 'artifact_restricted', updated_at = $1
+        WHERE installation_id = $2 AND project_id = $3 AND artifact_id = $4
+          AND kind = 'mirror-version' AND state = 'queued'
+      `, [createdAt, installationId, projectId, artifactId]);
+      yield* this.#queueGitHistoryDeletionIfPresent(
+        projectId,
+        artifactId,
+        createdAt,
+      );
     });
   }
 

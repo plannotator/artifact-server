@@ -360,6 +360,10 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
       await database.run(Effect.gen(function*() {
         const sql = yield* SqlClient;
         yield* sql.withTransaction(Effect.gen(function*() {
+          // Migration 14 (artifact owners) follows review mode, so roll it back first.
+          yield* sql.unsafe("DROP INDEX artifacts_project_owner_active_created");
+          yield* sql.unsafe("ALTER TABLE artifacts DROP COLUMN owner_principal_id, DROP COLUMN restricted");
+          yield* sql.unsafe("ALTER TABLE idempotency_records DROP COLUMN restricted");
           yield* sql.unsafe("ALTER TABLE artifacts DROP COLUMN review_mode");
           yield* sql.unsafe("ALTER TABLE idempotency_records DROP COLUMN review_mode");
           yield* sql.unsafe(`ALTER TABLE idempotency_records
@@ -374,7 +378,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
               'comment_create', 'comment_reply', 'comment_update', 'comment_resolve',
               'comment_reopen', 'comment_delete'
             ))`);
-          yield* sql.unsafe("DELETE FROM artifact_server_postgres_migrations WHERE migration_id = 13");
+          yield* sql.unsafe("DELETE FROM artifact_server_postgres_migrations WHERE migration_id >= 13");
         }));
       }));
     } finally {await database.close();}
@@ -620,6 +624,9 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
           "ALTER TABLE idempotency_records DROP COLUMN project_id CASCADE",
           "ALTER TABLE idempotency_records DROP COLUMN review_mode",
           "ALTER TABLE versions DROP COLUMN project_id CASCADE",
+         "ALTER TABLE idempotency_records DROP COLUMN restricted",
+          "ALTER TABLE artifacts DROP COLUMN restricted",
+          "ALTER TABLE artifacts DROP COLUMN owner_principal_id",
           "ALTER TABLE staged_uploads DROP COLUMN grant_digest",
           "ALTER TABLE artifacts DROP COLUMN search_name",
           "ALTER TABLE artifacts DROP COLUMN review_mode",
@@ -2351,6 +2358,120 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
     }
   });
 
+  test("external-storage foundation: Postgres records owners and keeps restricted artifacts out of other readers' listings", async () => {
+    expect.hasAssertions();
+    const ownerIdentity = {
+      apiToken: managedTestKey("postgres-owner"),
+      installationId: `postgres-owner-${randomUUID()}`,
+    };
+    const server = await startInProcessExternalStorageServer(
+      environment,
+      ownerIdentity,
+    );
+    const [kept, shared] = await Promise.all([
+      publishNew(server.baseUrl, ownerIdentity.apiToken, {
+        content: "<p>kept</p>",
+        idempotencyKey: `owner-kept-${randomUUID()}`,
+        name: "Kept page",
+      }),
+      publishNew(server.baseUrl, ownerIdentity.apiToken, {
+        content: "<p>shared</p>",
+        idempotencyKey: `owner-shared-${randomUUID()}`,
+        name: "Shared page",
+      }),
+    ]);
+    const owner = managedTestPrincipal(ownerIdentity.apiToken).principalId;
+    const projectId = kept.body.artifact.projectId;
+    const database = await PostgresDatabase.open({
+      maxConnections: 2,
+      url: Redacted.make(environment.databaseUrl),
+    }, "validate");
+    try {
+      const repository = await PostgresArtifactRepository.open(
+        database,
+        ownerIdentity.installationId,
+      );
+      expect((await repository.findArtifact(projectId, kept.body.artifact.id))
+        ?.ownerPrincipalId).toBe(owner);
+
+      const restrict = {
+        accessSetting: "restricted",
+        artifactId: kept.body.artifact.id,
+        authorizedByPrincipalId: null,
+        createdAt: new Date().toISOString(),
+        expectedCurrentVersionId: kept.body.version.id,
+        idempotencyKey: `owner-restrict-${randomUUID()}`,
+        inputDigest: "owner-restrict",
+        principalId: owner,
+        projectId,
+      } as const;
+      expect((await repository.changeAccessSetting(restrict)).artifact.accessSetting)
+        .toBe("restricted");
+      const replayed = await repository.changeAccessSetting(restrict);
+      expect(replayed).toMatchObject({
+        artifact: {accessSetting: "restricted"},
+        replayed: true,
+      });
+
+      const listedFor = async (
+        restrictedScope: Parameters<typeof repository.listArtifacts>[0]["restrictedScope"],
+      ): Promise<readonly string[]> =>
+        (await repository.listArtifacts({
+          comments: "all",
+          cursor: null,
+          limit: 10,
+          projectId,
+          restrictedScope,
+          sort: "newest",
+          tags: [],
+        })).items.map(({name}) => name).toSorted();
+      expect(await listedFor({kind: "none"})).toEqual(["Shared page"]);
+      expect(await listedFor({kind: "owned", principalId: "member_someone_else"}))
+        .toEqual(["Shared page"]);
+      expect(await listedFor({kind: "owned", principalId: owner}))
+        .toEqual(["Kept page", "Shared page"]);
+      expect(await listedFor({kind: "all"})).toEqual(["Kept page", "Shared page"]);
+      expect((await repository.findArtifact(projectId, shared.body.artifact.id))
+        ?.accessSetting).toBe("public_link");
+
+      // An administrator hands the restricted page to another member.
+      const transferred = await repository.transferOwnership({
+        artifactId: kept.body.artifact.id,
+        authorizedByPrincipalId: null,
+        createdAt: new Date().toISOString(),
+        expectedCurrentVersionId: kept.body.version.id,
+        idempotencyKey: `owner-transfer-${randomUUID()}`,
+        inputDigest: "owner-transfer",
+        ownerPrincipalId: "member_new_owner",
+        principalId: "member_administrator",
+        projectId,
+      });
+      expect(transferred.artifact).toMatchObject({
+        accessSetting: "restricted",
+        ownerPrincipalId: "member_new_owner",
+      });
+      expect(await listedFor({kind: "owned", principalId: "member_new_owner"}))
+        .toEqual(["Kept page", "Shared page"]);
+      expect(await listedFor({kind: "owned", principalId: owner}))
+        .toEqual(["Shared page"]);
+
+      // A restricted artifact is left out of the Git history estimate, and
+      // the claim step's sweep for restricted mirror jobs runs cleanly.
+      expect((await repository.estimateProjectGitHistory(projectId, {
+        fileCopyBytes: 1_000_000,
+        versionCopyBytes: 1_000_000,
+      })).repositories).toBe(1);
+      const now = new Date();
+      expect(await repository.claimGitHistoryJob(
+        now.toISOString(),
+        new Date(now.getTime() + 45_000).toISOString(),
+      )).toBeNull();
+    } finally {
+      await database.close();
+      await server.stop();
+    }
+  });
+
   test("external-storage foundation: Postgres serves the dispatch mailbox, lease reclaim, and consumptive comment listings", async () => {
     expect.hasAssertions();
     const dispatchIdentity = {
@@ -2458,6 +2579,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
         installationId: dispatchIdentity.installationId,
         note: "Fix both before the review.",
         projectId: defaultProjectId,
+        restrictedScope: {kind: "all"},
         sender,
         threadIds: [firstThreadId, secondThreadId],
       });
@@ -2476,6 +2598,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
         installationId: dispatchIdentity.installationId,
         note: "Fix both before the review.",
         projectId: defaultProjectId,
+        restrictedScope: {kind: "all"},
         sender,
         threadIds: [firstThreadId, secondThreadId],
       });
@@ -2511,6 +2634,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
         installationId: dispatchIdentity.installationId,
         note: null,
         projectId: defaultProjectId,
+        restrictedScope: {kind: "all"},
         sender,
         threadIds: [secondThreadId, thirdThreadId],
       })).rejects.toMatchObject({_tag: "InvalidDispatch"});
@@ -2574,6 +2698,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
         installationId: dispatchIdentity.installationId,
         note: null,
         projectId: defaultProjectId,
+        restrictedScope: {kind: "all"},
         sender,
         threadIds: [thirdThreadId],
       });
@@ -2734,6 +2859,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
         installationId: identity.installationId,
         note: null,
         projectId: defaultProjectId,
+        restrictedScope: {kind: "all"},
         sender,
         threadIds: [threadId],
       });
