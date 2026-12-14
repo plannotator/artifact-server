@@ -1,0 +1,99 @@
+---
+title: Members, roles, and API keys
+description: Change a member's role, and issue, rotate, or revoke the API keys that scripts and agents use.
+---
+
+An installation administrator manages people and keys in **Settings**. Open Settings from the Review header. The **Members** and **API keys** pages are under **Administration**. Members also see an **API keys** page that lists only their own keys.
+
+## Roles
+
+Each admitted person has one role:
+
+| Role | What the person can do |
+| --- | --- |
+| **Member** | Publish, review, and comment on artifacts. Manage projects. Connect agents. Rotate their own API keys. |
+| **Administrator** | Everything a member can do. Also admit and deactivate members, change roles, manage API keys, and make public links private. |
+
+There is one member group for each installation. There is no role for each project.
+
+## Change a member's role
+
+1. Open **Settings → Members**.
+2. Find the person's row.
+3. In the **Role** menu, select **Member** or **Administrator**.
+
+The change takes effect immediately, also in browser sessions that are already open.
+
+These rules apply:
+
+- You cannot change your own role. Another administrator must do it.
+- You cannot demote the last active administrator.
+- In local-owner mode, the role of the local administrator cannot change.
+
+## Issue an API key
+
+An API key lets a script, the CLI, or an MCP client act without a browser sign-in.
+
+1. Open **Settings → API keys** and select **Issue API key**.
+2. Enter a name. Use a name that tells you where the key is used, for example `CI publisher`.
+3. Set an expiration date. Every key must expire.
+4. Select only the capabilities that the key needs.
+5. In **Owner**, select the member the key acts for, or **Service principal** for a key that belongs to no person.
+6. Copy the secret and store it in a secret manager. Artifact Server shows the secret one time only.
+
+The capabilities are:
+
+| Capability | Lets the key |
+| --- | --- |
+| Read artifacts | List and read artifact metadata. |
+| Create artifacts | Create new artifacts. |
+| Publish versions | Publish new immutable versions. |
+| Manage artifacts | Restore versions, change tags and access, and delete artifacts. |
+| Issue content sessions | Open artifact content that requires an account. |
+| Manage projects | Create, rename, archive, and unarchive projects. |
+| Connect agents | Register a coding agent and claim dispatched annotations. |
+| Manage comments | Read, reply to, and resolve review comments. |
+
+## Rotate an API key
+
+Rotate a key when it is old, when it may be exposed, or when a person who had it leaves.
+
+An administrator can rotate any key. A member can rotate the keys that they own. A member sees only their own keys on the **API keys** page, and cannot issue or revoke keys. A member must rotate from a browser sign-in: an API key cannot rotate itself, so a leaked key cannot lock its owner out.
+
+1. Open **Settings → API keys**.
+2. Find the key's card and select **Rotate**.
+3. Copy the new secret. Artifact Server shows it one time only.
+4. Replace the old secret everywhere that uses the key.
+
+<Aside type="caution" title="The old secret stops at once">
+Rotation revokes the old secret immediately. There is no overlap period. Anything that still uses the old secret fails until you give it the new one. Prepare the change before you rotate.
+</Aside>
+
+The new key keeps the name, owner, capabilities, and expiration date of the old key. Only the secret changes. You cannot rotate a key that is revoked or expired. Issue a new key instead.
+
+To change a key's capabilities, issue a new key with the correct capabilities. Then revoke the old key.
+
+### Give the new secret to the CLI
+
+Sign in again with the same profile name. The CLI replaces the stored credential:
+
+```sh
+printf '%s' "$NEW_ARTIFACT_SERVER_KEY" | artifactserver auth login https://artifacts.example.com --name team --api-key-stdin
+```
+
+Pipe the key on standard input so that it does not go into your shell history. Then run `artifactserver auth status team` to make sure that the profile works.
+
+### Give the new secret to an MCP client
+
+Replace the key in the client's secret input or secret store. Do not put the key in a project file. Restart the client if it reads the secret only at startup.
+
+## Revoke an API key
+
+Revoke a key when nothing uses it, or when it is exposed and you do not need a replacement.
+
+1. Open **Settings → API keys**.
+2. Find the key's card and select **Revoke**.
+
+The key stops working immediately. You cannot restore a revoked key.
+
+When you deactivate a member, Artifact Server also stops the member's sessions and the API keys that the member owns.

@@ -180,7 +180,7 @@ The three access settings control reading:
 
 1. **Account required:** every admitted member of this standalone installation may read the artifact. This is the default.
 2. **Public link:** no account is required. Anyone who can reach the server and has the link may read it.
-3. **Restricted:** only the artifact's owner, the person who created it, and the installation's administrators can find, read, or manage it. Other members and service principals see it nowhere, and a direct request answers as if it did not exist. Only the owner or an administrator can switch an artifact to or from restricted, and the switch ends other people's open content sessions at once. See [decision 0030](decisions/0030-artifact-owner-and-restricted-access.md).
+3. **Restricted:** only the artifact's owner, the person who created it, and the installation's administrators can find, read, or manage it. Other members and service principals see it nowhere, and a direct request answers as if it did not exist. Only the owner or an administrator can switch an artifact to or from restricted, and the switch ends other people's open content sessions at once. See [decision 0035](decisions/0035-artifact-owner-and-restricted-access.md).
 
 A public link removes sign-in. It does not open a firewall, create a tunnel, or put a private server on the internet. An administrator can disable public links for the installation.
 

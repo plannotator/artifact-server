@@ -116,6 +116,7 @@ import {
   type VersionRecord,
 } from "../core/model.js";
 import type { BlobStore } from "../core/ports.js";
+import { isUploadGrantToken } from "../core/upload-grant.js";
 import {
   disabledGitHistoryCapability,
   fixedGitHistoryCapabilityReader,
@@ -125,7 +126,15 @@ import {
   decideByteRange,
   ifRangeAllowsPartialResponse,
 } from "./byte-range.js";
-import {permitsSpaEntryFallback} from "./spa-navigation.js";
+import {
+  selectAccountPrompt,
+  signInDeniedPageHeaders,
+  signInDeniedPageHtml,
+} from "./sign-in-denied-page.js";
+import {
+  isBrowserDocumentNavigation,
+  permitsSpaEntryFallback,
+} from "./spa-navigation.js";
 import {
   maximumCommentPageSize,
   maximumDeclaredFiles,
@@ -207,6 +216,9 @@ const contentTokenSchema = z
   .min(16)
   .max(100)
   .regex(/^[A-Za-z0-9_-]+$/u);
+/** The only route an upload grant opens: one file of one staged upload. */
+const uploadFileRoutePattern = /^\/api\/v1\/uploads\/[^/]+\/files\/[^/]+$/u;
+
 const bearerSchema = z
   .string()
   .regex(/^Bearer [A-Za-z0-9._~-]+$/u)
@@ -437,6 +449,7 @@ const localLoginQuerySchema = z.object({
   token: z.string().min(32).max(200),
 });
 const interactiveLoginQuerySchema = z.object({
+  prompt: z.literal(selectAccountPrompt).optional(),
   returnTo: z.string().max(1_024).default("/api/v1/session"),
 });
 const interactiveCallbackSchema = z.object({
@@ -466,6 +479,7 @@ interface HttpEnvironment {
     readonly requestSpan: Tracer.Span;
     readonly sessionCsrfDigest: string | null;
     readonly sessionToken: string | null;
+    readonly uploadGrant: string | null;
   };
 }
 
@@ -504,6 +518,8 @@ export interface ApiOAuthResourceConfiguration {
 export interface McpOAuthResourceConfiguration {
   readonly authorizationServerMetadata: OAuthMetadata;
   readonly resource: string;
+  /** Scopes a client must request at the issuer to obtain an MCP token. */
+  readonly scopesSupported?: readonly string[];
 }
 
 /** Machine-readable result of one declared runtime dependency probe. */
@@ -605,12 +621,18 @@ export function createHttpApp(
     const resourceServerUrl = new URL(
       dependencies.mcpOAuthResource.resource,
     );
-    const metadataOptions = {
+    let metadataOptions: Parameters<
+      typeof buildOAuthProtectedResourceMetadata
+    >[0] = {
       oauthMetadata:
         dependencies.mcpOAuthResource.authorizationServerMetadata,
       resourceName: "Artifact Server MCP",
       resourceServerUrl,
     };
+    const scopesSupported = dependencies.mcpOAuthResource.scopesSupported;
+    if (scopesSupported !== undefined) {
+      metadataOptions = {...metadataOptions, scopesSupported: [...scopesSupported]};
+    }
     const protectedMetadata = {
       ...buildOAuthProtectedResourceMetadata(metadataOptions),
       bearer_methods_supported: ["header"],
@@ -745,6 +767,11 @@ export function createHttpApp(
       "static-asset",
     ));
 
+  // Both HTML shells link this icon. It is not content-hashed, so it is
+  // revalidated by ETag like the shells rather than cached as immutable.
+  app.on(["GET", "HEAD"], "/favicon.svg", (context) =>
+    serveWebAsset(context, dependencies, "/favicon.svg", "public-file"));
+
   app.on(
     ["GET", "HEAD"],
     "/review-frame",
@@ -807,6 +834,22 @@ export function createHttpApp(
           message: "A valid Artifact Server API key is required.",
         });
       }
+      if (isUploadGrantToken(parsed.data)) {
+        if (
+          context.req.method !== "PUT"
+          || !uploadFileRoutePattern.test(context.req.path)
+        ) {
+          throw new AuthenticationRequired({
+            message: "A valid upload grant is required.",
+          });
+        }
+        // No principal: the file route checks the grant against its upload.
+        context.set("authenticationMethod", "bearer");
+        context.set("sessionCsrfDigest", null);
+        context.set("sessionToken", null);
+        context.set("uploadGrant", parsed.data);
+        return next();
+      }
       const principal = await runHttpApplicationEffect(
         context,
         dependencies,
@@ -820,6 +863,7 @@ export function createHttpApp(
       context.set("principal", principal);
       context.set("sessionCsrfDigest", null);
       context.set("sessionToken", null);
+      context.set("uploadGrant", null);
       return next();
     }
 
@@ -845,6 +889,7 @@ export function createHttpApp(
     context.set("principal", authenticated.principal);
     context.set("sessionCsrfDigest", authenticated.csrfDigest);
     context.set("sessionToken", parsedSession.data);
+    context.set("uploadGrant", null);
     if (isUnsafeMethod(context.req.method)) {
       requireBrowserMutationSecurity(context, dependencies);
     }
@@ -987,7 +1032,11 @@ export function createHttpApp(
     const started = await runHttpApplicationEffect(
       context,
       dependencies,
-      InteractiveLoginService.use((login) => login.start(query.returnTo)),
+      InteractiveLoginService.use((login) =>
+        login.start(query.returnTo, {
+          selectAccount: query.prompt === selectAccountPrompt,
+        })
+      ),
     );
     setLoginHandshakeCookie(context, dependencies, started.handshake);
     context.header("Cache-Control", "private, no-store");
@@ -1000,14 +1049,32 @@ export function createHttpApp(
       context,
       applicationCookieNames(dependencies).handshake,
     ) ?? null;
-    const completed = await runHttpApplicationEffect(
+    // Only a top-level browser navigation gets the account-switch page; API
+    // and MCP clients keep the JSON IDENTITY_ADMISSION_DENIED contract.
+    const browserNavigation = isBrowserDocumentNavigation(
+      context.req.raw.headers,
+    );
+    const outcome = await runHttpApplicationEffect(
       context,
       dependencies,
       InteractiveLoginService.use((login) =>
-        login.complete({...query, handshake})
+        login.complete({...query, handshake}).pipe(
+          Effect.map((signedIn) => ({kind: "signed-in", signedIn}) as const),
+          Effect.catchTag("InteractiveLoginDenied", (denied) =>
+            browserNavigation
+              ? Effect.succeed({denied, kind: "denied"} as const)
+              : Effect.fail(denied)),
+        )
       ),
     );
     clearLoginHandshakeCookie(context, dependencies);
+    if (outcome.kind === "denied") {
+      for (const [name, value] of Object.entries(signInDeniedPageHeaders)) {
+        context.header(name, value);
+      }
+      return context.body(signInDeniedPageHtml(outcome.denied), 403);
+    }
+    const completed = outcome.signedIn;
     setApplicationSessionCookies(context, dependencies, completed.issued);
     context.header("Cache-Control", "private, no-store");
     context.header("Referrer-Policy", "no-referrer");
@@ -1077,6 +1144,59 @@ export function createHttpApp(
         access.deactivateMember(
           context.get("principal"),
           context.req.param("memberId"),
+        )
+      ),
+    );
+    return context.json({member});
+  });
+
+  app.post("/api/v1/members/:memberId/activate", async (context) => {
+    const member = await runHttpApplicationEffect(
+      context,
+      dependencies,
+      InstallationAccessService.use((access) =>
+        access.activateMember(
+          context.get("principal"),
+          context.req.param("memberId"),
+        )
+      ),
+    );
+    return context.json({member});
+  });
+
+  const updateMemberSchema = z.object({
+    displayName: z.string().trim().min(1).max(200),
+  });
+  const setMemberRoleSchema = z.object({
+    role: memberRoleSchema,
+  });
+
+  app.patch("/api/v1/members/:memberId", async (context) => {
+    const body = updateMemberSchema.parse(await context.req.json());
+    const member = await runHttpApplicationEffect(
+      context,
+      dependencies,
+      InstallationAccessService.use((access) =>
+        access.updateMemberDisplayName(
+          context.get("principal"),
+          context.req.param("memberId"),
+          body.displayName,
+        )
+      ),
+    );
+    return context.json({member});
+  });
+
+  app.post("/api/v1/members/:memberId/role", async (context) => {
+    const body = setMemberRoleSchema.parse(await context.req.json());
+    const member = await runHttpApplicationEffect(
+      context,
+      dependencies,
+      InstallationAccessService.use((access) =>
+        access.updateMemberRole(
+          context.get("principal"),
+          context.req.param("memberId"),
+          body.role,
         )
       ),
     );
@@ -2192,17 +2312,26 @@ export function createHttpApp(
 
   app.put("/api/v1/uploads/:uploadId/files/:storageToken", async (context) => {
     const body = context.req.raw.body ?? emptyByteStream();
+    const grant = context.get("uploadGrant");
     const upload = await runHttpApplicationEffect(
       context,
       dependencies,
       StagedUploadService.use((stagedUploads) =>
-        stagedUploads.uploadFile({
-          body,
-          principal: context.get("principal"),
-          projectId: requestedProjectId(context),
-          storageToken: context.req.param("storageToken"),
-          uploadId: context.req.param("uploadId"),
-        })
+        grant === null
+          ? stagedUploads.uploadFile({
+            body,
+            principal: context.get("principal"),
+            projectId: requestedProjectId(context),
+            storageToken: context.req.param("storageToken"),
+            uploadId: context.req.param("uploadId"),
+          })
+          : stagedUploads.uploadFileWithGrant({
+            body,
+            grant: Redacted.make(grant, {label: "upload-grant"}),
+            projectId: requestedProjectId(context),
+            storageToken: context.req.param("storageToken"),
+            uploadId: context.req.param("uploadId"),
+          })
       ),
     );
     const file = upload.files.find(
@@ -4029,7 +4158,11 @@ function reviewFrameContentSecurityPolicy(contentDomain: string): string {
   ].join("; ");
 }
 
-type WebAssetKind = "application-shell" | "review-frame" | "static-asset";
+type WebAssetKind =
+  | "application-shell"
+  | "public-file"
+  | "review-frame"
+  | "static-asset";
 
 async function serveWebAsset(
   context: Context<HttpEnvironment>,

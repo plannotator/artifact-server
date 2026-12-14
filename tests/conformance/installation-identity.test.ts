@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, test} from "vitest";
-import {createHash} from "node:crypto";
+import {createHash, randomBytes} from "node:crypto";
 import path from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {Effect, Redacted} from "effect";
@@ -45,6 +45,14 @@ const issuedKeySchema = z.object({
     revokedAt: z.string().nullable(),
   }),
   token: z.string().startsWith("as_key_"),
+});
+const memberSchema = z.object({
+  id: z.string(),
+  role: z.enum(["administrator", "member"]),
+  status: z.enum(["active", "inactive"]),
+});
+const errorResponseSchema = z.object({
+  error: z.object({message: z.string()}),
 });
 const issuedHumanKeySchema = z.object({
   apiKey: z.object({
@@ -656,6 +664,46 @@ describe("installation identity and access", () => {
     expect(await sessionStatus(expiring.header)).toBe(401);
   });
 
+  test("AUTH-033-B: a configured session lifetime sets the browser session and cookie expiry, and the default stays 12 hours", async () => {
+    const defaultToken = await issueLocalBrowserLogin(server, installation);
+    const defaultLogin = await fetch(
+      `${server.baseUrl}/auth/local?token=${defaultToken}`,
+      {redirect: "manual"},
+    );
+    expect(defaultLogin.status).toBe(303);
+    const defaultCookies = applicationCookies(defaultLogin.headers.getSetCookie());
+    expect(/Expires=([^;]+)/u.exec(defaultCookies.sessionAttributes)?.[1]).toBe(
+      new Date(clock.now().getTime() + 12 * 60 * 60 * 1_000).toUTCString(),
+    );
+
+    await server.stop();
+    const lifetime = 14 * 24 * 60 * 60 * 1_000;
+    server = await startTestServer(installation, {
+      clock,
+      sessionLifetimeMilliseconds: lifetime,
+    });
+    const token = await issueLocalBrowserLogin(server, installation);
+    const login = await fetch(
+      `${server.baseUrl}/auth/local?token=${token}`,
+      {redirect: "manual"},
+    );
+    expect(login.status).toBe(303);
+    const cookies = applicationCookies(login.headers.getSetCookie());
+    const expires = /Expires=([^;]+)/u.exec(cookies.sessionAttributes)?.[1];
+    expect(expires).toBe(new Date(clock.now().getTime() + lifetime).toUTCString());
+
+    const sessionStatus = async (): Promise<number> => {
+      const response = await fetch(`${server.baseUrl}/api/v1/session`, {
+        headers: {Cookie: cookies.header},
+      });
+      return response.status;
+    };
+    clock.advance(lifetime - 10_000);
+    expect(await sessionStatus()).toBe(200);
+    clock.advance(15_000);
+    expect(await sessionStatus()).toBe(401);
+  });
+
   test("AUTH-001-B AUTH-001-F AUTH-028-B: external login admits only the configured first administrator and consumes state once", async () => {
     await server.stop();
     const provider = new TestIdentityProvider({
@@ -931,6 +979,421 @@ describe("installation identity and access", () => {
       "Bearer resource_metadata=\"https://team.example.test/.well-known/oauth-protected-resource/api\" scope=\"artifactserver\"",
     );
   });
+
+  test("AUTH-030-B: administration reactivates a deactivated member while revoked credentials stay revoked", async () => {
+    const localBrowserToken = await issueLocalBrowserLogin(server, installation);
+    const login = await fetch(
+      `${server.baseUrl}/auth/local?token=${localBrowserToken}`,
+      {redirect: "manual"},
+    );
+    const cookies = applicationCookies(login.headers.getSetCookie());
+
+    const memberResponse = await fetch(`${server.baseUrl}/api/v1/members`, {
+      body: JSON.stringify({
+        displayName: "Reactivatable member",
+        email: "reactivate@example.test",
+      }),
+      headers: browserMutationHeaders(server.baseUrl, cookies),
+      method: "POST",
+    });
+    expect(memberResponse.status).toBe(201);
+    const admittedMember = z.object({
+      member: z.object({id: z.string()}),
+    }).parse(await memberResponse.json()).member;
+
+    const keyResponse = await fetch(`${server.baseUrl}/api/v1/api-keys`, {
+      body: JSON.stringify({
+        capabilities: ["artifact:read"],
+        expiresAt: "2099-01-01T00:00:00.000Z",
+        memberId: admittedMember.id,
+        name: "Member key before deactivation",
+      }),
+      headers: browserMutationHeaders(server.baseUrl, cookies),
+      method: "POST",
+    });
+    expect(keyResponse.status).toBe(201);
+    const issuedKey = issuedHumanKeySchema.parse(await keyResponse.json());
+
+    const deactivated = await fetch(
+      `${server.baseUrl}/api/v1/members/${admittedMember.id}/deactivate`,
+      {headers: browserMutationHeaders(server.baseUrl, cookies), method: "POST"},
+    );
+    expect(deactivated.status).toBe(200);
+    expect((await fetch(`${server.baseUrl}/api/v1/members`, {
+      headers: {Authorization: `Bearer ${issuedKey.token}`},
+    })).status).toBe(401);
+
+    const activated = await fetch(
+      `${server.baseUrl}/api/v1/members/${admittedMember.id}/activate`,
+      {headers: browserMutationHeaders(server.baseUrl, cookies), method: "POST"},
+    );
+    expect(activated.status).toBe(200);
+    const activatedBody = z.object({
+      member: z.object({status: z.literal("active")}),
+    }).parse(await activated.json());
+    expect(activatedBody.member.status).toBe("active");
+
+    // Reactivation restores sign-in eligibility only: credentials revoked by
+    // the deactivation stay revoked, so the member issues fresh keys.
+    expect((await fetch(`${server.baseUrl}/api/v1/members`, {
+      headers: {Authorization: `Bearer ${issuedKey.token}`},
+    })).status).toBe(401);
+
+    const members = z.object({
+      members: z.array(z.object({
+        email: z.string(),
+        status: z.literal("active"),
+      })),
+    }).parse(await (await fetch(`${server.baseUrl}/api/v1/members`, {
+      headers: browserMutationHeaders(server.baseUrl, cookies),
+    })).json());
+    expect(members.members).toContainEqual({
+      email: "reactivate@example.test",
+      status: "active",
+    });
+  });
+
+  test("AUTH-030-F: reactivation is administrator-only and refuses unknown members", async () => {
+    const localBrowserToken = await issueLocalBrowserLogin(server, installation);
+    const login = await fetch(
+      `${server.baseUrl}/auth/local?token=${localBrowserToken}`,
+      {redirect: "manual"},
+    );
+    const cookies = applicationCookies(login.headers.getSetCookie());
+
+    const memberResponse = await fetch(`${server.baseUrl}/api/v1/members`, {
+      body: JSON.stringify({
+        displayName: "Plain member",
+        email: "plain-member@example.test",
+      }),
+      headers: browserMutationHeaders(server.baseUrl, cookies),
+      method: "POST",
+    });
+    expect(memberResponse.status).toBe(201);
+    const admittedMember = z.object({
+      member: z.object({id: z.string()}),
+    }).parse(await memberResponse.json()).member;
+
+    const memberKeyResponse = await fetch(`${server.baseUrl}/api/v1/api-keys`, {
+      body: JSON.stringify({
+        capabilities: ["artifact:read"],
+        expiresAt: "2099-01-01T00:00:00.000Z",
+        memberId: admittedMember.id,
+        name: "Plain member key",
+      }),
+      headers: browserMutationHeaders(server.baseUrl, cookies),
+      method: "POST",
+    });
+    const memberKey = issuedHumanKeySchema.parse(await memberKeyResponse.json());
+
+    const denied = await fetch(
+      `${server.baseUrl}/api/v1/members/${admittedMember.id}/activate`,
+      {headers: {Authorization: `Bearer ${memberKey.token}`}, method: "POST"},
+    );
+    expect(denied.status).toBe(403);
+
+    const unknown = await fetch(
+      `${server.baseUrl}/api/v1/members/member_missing/activate`,
+      {headers: browserMutationHeaders(server.baseUrl, cookies), method: "POST"},
+    );
+    expect(unknown.status).toBe(404);
+  });
+
+  test("AUTH-031-B: administration edits a member display name", async () => {
+    const localBrowserToken = await issueLocalBrowserLogin(server, installation);
+    const login = await fetch(
+      `${server.baseUrl}/auth/local?token=${localBrowserToken}`,
+      {redirect: "manual"},
+    );
+    const cookies = applicationCookies(login.headers.getSetCookie());
+
+    const memberResponse = await fetch(`${server.baseUrl}/api/v1/members`, {
+      body: JSON.stringify({
+        displayName: "Typo Name",
+        email: "rename@example.test",
+      }),
+      headers: browserMutationHeaders(server.baseUrl, cookies),
+      method: "POST",
+    });
+    expect(memberResponse.status).toBe(201);
+    const admittedMember = z.object({
+      member: z.object({id: z.string()}),
+    }).parse(await memberResponse.json()).member;
+
+    const renamed = await fetch(
+      `${server.baseUrl}/api/v1/members/${admittedMember.id}`,
+      {
+        body: JSON.stringify({displayName: "Corrected Name"}),
+        headers: browserMutationHeaders(server.baseUrl, cookies),
+        method: "PATCH",
+      },
+    );
+    expect(renamed.status).toBe(200);
+    const renamedBody = z.object({
+      member: z.object({displayName: z.literal("Corrected Name")}),
+    }).parse(await renamed.json());
+
+    const members = z.object({
+      members: z.array(z.object({
+        displayName: z.string(),
+        email: z.string(),
+      })),
+    }).parse(await (await fetch(`${server.baseUrl}/api/v1/members`, {
+      headers: browserMutationHeaders(server.baseUrl, cookies),
+    })).json());
+    expect(members.members).toContainEqual({
+      displayName: renamedBody.member.displayName,
+      email: "rename@example.test",
+    });
+  });
+
+  test("AUTH-031-F: display-name edits are administrator-only and need a valid name", async () => {
+    const localBrowserToken = await issueLocalBrowserLogin(server, installation);
+    const login = await fetch(
+      `${server.baseUrl}/auth/local?token=${localBrowserToken}`,
+      {redirect: "manual"},
+    );
+    const cookies = applicationCookies(login.headers.getSetCookie());
+
+    const memberResponse = await fetch(`${server.baseUrl}/api/v1/members`, {
+      body: JSON.stringify({
+        displayName: "Member One",
+        email: "rename-denied@example.test",
+      }),
+      headers: browserMutationHeaders(server.baseUrl, cookies),
+      method: "POST",
+    });
+    const admittedMember = z.object({
+      member: z.object({id: z.string()}),
+    }).parse(await memberResponse.json()).member;
+
+    const memberKeyResponse = await fetch(`${server.baseUrl}/api/v1/api-keys`, {
+      body: JSON.stringify({
+        capabilities: ["artifact:read"],
+        expiresAt: "2099-01-01T00:00:00.000Z",
+        memberId: admittedMember.id,
+        name: "Rename denied key",
+      }),
+      headers: browserMutationHeaders(server.baseUrl, cookies),
+      method: "POST",
+    });
+    const memberKey = issuedHumanKeySchema.parse(await memberKeyResponse.json());
+
+    const denied = await fetch(
+      `${server.baseUrl}/api/v1/members/${admittedMember.id}`,
+      {
+        body: JSON.stringify({displayName: "Escalated Name"}),
+        headers: {Authorization: `Bearer ${memberKey.token}`},
+        method: "PATCH",
+      },
+    );
+    expect(denied.status).toBe(403);
+
+    const invalid = await fetch(
+      `${server.baseUrl}/api/v1/members/${admittedMember.id}`,
+      {
+        body: JSON.stringify({displayName: ""}),
+        headers: browserMutationHeaders(server.baseUrl, cookies),
+        method: "PATCH",
+      },
+    );
+    // The shared zod error mapping answers malformed bodies with 422.
+    expect(invalid.status).toBe(422);
+  });
+
+  test("AUTH-032-B: administration changes member roles while an active administrator remains", async () => {
+    const localBrowserToken = await issueLocalBrowserLogin(server, installation);
+    const login = await fetch(
+      `${server.baseUrl}/auth/local?token=${localBrowserToken}`,
+      {redirect: "manual"},
+    );
+    const cookies = applicationCookies(login.headers.getSetCookie());
+
+    const admit = async (displayName: string, email: string, role: string) => {
+      const response = await fetch(`${server.baseUrl}/api/v1/members`, {
+        body: JSON.stringify({displayName, email, role}),
+        headers: browserMutationHeaders(server.baseUrl, cookies),
+        method: "POST",
+      });
+      expect(response.status).toBe(201);
+      return z.object({
+        member: z.object({id: z.string(), role: z.string()}),
+      }).parse(await response.json()).member;
+    };
+
+    const firstMember = await admit(
+      "Promotable member",
+      "promote@example.test",
+      "member",
+    );
+    const promoted = await fetch(
+      `${server.baseUrl}/api/v1/members/${firstMember.id}/role`,
+      {
+        body: JSON.stringify({role: "administrator"}),
+        headers: browserMutationHeaders(server.baseUrl, cookies),
+        method: "POST",
+      },
+    );
+    expect(promoted.status).toBe(200);
+    expect(z.object({
+      member: z.object({role: z.literal("administrator")}),
+    }).parse(await promoted.json()).member.role).toBe("administrator");
+
+    const secondAdministrator = await admit(
+      "Demotable administrator",
+      "demote@example.test",
+      "administrator",
+    );
+    const demoted = await fetch(
+      `${server.baseUrl}/api/v1/members/${secondAdministrator.id}/role`,
+      {
+        body: JSON.stringify({role: "member"}),
+        headers: browserMutationHeaders(server.baseUrl, cookies),
+        method: "POST",
+      },
+    );
+    expect(demoted.status).toBe(200);
+    expect(z.object({
+      member: z.object({role: z.literal("member")}),
+    }).parse(await demoted.json()).member.role).toBe("member");
+  });
+
+  test("AUTH-032-F: role changes refuse non-administrators, self changes, the local owner, and last-administrator demotions", async () => {
+    const localBrowserToken = await issueLocalBrowserLogin(server, installation);
+    const login = await fetch(
+      `${server.baseUrl}/auth/local?token=${localBrowserToken}`,
+      {redirect: "manual"},
+    );
+    const cookies = applicationCookies(login.headers.getSetCookie());
+    const viewer = sessionResponseSchema.parse(
+      await (await fetch(`${server.baseUrl}/api/v1/session`, {
+        headers: {Cookie: cookies.header},
+      })).json(),
+    ).principal;
+    const admit = async (displayName: string, email: string, role: string) => {
+      const response = await fetch(`${server.baseUrl}/api/v1/members`, {
+        body: JSON.stringify({displayName, email, role}),
+        headers: browserMutationHeaders(server.baseUrl, cookies),
+        method: "POST",
+      });
+      expect(response.status).toBe(201);
+      return z.object({
+        member: z.object({id: z.string()}),
+      }).parse(await response.json()).member;
+    };
+    const changeRole = (
+      actor: ApplicationCookies,
+      memberId: string,
+      role: string,
+    ) => fetch(`${server.baseUrl}/api/v1/members/${memberId}/role`, {
+      body: JSON.stringify({role}),
+      headers: browserMutationHeaders(server.baseUrl, actor),
+      method: "POST",
+    });
+
+    const admittedMember = await admit(
+      "Role denied member",
+      "role-denied@example.test",
+      "member",
+    );
+    const memberKeyResponse = await fetch(`${server.baseUrl}/api/v1/api-keys`, {
+      body: JSON.stringify({
+        capabilities: ["artifact:read"],
+        expiresAt: "2099-01-01T00:00:00.000Z",
+        memberId: admittedMember.id,
+        name: "Role denied key",
+      }),
+      headers: browserMutationHeaders(server.baseUrl, cookies),
+      method: "POST",
+    });
+    const memberKey = issuedHumanKeySchema.parse(await memberKeyResponse.json());
+    expect((await fetch(
+      `${server.baseUrl}/api/v1/members/${admittedMember.id}/role`,
+      {
+        body: JSON.stringify({role: "administrator"}),
+        headers: {Authorization: `Bearer ${memberKey.token}`},
+        method: "POST",
+      },
+    )).status).toBe(403);
+
+    const selfChange = await changeRole(cookies, viewer.id, "member");
+    expect(selfChange.status).toBe(409);
+    expect(await errorMessage(selfChange))
+      .toBe("An administrator cannot change their own role.");
+
+    // A second administrator signed in alongside the local owner cannot
+    // demote or deactivate the stable local-owner administrator.
+    const otherAdministrator = await admit(
+      "Other administrator",
+      "other-administrator@example.test",
+      "administrator",
+    );
+    const otherCookies = insertApplicationSession(
+      installation,
+      otherAdministrator.id,
+    );
+    expect(sessionResponseSchema.parse(
+      await (await fetch(`${server.baseUrl}/api/v1/session`, {
+        headers: {Cookie: otherCookies.header},
+      })).json(),
+    ).principal.id).toBe(otherAdministrator.id);
+    const ownerDemotion = await changeRole(otherCookies, viewer.id, "member");
+    expect(ownerDemotion.status).toBe(409);
+    expect(await errorMessage(ownerDemotion))
+      .toBe("The local-owner administrator role cannot be changed.");
+    const ownerDeactivation = await fetch(
+      `${server.baseUrl}/api/v1/members/${viewer.id}/deactivate`,
+      {
+        headers: browserMutationHeaders(server.baseUrl, otherCookies),
+        method: "POST",
+      },
+    );
+    expect(ownerDeactivation.status).toBe(409);
+    expect(await errorMessage(ownerDeactivation))
+      .toBe("The local-owner administrator cannot be deactivated.");
+    const ownerRow = memberSchema.parse(z.object({
+      members: z.array(memberSchema),
+    }).parse(await (await fetch(`${server.baseUrl}/api/v1/members`, {
+      headers: {Cookie: cookies.header},
+    })).json()).members.find(({id}) => id === viewer.id));
+    expect(ownerRow).toMatchObject({role: "administrator", status: "active"});
+
+    // Another replica demotes the local owner directly in shared storage.
+    // This process still holds the owner's warmed session, so only the
+    // storage guard keeps it from demoting the last active administrator.
+    expect((await fetch(`${server.baseUrl}/api/v1/session`, {
+      headers: {Cookie: cookies.header},
+    })).status).toBe(200);
+    const database = new DatabaseSync(
+      path.join(installation.dataDirectory, "artifact-server.db"),
+    );
+    try {
+      database
+        .prepare("UPDATE installation_members SET role = 'member' WHERE id = ?")
+        .run(viewer.id);
+    } finally {
+      database.close();
+    }
+    const lastAdministrator = await changeRole(
+      cookies,
+      otherAdministrator.id,
+      "member",
+    );
+    expect(lastAdministrator.status).toBe(409);
+    expect(await errorMessage(lastAdministrator))
+      .toBe("The installation must retain one active administrator.");
+    expect((await fetch(`${server.baseUrl}/api/v1/session`, {
+      headers: {Cookie: otherCookies.header},
+    })).status).toBe(200);
+    const administrators = z.object({members: z.array(memberSchema)}).parse(
+      await (await fetch(`${server.baseUrl}/api/v1/members`, {
+        headers: {Cookie: otherCookies.header},
+      })).json(),
+    ).members.filter(({role, status}) =>
+      role === "administrator" && status === "active"
+    );
+    expect(administrators.map(({id}) => id)).toEqual([otherAdministrator.id]);
+  });
 });
 
 class TestIdentityProvider implements InteractiveIdentityProvider {
@@ -1014,6 +1477,53 @@ function applicationCookies(setCookieHeaders: readonly string[]): ApplicationCoo
     header: `${sessionPair}; ${csrfPair}`,
     sessionAttributes: session,
   };
+}
+
+/**
+ * Sign a member in the way another replica would: write one application
+ * session straight into the installation database and return its cookies.
+ */
+function insertApplicationSession(
+  installation: TestInstallation,
+  memberId: string,
+): ApplicationCookies {
+  const session = randomBytes(32).toString("base64url");
+  const csrf = randomBytes(32).toString("base64url");
+  const database = new DatabaseSync(
+    path.join(installation.dataDirectory, "artifact-server.db"),
+  );
+  try {
+    database.prepare(`
+      INSERT INTO application_sessions (
+        id, installation_id, member_id, token_digest, csrf_digest,
+        created_at, expires_at, revoked_at
+      )
+      SELECT ?, installation_id, id, ?, ?, ?, ?, NULL
+      FROM installation_members WHERE id = ?
+    `).run(
+      `session_${memberId}`,
+      digestSecret(session),
+      digestSecret(csrf),
+      "2026-08-13T08:00:00.000Z",
+      "2099-01-01T00:00:00.000Z",
+      memberId,
+    );
+  } finally {
+    database.close();
+  }
+  return {
+    csrf,
+    header: `artifact_session=${session}; artifact_csrf=${csrf}`,
+    sessionAttributes: "",
+  };
+}
+
+function digestSecret(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+async function errorMessage(response: Response): Promise<string> {
+  return errorResponseSchema.parse(await response.json()).error.message;
 }
 
 function browserMutationHeaders(

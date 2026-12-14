@@ -35,6 +35,38 @@ helm template artifact-server "$artifactserver_chart" \
   --set ingress.applicationTlsSecretName=artifact-server-application-tls \
   --set ingress.contentTlsSecretName=artifact-server-content-tls >/dev/null
 
+readonly artifactserver_pull_secret="registry-credentials"
+artifactserver_rendered=$(helm template artifact-server "$artifactserver_chart" \
+  --kube-version 1.36.0 \
+  "${artifactserver_values[@]}" \
+  --set migration.enabled=true \
+  --set cleanup.enabled=true \
+  --set "imagePullSecrets[0].name=$artifactserver_pull_secret")
+# Every rendered pod spec must list the secret in an imagePullSecrets key at the same
+# indentation as its containers key, and the chart test pod must be among the pods.
+artifactserver_pods_without_pull_secrets=$(awk -v secret="$artifactserver_pull_secret" '
+  function report() {
+    if (pod && source ~ /\/templates\/tests\//) tests = 1
+    if (pod && pulls != pod) print (source == "" ? "(unnamed document)" : source)
+  }
+  /^---$/ { report(); source = ""; pod = 0; pulls = 0 }
+  /^# Source: / { source = $3 }
+  /^ *imagePullSecrets:$/ { secrets = index($0, "i"); next }
+  secrets && /^ *- name: / { if ($3 == secret) pulls = secrets; next }
+  { secrets = 0 }
+  /^ *containers:$/ { pod = index($0, "c"); pods++ }
+  END {
+    report()
+    if (pods == 0) print "(no pod rendered)"
+    if (!tests) print "(no chart test pod rendered)"
+  }
+' <<<"$artifactserver_rendered")
+if [[ -n "$artifactserver_pods_without_pull_secrets" ]]; then
+  echo "Expected every pod spec to list imagePullSecrets $artifactserver_pull_secret. Missing in:" >&2
+  echo "$artifactserver_pods_without_pull_secrets" >&2
+  exit 1
+fi
+
 expect_render_failure() {
   local artifactserver_expected=$1
   shift
@@ -69,11 +101,17 @@ expect_render_failure "identity.oidcClientId and identity.oidcIssuer must be con
   "${artifactserver_values[@]}" \
   --set identity.oidcIssuer=
 
-expect_render_failure "identity.oidcScopes and secret.keys.oidcClientSecret require" \
+expect_render_failure "and secret.keys.oidcClientSecret require identity.oidcClientId and identity.oidcIssuer" \
   "${artifactserver_values[@]}" \
   --set identity.oidcClientId= \
   --set identity.oidcIssuer= \
   --set identity.oidcScopes="openid email profile"
+
+expect_render_failure "and secret.keys.oidcClientSecret require identity.oidcClientId and identity.oidcIssuer" \
+  "${artifactserver_values[@]}" \
+  --set identity.oidcClientId= \
+  --set identity.oidcIssuer= \
+  --set identity.oidcMcpAudience=00000000-0000-4000-8000-0000000000a1
 
 expect_render_failure "one installation has one browser-login provider" \
   "${artifactserver_values[@]}" \

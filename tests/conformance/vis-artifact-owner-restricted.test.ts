@@ -97,7 +97,7 @@ describe("artifact owners and restricted access", () => {
     await removeTestInstallation(installation);
   });
 
-  test("AUTH-030-B: each creator is recorded as owner and an upgrade backfills owners from version 1", async () => {
+  test("VIS-001-B: each creator is recorded as owner and an upgrade backfills owners from version 1", async () => {
     expect.hasAssertions();
     const byAda = await publishAs(ada, "Ada's page");
     const byService = await publishAs(service, "Bot page");
@@ -111,7 +111,7 @@ describe("artifact owners and restricted access", () => {
     database.exec(`
       DROP INDEX artifacts_project_owner_active_created;
       ALTER TABLE artifacts DROP COLUMN owner_principal_id;
-      PRAGMA user_version = 12;
+      PRAGMA user_version = 13;
     `);
     database.close();
     server = await startTestServer(installation);
@@ -120,7 +120,7 @@ describe("artifact owners and restricted access", () => {
       .toBe(service.id);
   });
 
-  test("AUTH-030-F: republishing, restoring, and changing tags or access through another member never change the owner", async () => {
+  test("VIS-001-F: republishing, restoring, and changing tags or access through another member never change the owner", async () => {
     expect.hasAssertions();
     const published = await publishAs(ada, "Ada's shared page");
     const firstVersionId = published.currentVersionId;
@@ -155,7 +155,7 @@ describe("artifact owners and restricted access", () => {
     expect((await readArtifact(ada, published.id)).ownerPrincipalId).toBe(ada.id);
   });
 
-  test("AUTH-031-B: the owner and an administrator use a restricted artifact on every surface, and switching back restores member access", async () => {
+  test("VIS-002-B: the owner and an administrator use a restricted artifact on every surface, and switching back restores member access", async () => {
     expect.hasAssertions();
     const draft = await publishAs(ada, "Ada's draft", "restricted");
     expect(draft.accessSetting).toBe("restricted");
@@ -199,7 +199,7 @@ describe("artifact owners and restricted access", () => {
     expect(await listedNames(ben)).not.toContain("Ada's draft");
   });
 
-  test("AUTH-031-F: other members and service principals cannot find, read, open, change, comment on, or dispatch a restricted artifact", async () => {
+  test("VIS-002-F: other members and service principals cannot find, read, open, change, comment on, or dispatch a restricted artifact", async () => {
     expect.hasAssertions();
     const shared = await publishAs(ada, "Ada's page");
     const thread = await commentOn(ada, shared.id, shared.currentVersionId);

@@ -1,4 +1,4 @@
-# 0030: Artifact owner and opt-in restricted access
+# 0035: Artifact owner and opt-in restricted access
 
 **Status:** Proposed
 **Date:** October 9, 2026
@@ -119,14 +119,14 @@ action in the public-link inventory keeps setting `account_required`.
 
 ## Requirements
 
-- **AUTH-030:** every artifact records its owner; new artifacts record the
+- **VIS-001:** every artifact records its owner; new artifacts record the
   creating principal and existing ones are backfilled from version 1.
-- **AUTH-031:** a restricted artifact is visible to and manageable by only its
+- **VIS-002:** a restricted artifact is visible to and manageable by only its
   owner and administrators, on every surface: listing and search, metadata,
   versions, content sessions and preview leases, comments, dispatch, git
   history credentials, HTTP, MCP, and the web interface.
 
-Both are proved with normal and hostile tests: the AUTH-030 and AUTH-031
+Both are proved with normal and hostile tests: the VIS-001 and VIS-002
 conformance tests drive the local server, and the Postgres and D1 runtime tests
 cover owners, the listing filter, replay, and the upgrade backfill on those
 backends.
