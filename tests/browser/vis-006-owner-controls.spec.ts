@@ -96,7 +96,7 @@ test.describe("Review owner controls", () => {
       expect((await firstOption.boundingBox())?.y).toBe(fieldsetTop);
       await page.keyboard.press("Escape");
       await page.getByRole("tab", {name: "Details"}).click();
-      await expect(ownerRow(page).getByText(requiredMemberId(ada.memberId), {exact: true})).toBeVisible();
+      await expect(ownerRow(page).getByText("Another member", {exact: true})).toBeVisible();
       await expect(ownerRow(page).getByRole("button", {name: "Change"})).toHaveCount(0);
 
       // An administrator's choice is refused when Grace stops being active.

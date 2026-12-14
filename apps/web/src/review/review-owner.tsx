@@ -12,7 +12,7 @@ import {isDirectAdministrator} from "./artifact-ownership.ts";
 /**
  * The owner of one artifact, for the Details inspector. Administrators see the
  * owner's name and can hand the artifact to another active member; everyone
- * else sees "You" for their own artifacts and the owner's id otherwise, since
+ * else sees "You" for their own artifacts and "Another member" otherwise, since
  * only administrators can read the member directory.
  */
 export function ArtifactOwner({
@@ -59,7 +59,9 @@ export function ArtifactOwner({
     ? "Not recorded"
     : ownerId === viewer.id
       ? "You"
-      : ownerMember?.displayName ?? ownerId;
+      : !administrator
+        ? "Another member"
+        : ownerMember?.displayName ?? ownerId;
   const showsId = ownerName === ownerId;
 
   return (
