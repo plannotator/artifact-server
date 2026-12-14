@@ -8,7 +8,7 @@ import {
   frameMessageSchema,
   reviewProtocolVersion,
   type HostMessage,
-  type ReviewAnchor,
+  type ReviewSelection,
   type ReviewAnnotation,
   type ReviewLink,
 } from "@/review-frame/protocol";
@@ -38,6 +38,11 @@ export interface PreviewActions {
   readonly opening: boolean;
 }
 
+export interface PageSelection extends ReviewSelection {
+  readonly path: string;
+  readonly edit: (action: "clear" | "flash" | "remove" | "pick" | "stop", key?: string) => void;
+}
+
 /** What every annotated document surface shares with the Review shell. */
 export interface ReviewFrameBindings {
   readonly annotateModeActive: boolean;
@@ -45,11 +50,8 @@ export interface ReviewFrameBindings {
   readonly isLight: boolean;
   readonly onAnnotateModeChange: (active: boolean) => void;
   readonly onSelectAnnotation: (threadId: string | null) => void;
-  readonly onSubmitAnnotation: (
-    body: string,
-    anchor: ReviewAnchor | null,
-    path: string,
-  ) => Promise<boolean>;
+  readonly onSelectionChange: (selection: PageSelection | null) => void;
+  readonly selectionRequest: number;
   readonly onUnanchoredChange: (threadIds: readonly string[]) => void;
   readonly readOnly: boolean;
   readonly selectedThreadId: string | null;
@@ -97,7 +99,8 @@ export function ReviewDocumentFrame({
     isLight,
     onAnnotateModeChange,
     onSelectAnnotation,
-    onSubmitAnnotation,
+    onSelectionChange,
+    selectionRequest,
     onUnanchoredChange,
     readOnly,
     selectedThreadId,
@@ -126,7 +129,9 @@ export function ReviewDocumentFrame({
         return;
       }
       if (message.type === "as-review-select") {
-        onSelectAnnotation(message.threadId);
+        if (message.threadId === null || annotations.some((item) =>
+          item.threadId === message.threadId && item.anchor !== null
+        )) onSelectAnnotation(message.threadId);
         return;
       }
       if (message.type === "as-review-unanchored") {
@@ -137,21 +142,19 @@ export function ReviewDocumentFrame({
         if (linkRelay && !suspended) onOpenLink?.(message.link);
         return;
       }
-      if (suspended || entryPath === null) return;
+      if (readOnly || suspended || entryPath === null || !initialisedRef.current) return;
       if (message.type === "as-review-annotate-mode-request") {
         onAnnotateModeChange(message.active);
         return;
       }
-      void (async () => {
-        const saved = await onSubmitAnnotation(message.body, message.anchor, entryPath);
-        if (!saved) {
-          postToFrame({
-            annotations: [...annotations],
-            type: "as-review-annotations",
-            v: reviewProtocolVersion,
-          });
-        }
-      })();
+      const selection = message.selection;
+      onSelectionChange(selection === null ? null : {
+        ...selection,
+        edit: (action, key) => postToFrame({
+          action, key, serial: selection.serial, type: "as-review-edit-selection", v: reviewProtocolVersion,
+        }),
+        path: entryPath,
+      });
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -162,9 +165,10 @@ export function ReviewDocumentFrame({
     onAnnotateModeChange,
     onOpenLink,
     onSelectAnnotation,
-    onSubmitAnnotation,
+    onSelectionChange,
     onUnanchoredChange,
     postToFrame,
+    readOnly,
     suspended,
   ]);
 
@@ -227,7 +231,7 @@ export function ReviewDocumentFrame({
       type: "as-review-focus",
       v: reviewProtocolVersion,
     });
-  }, [postToFrame, selectedThreadId]);
+  }, [postToFrame, selectedThreadId, selectionRequest]);
 
   return (
     <iframe

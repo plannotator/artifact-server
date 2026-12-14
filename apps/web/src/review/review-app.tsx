@@ -47,7 +47,7 @@ import {Popover} from "@base-ui/react/popover";
 import {Tooltip} from "@base-ui/react/tooltip";
 import {motion} from "motion/react";
 
-import {setDraftPrincipal, writeDraft} from "@/components/comments/comment-drafts";
+import {setDraftPrincipal} from "@/components/comments/comment-drafts";
 import {useCommentPoll} from "@/components/comments/comment-poll";
 import {
   api,
@@ -83,6 +83,7 @@ import {isSettingsPath} from "./review-routes.ts";
 import {ReviewSettings} from "./review-settings.tsx";
 import {ReviewPanelEdge} from "./review-panel-edge.tsx";
 import {AgentLogos, ReviewShareControl} from "./review-share.tsx";
+import {useSelectionEditor} from "./review-selection.tsx";
 import {useReviewResizablePanel} from "./use-review-resizable-panel.ts";
 import {useWebmcp, type WebmcpBindings} from "./webmcp.tsx";
 
@@ -622,6 +623,7 @@ function ArtifactReview({
     }
   }, [details, modeOverride, projectId, reviewModeContext, selectedArtifactId]);
   const [homeOpen, setHomeOpen] = useState(false);
+  const openedForSelection = useRef(false);
   const focusCommentsButtonRef = useRef<HTMLButtonElement>(null);
   const focusControlsRestoreRef = useRef<HTMLButtonElement>(null);
   const previewPanelRef = useRef<HTMLElement>(null);
@@ -659,9 +661,13 @@ function ArtifactReview({
       ? {...item, commentCount: item.commentCount + 1}
       : item));
   }, []);
+  const activePath = selectedPath ?? selectedVersion?.manifest.entryPath ?? null;
+  const editor = useSelectionEditor(
+    session.principal.id, selectedArtifactId, selectedVersionId, activePath,
+  );
   const comments = useReviewComments({
     onCreated: incrementCommentTotal,
-    activePath: selectedPath ?? selectedVersion?.manifest.entryPath ?? null,
+    activePath,
     artifactId: selectedArtifactId,
     openPath: (path) => selectManifestPath(path),
     onVersionChanged: followCommentVersion,
@@ -1287,6 +1293,7 @@ function ArtifactReview({
     selectedVersionId,
   ]);
   const closeFocusComments = useCallback((): void => {
+    openedForSelection.current = false;
     setFocusCommentsOpen(false);
     const trigger = focusControlsCollapsed ? focusControlsRestoreRef : focusCommentsButtonRef;
     trigger.current?.focus({preventScroll: true});
@@ -1854,6 +1861,7 @@ function ArtifactReview({
                 </header>
                 <div className="as-focus-comments__body">
                   <ReviewCommentsInspector
+                    editor={editor}
                     canComment={canComment}
                     canDeleteAny={canDeleteAnyComment}
                     principalId={session.principal.id}
@@ -2008,26 +2016,23 @@ function ArtifactReview({
                     }
                   }
                 }}
-                onSubmitAnnotation={async (body, anchor, path) => {
-                  const saved = await comments.submit(body, anchor, path);
-                  if (!saved && selectedArtifactId !== null && selectedVersionId !== null) {
-                    // The in-frame composer discards its text on failure; keep
-                    // it as this version's new-thread draft instead.
-                    writeDraft({
-                      artifactId: selectedArtifactId,
-                      principalId: session.principal.id,
-                      threadId: null,
-                      versionId: selectedVersionId,
-                    }, body);
+                onSelectionChange={(selection) => {
+                  editor.receive(selection);
+                  if (selection === null) {
+                    if (openedForSelection.current) setFocusCommentsOpen(false);
+                    openedForSelection.current = false;
+                    return;
                   }
-                  if (saved) {
-                    setInspectorTab("comments");
-                    if (!focusMode) {
-                      setInspectorOpen(true);
-                    }
+                  setInspectorTab("comments");
+                  if (focusMode) {
+                    if (!focusCommentsOpen) openedForSelection.current = true;
+                    setFocusCommentsOpen(true);
+                  } else {
+                    if (phoneScreen.matches) setCatalogOpen(false);
+                    setInspectorOpen(true);
                   }
-                  return saved;
                 }}
+                selectionRequest={comments.selectionRequest}
                 onUnanchoredChange={comments.updateUnanchored}
                 opening={opening}
                 projectId={projectId}
@@ -2163,6 +2168,7 @@ function ArtifactReview({
               />
             ) : inspectorTab === "comments" ? (
               <ReviewCommentsInspector
+                editor={editor}
                 canComment={canComment}
                 canDeleteAny={canDeleteAnyComment}
                 principalId={session.principal.id}

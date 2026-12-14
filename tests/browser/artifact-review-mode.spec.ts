@@ -55,10 +55,10 @@ test.describe("Artifact review mode", () => {
           await expect(preview.getByText("Expanded detail")).toBeVisible();
           await preview.getByRole("link", {name: "Follow link"}).click();
           await expect(preview.locator("#link-result")).toHaveText("followed");
-          await expect(review.locator('[data-comment-popover="true"]')).toBeHidden();
+          await expect(fixture.page.getByRole("textbox", {name: "Comment on selection"})).toBeHidden();
         } else {
           await expect(preview.locator("#count")).toHaveText("waiting");
-          await expect(review.locator('[data-comment-popover="true"]')).toBeVisible();
+          await expect(fixture.page.getByRole("textbox", {name: "Comment on selection"})).toBeVisible();
         }
       } finally {
         await stopBrowserFixture(fixture);

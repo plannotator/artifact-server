@@ -157,7 +157,7 @@ test.describe("Artifact Server frontend MVP", () => {
       await preview.locator("#review-native-action").click();
       await expect(preview.locator("#review-native-action"))
         .toHaveAttribute("data-clicked", "true");
-      await expect(reviewFrame.getByPlaceholder("Add a comment...")).toHaveCount(0);
+      await expect(fixture.page.getByRole("textbox", {name: "Comment on selection"})).toHaveCount(0);
       await annotateMode.click();
       await expect(annotateMode).toHaveAttribute("aria-pressed", "true");
 
@@ -290,10 +290,10 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect(preview.locator("[data-plannotator-pinpoint-box]"))
         .toBeVisible();
       await preview.locator("#review-target").click();
-      const composer = reviewFrame.getByPlaceholder("Add a comment...");
+      const composer = fixture.page.getByRole("textbox", {name: "Comment on selection"});
       await expect(composer).toBeVisible();
       await composer.fill("Make the release status easier to scan.");
-      await reviewFrame.getByRole("button", {name: "Save"}).click();
+      await fixture.page.getByRole("button", {name: "Post comment"}).click();
 
       await expect(fixture.page.getByRole("tab", {name: /Comments.*1/u}))
         .toHaveAttribute("aria-selected", "true");
@@ -472,10 +472,10 @@ test.describe("Artifact Server frontend MVP", () => {
       const focusComments = fixture.page.getByRole("complementary", {name: "Comments"});
       await expect(focusComments).toBeHidden();
       await preview.locator("#review-native-action").click();
-      const focusComposer = reviewFrame.getByPlaceholder("Add a comment...");
+      const focusComposer = fixture.page.getByRole("textbox", {name: "Comment on selection"});
       await expect(focusComposer).toBeVisible();
       await focusComposer.fill("Keep the full-screen canvas uninterrupted.");
-      await reviewFrame.getByRole("button", {name: "Save"}).click();
+      await fixture.page.getByRole("button", {name: "Post comment"}).click();
       await expect(focusComments).toBeHidden();
       await fixture.page.locator(".as-preview-panel").focus();
       await fixture.page.keyboard.press("]");
@@ -611,12 +611,8 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect(fixture.page.getByRole("button", {name: /^Annotate mode$/u}))
         .toHaveAttribute("aria-pressed", "true");
       await preview.locator("#review-theme-target").click();
-      const themedCommentPopover = reviewFrame.locator('[data-comment-popover="true"]');
-      await expect(themedCommentPopover).toBeVisible();
-      const themedCommentSurface = reviewFrame.locator([
-        '[data-comment-popover="true"] [role="dialog"]',
-        '[data-comment-popover="true"].bg-popover',
-      ].join(", "));
+      const themedCommentSurface = fixture.page.locator(".as-selection");
+      await expect(reviewFrame.locator('[data-comment-popover="true"]')).toHaveCount(0);
       await expect(themedCommentSurface).toBeVisible();
       const darkPopoverBackground = await themedCommentSurface.evaluate(
         (node) => getComputedStyle(node).backgroundColor,
@@ -624,7 +620,7 @@ test.describe("Artifact Server frontend MVP", () => {
       await fixture.page.getByRole("button", {name: "Use light theme"}).click();
       await expect(fixture.page.locator("html")).toHaveAttribute("data-review-theme", "dawn");
       await expect(reviewFrame.locator("html")).toHaveClass(/\blight\b/u);
-      await expect(themedCommentPopover).toBeVisible();
+      await expect(themedCommentSurface).toBeVisible();
       await expect.poll(() => themedCommentSurface.evaluate(
         (node) => getComputedStyle(node).backgroundColor,
       )).not.toBe(darkPopoverBackground);
@@ -634,8 +630,8 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect.poll(() => reviewFrame.locator("html").evaluate(
         (node) => getComputedStyle(node).getPropertyValue("--popover").trim(),
       )).toBe(shellPopoverColor);
-      await reviewFrame.getByPlaceholder("Add a comment...").press("Escape");
-      await expect(themedCommentPopover).toBeHidden();
+      await fixture.page.getByRole("textbox", {name: "Comment on selection"}).press("Escape");
+      await expect(themedCommentSurface).toBeHidden();
       const lightAccessibility = await new AxeBuilder({page: fixture.page})
         .exclude(".as-artifact-frame")
         .withTags(["wcag2a", "wcag2aa"])

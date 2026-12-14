@@ -161,7 +161,7 @@ test.describe("Review fragment links", () => {
       await expect(fixture.page.getByRole("button", {name: /^Annotate mode$/u}))
         .toHaveAttribute("aria-pressed", "true");
       await preview.locator("#nested-link span").click();
-      await expect(review.getByPlaceholder("Add a comment...")).toBeVisible();
+      await expect(fixture.page.getByRole("textbox", {name: "Comment on selection"})).toBeVisible();
       await expect(hashChanges).toHaveCount(routedChanges);
       expect(await previewLocation(preview)).toBe("about:srcdoc#/settings");
 
@@ -197,11 +197,11 @@ test.describe("Review fragment links", () => {
       await expect(fixture.page.getByRole("button", {name: /^Annotate mode$/u}))
         .toHaveAttribute("aria-pressed", "true");
       await preview.locator("#nested-link span").click();
-      const composer = review.getByPlaceholder("Add a comment...");
+      const composer = fixture.page.getByRole("textbox", {name: "Comment on selection"});
       await expect(composer).toBeVisible();
       expect(await preview.locator("body").evaluate(() => window.scrollY)).toBe(0);
       await composer.fill("Clarify the section link.");
-      await review.getByRole("button", {name: "Save"}).click();
+      await fixture.page.getByRole("button", {name: "Post comment"}).click();
       await expect(fixture.page.getByRole("article").filter({hasText: "Clarify the section link."}))
         .toBeVisible();
       const threads = await listThreadsOverApi(fixture, published.body.artifact.id);

@@ -48,6 +48,8 @@ import {
   type ReviewAnnotation,
 } from "@/review-frame/protocol";
 
+import {SelectionComposer, type SelectionEditor} from "./review-selection.tsx";
+
 const threadPageSize = 100;
 const conversationLoadConcurrency = 6;
 
@@ -159,6 +161,7 @@ export interface ReviewCommentSession {
   readonly reload: () => Promise<void>;
   readonly repliesByThread: ReadonlyMap<string, readonly CommentReply[]>;
   readonly selectedThreadId: string | null;
+  readonly selectionRequest: number;
   readonly selectThread: (threadId: string | null) => void;
   readonly submit: (
     body: string,
@@ -196,16 +199,22 @@ export function useReviewComments({
     readonly CommentReply[]
   >>(new Map());
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
+  const [selectionRequest, setSelectionRequest] = useState(0);
   const [unanchoredIds, setUnanchoredIds] = useState<readonly string[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const watermarkRef = useRef<string | null>(null);
   const reloadGenerationRef = useRef(0);
+  // A post can finish after navigation. It still owns its original draft,
+  // but must never refresh or select a thread in the new discussion.
+  const visibleVersion = useRef(versionId);
+  const isCurrent = useCallback(() => visibleVersion.current === versionId, [versionId]);
   const threadUpdatedAtRef = useRef<ReadonlyMap<string, string>>(new Map());
   const ownership = useCommentListOwnership();
   const active = artifactId !== null && projectId !== "" && versionId !== null;
 
   const reload = useCallback(async (): Promise<void> => {
+    if (!isCurrent()) return;
     const generation = reloadGenerationRef.current + 1;
     reloadGenerationRef.current = generation;
     if (artifactId === null || projectId === "" || versionId === null) {
@@ -245,15 +254,20 @@ export function useReviewComments({
     } finally {
       if (reloadGenerationRef.current === generation) setLoading(false);
     }
-  }, [artifactId, ownership, projectId, versionId]);
+  }, [artifactId, isCurrent, ownership, projectId, versionId]);
 
   useEffect(() => {
+    visibleVersion.current = versionId;
     setThreads([]);
     setRepliesByThread(new Map());
     setSelectedThreadId(null);
     setUnanchoredIds([]);
     void reload();
-  }, [reload]);
+    return () => {
+      visibleVersion.current = null;
+      reloadGenerationRef.current += 1;
+    };
+  }, [reload, versionId]);
 
   useEffect(() => {
     watermarkRef.current = threadWatermark(threads);
@@ -328,20 +342,19 @@ export function useReviewComments({
         )
       );
       if (!created.replayed) onCreated(artifactId);
+      if (!isCurrent()) return true;
       if (created.thread.versionId !== versionId) {
         onVersionChanged(created.thread.versionId);
       } else {
         await reload();
-        setSelectedThreadId(created.thread.id);
+        if (isCurrent()) setSelectedThreadId(created.thread.id);
       }
       return true;
     } catch (caught) {
-      setError(
-        caught instanceof Error ? caught : new Error("Comment creation failed."),
-      );
+      if (isCurrent()) setError(caught instanceof Error ? caught : new Error("Comment creation failed."));
       return false;
     }
-  }, [artifactId, onCreated, onVersionChanged, ownership, projectId, reload, versionId]);
+  }, [artifactId, isCurrent, onCreated, onVersionChanged, ownership, projectId, reload, versionId]);
 
   const changeState = useCallback(async (thread: CommentThread): Promise<void> => {
     if (artifactId === null || projectId === "") return;
@@ -358,7 +371,7 @@ export function useReviewComments({
         caught instanceof Error ? caught : new Error("Comment state change failed."),
       );
     }
-  }, [artifactId, ownership, projectId, reload]);
+  }, [artifactId, isCurrent, ownership, projectId, reload]);
 
   const createReply = useCallback(async (
     thread: CommentThread,
@@ -378,10 +391,10 @@ export function useReviewComments({
       await reload();
       return true;
     } catch (caught) {
-      setError(caught instanceof Error ? caught : new Error("Reply creation failed."));
+      if (isCurrent()) setError(caught instanceof Error ? caught : new Error("Reply creation failed."));
       return false;
     }
-  }, [artifactId, ownership, projectId, reload]);
+  }, [artifactId, isCurrent, ownership, projectId, reload]);
 
   const updateReply = useCallback(async (
     reply: CommentReply,
@@ -400,10 +413,10 @@ export function useReviewComments({
       await reload();
       return true;
     } catch (caught) {
-      setError(caught instanceof Error ? caught : new Error("Reply edit failed."));
+      if (isCurrent()) setError(caught instanceof Error ? caught : new Error("Reply edit failed."));
       return false;
     }
-  }, [artifactId, ownership, projectId, reload]);
+  }, [artifactId, isCurrent, ownership, projectId, reload]);
 
   const deleteReply = useCallback(async (reply: CommentReply): Promise<void> => {
     if (artifactId === null || projectId === "") return;
@@ -417,9 +430,9 @@ export function useReviewComments({
       ));
       await reload();
     } catch (caught) {
-      setError(caught instanceof Error ? caught : new Error("Reply deletion failed."));
+      if (isCurrent()) setError(caught instanceof Error ? caught : new Error("Reply deletion failed."));
     }
-  }, [artifactId, ownership, projectId, reload]);
+  }, [artifactId, isCurrent, ownership, projectId, reload]);
 
   // The isolated viewer numbers by array position. Reserve a slot for every
   // thread, even when its target is on a different file or has been resolved.
@@ -445,7 +458,11 @@ export function useReviewComments({
     reload,
     repliesByThread,
     selectedThreadId,
-    selectThread: setSelectedThreadId,
+    selectionRequest,
+    selectThread: (threadId) => {
+      setSelectedThreadId(threadId);
+      setSelectionRequest((current) => current + 1);
+    },
     submit,
     threads,
     unanchoredIds,
@@ -606,6 +623,7 @@ export interface ReviewCommentsInspectorHandle {
 /** Review-native thread list kept beside, never over, the artifact. */
 export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle, {
   readonly canDeleteAny: boolean;
+  readonly editor: SelectionEditor;
   readonly canComment: boolean;
   readonly principalId: string;
   readonly session: ReviewCommentSession;
@@ -613,6 +631,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
 }>(function ReviewCommentsInspector({
   canDeleteAny,
   canComment,
+  editor,
   principalId,
   session,
   versionId,
@@ -690,8 +709,8 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
   useImperativeHandle(ref, () => ({
     compose: () => {
       const root = commentsRoot.current;
-      const editor = root?.querySelector("div[data-new-thread-composer] textarea");
-      if (editor instanceof HTMLTextAreaElement) editor.focus();
+      const input = root?.querySelector("div[data-new-thread-composer] textarea");
+      if (input instanceof HTMLTextAreaElement) input.focus();
       else root?.querySelector<HTMLButtonElement>(".as-comments__start")?.click();
     },
     reload: reloadDispatchSurface,
@@ -731,7 +750,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
       selectedCard.current?.scrollIntoView({block: "nearest"});
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [session.selectedThreadId]);
+  }, [session.selectedThreadId, session.selectionRequest]);
 
   const cancelDispatch = async (dispatch: AgentDispatch): Promise<void> => {
     setSentError(null);
@@ -845,6 +864,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
         </p>
       )}
       <div className="as-comments__conversation">
+      {editor.notice === null ? null : <p className="as-inspector-empty" role="status">{editor.notice}</p>}
       {session.error === null ? null : (
         <p className="as-comments__error" role="alert">
           {session.error.message} <button onClick={() => void session.reload()} type="button">Reload comments</button>
@@ -1021,7 +1041,14 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
         })}
       </ol>
       </div>
-      {canComment && versionId !== null && session.artifactId !== null ? (
+      {canComment && editor.active !== null ? (
+        <SelectionComposer
+          draft={editor.active}
+          editor={editor}
+          key={editor.active.context.threadId}
+          session={session}
+        />
+      ) : canComment && versionId !== null && session.artifactId !== null ? (
         <NewThreadComposer
           artifactId={session.artifactId}
           key={`${session.artifactId}-${versionId}`}

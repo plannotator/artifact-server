@@ -178,6 +178,12 @@ select:focus-visible {
   background: var(--as-surface);
 }
 
+@media (min-width: 68.001rem) {
+  .as-app[data-focus-mode="true"]:has(.as-focus-comments[data-open="true"] .as-selection) .as-preview-panel__body {
+    margin-right: var(--as-focus-comments-width);
+  }
+}
+
 .as-app[data-focus-mode="true"] .as-preview-header,
 .as-app[data-focus-mode="true"] .as-preview-footer {
   display: none;
@@ -2934,6 +2940,68 @@ select:focus-visible {
   padding: 12px 16px 16px;
 }
 
+.as-selection__context,
+.as-selection li {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.as-selection__context,
+.as-selection > p {
+  color: var(--as-subtle);
+  font-size: 0.8125rem;
+}
+
+.as-selection__context > span:first-child,
+.as-selection li > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.as-selection__context > button {
+  color: var(--as-iris);
+  flex: 0 0 auto;
+  min-height: 2rem;
+}
+
+.as-selection ul {
+  border-left: 2px solid var(--as-iris);
+  color: var(--as-iris);
+  font-size: 0.875rem;
+  list-style: none;
+  margin: 0.5rem 0 0.75rem;
+  max-height: 7rem;
+  overflow: auto;
+  padding: 0 0.5rem;
+}
+
+.as-selection li button {
+  align-content: center;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  min-height: 2rem;
+  min-width: 2rem;
+  padding: 0;
+  text-align: left;
+}
+
+.as-selection li button svg {
+  margin: auto;
+}
+
+.as-selection li button:focus-visible {
+  outline-offset: -2px;
+}
+
+.as-selection li button:first-child:hover {
+  text-decoration: underline;
+}
+
 .as-comments__start {
   align-items: center;
   background: var(--as-surface-raised);
@@ -2969,7 +3037,7 @@ select:focus-visible {
 
 .as-comment-composer__label {
   color: var(--as-text);
-  font-size: 0.76rem;
+  font-size: 0.875rem;
   font-weight: 600;
   letter-spacing: 0;
   text-transform: none;
@@ -2985,8 +3053,7 @@ select:focus-visible {
   min-height: 5rem;
   padding: 0.6rem 0.65rem;
   resize: vertical;
-  transition: background-color 140ms ease, border-color 140ms ease,
-    box-shadow 140ms ease;
+  transition: box-shadow 140ms ease;
 }
 
 .as-comments .as-comment-composer__input::placeholder {
@@ -2998,6 +3065,19 @@ select:focus-visible {
   background: var(--as-surface);
   border-color: var(--as-iris);
   box-shadow: 0 0 0 2px var(--as-iris-soft);
+}
+
+.as-comment-composer [data-draft-marker] + button {
+  background: none;
+  border: 0;
+  color: var(--as-subtle);
+  cursor: pointer;
+  font-size: 0.8125rem;
+}
+
+.as-comment-composer [data-draft-marker] {
+  color: var(--as-muted);
+  font-size: 0.8125rem;
 }
 
 .as-comment-composer__actions {
@@ -3102,9 +3182,9 @@ select:focus-visible {
 
 .as-comment-pin {
   align-items: center;
-  background: var(--as-iris);
+  background: #4936c3;
   border-radius: 1rem;
-  color: var(--as-surface);
+  color: #fff;
   display: inline-flex;
   flex: none;
   font-size: 0.8125rem;
@@ -4496,6 +4576,42 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
 
   .as-focus-comments:has([data-expanded="true"] textarea) {
     height: min(94dvh, 100%);
+  }
+
+  .as-app[data-focus-mode="true"]:has(.as-focus-comments[data-open="true"] .as-selection) .as-preview-panel {
+    --selection-height: min(23rem, max(12rem, 54dvh));
+  }
+
+  .as-app[data-focus-mode="true"]:has(.as-focus-comments[data-open="true"] .as-selection) .as-preview-panel__body {
+    margin-bottom: var(--selection-height);
+  }
+
+  .as-focus-comments[data-open="true"]:has(.as-selection) {
+    height: min(var(--selection-height), 100%);
+  }
+
+  .as-focus-comments:has(.as-selection) .as-comments__tools,
+  .as-focus-comments:has(.as-selection) .as-comments__agents {
+    display: none;
+  }
+
+  .as-focus-comments:has(.as-selection) .as-comments__conversation {
+    flex: 0 0 auto;
+    max-height: 3.5rem;
+  }
+
+  .as-focus-comments:has(.as-selection) .as-comments__conversation > :not([role="alert"]) {
+    display: none;
+  }
+
+  .as-focus-comments .as-comments [data-new-thread-composer].as-selection {
+    border: none;
+    flex: 1 1 auto;
+    max-height: none;
+  }
+
+  .as-selection__context > span + span {
+    display: none;
   }
 
   .as-focus-controls-dock[data-collapsed="true"] + .as-focus-comments[data-open="true"] {

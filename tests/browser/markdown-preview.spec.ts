@@ -253,15 +253,14 @@ test.describe("Native Markdown review", () => {
       await fixture.context.route("https://example.test/**", async (route) => {
         await route.fulfill({body: "<!doctype html><title>Project site</title>", contentType: "text/html"});
       });
-      const reviewFrame = fixture.page.frameLocator(".as-artifact-frame");
       await document.getByText("Review this paragraph.", {exact: true}).click();
-      const composer = reviewFrame.getByPlaceholder("Add a comment...");
+      const composer = fixture.page.getByRole("textbox", {name: "Comment on selection"});
       await expect(composer).toBeVisible();
       await composer.fill("Markdown anchored feedback");
       await fixture.page.getByRole("button", {name: "Use light theme"}).click();
       await expect.poll(() => document.locator("html").evaluate((node) => getComputedStyle(node).colorScheme)).toBe("light");
       await expect(composer).toHaveValue("Markdown anchored feedback");
-      await reviewFrame.getByRole("button", {name: "Save", exact: true}).click();
+      await fixture.page.getByRole("button", {name: "Post comment", exact: true}).click();
       await expect(fixture.page.getByText("Markdown anchored feedback", {exact: true})).toBeVisible();
       await expect(async () => {
         const stored = await listThreadsOverApi(fixture, publication.artifact.id);

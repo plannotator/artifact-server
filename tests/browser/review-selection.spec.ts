@@ -1,0 +1,262 @@
+import {expect, test} from "@playwright/test";
+
+import {publishNew, publishVersion} from "../support/publishing.js";
+import {localLogin, startBrowserFixture, stopBrowserFixture} from "./browser-fixture.js";
+import {createThreadOverApi, listThreadsOverApi} from "./comment-api.js";
+
+const sample = `<!doctype html><html lang="en">
+  <style>body { margin: 48px; } svg { display: block; width: 100%; height: 120px; }</style>
+  <h1 id="heading">Estuary</h1>
+  <p id="paragraph">A second item</p>
+  <div style="height: 900px"></div>
+  <svg id="figure" role="img" aria-label="Inlet" viewBox="0 0 240 80">
+    <rect width="240" height="80" fill="#17584a" />
+  </svg>
+</html>`;
+
+test("CMT-001-B CMT-003-F DRF-001-B: anchored drafts survive a failed request and keep multi-target edits separate from whole-version text", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page} = fixture;
+  try {
+    const {body} = await publishNew(fixture.server, fixture.installation, {
+      accessSetting: "account_required", content: sample, idempotencyKey: "selection-draft-and-retry",
+    });
+    await localLogin(fixture);
+    const url = new URL(body.links.review);
+    url.searchParams.delete("view");
+    await page.goto(url.href);
+    const document = page.frameLocator(".as-artifact-frame").frameLocator("iframe");
+    const heading = document.getByRole("heading", {name: "Estuary"});
+    const paragraph = document.locator("#paragraph");
+    const field = page.getByRole("textbox", {name: "Comment on selection"});
+    const note = page.getByRole("textbox", {name: "Add a comment"});
+    await page.getByRole("button", {name: "Add a comment"}).click();
+    await note.fill("General draft");
+    await heading.click();
+    await field.fill("Change the heading");
+    await expect(heading).toBeInViewport({ratio: 1});
+    await field.press("Escape");
+    await expect(note).toHaveValue("General draft");
+    await paragraph.click();
+    await expect(field).toHaveValue("");
+    await field.fill("Change the paragraph");
+    await page.getByRole("button", {name: "Cancel"}).click();
+    await heading.click();
+    await expect(field).toHaveValue("Change the heading");
+    await paragraph.click({modifiers: ["Shift"]});
+    const targets = page.getByRole("list", {name: "Selected targets"});
+    await expect(targets.getByRole("listitem")).toHaveCount(2);
+    await expect(field).toHaveValue("Change the heading");
+    await targets.getByRole("button", {name: "Remove target 2"}).click();
+    await expect(targets.getByRole("listitem")).toHaveCount(1);
+    await expect(field).toHaveValue("Change the heading");
+    await paragraph.click({modifiers: ["Shift"]});
+    await expect(targets.getByRole("listitem")).toHaveCount(2);
+    const endpoint = "**/api/v1/artifacts/*/versions/*/comments?*";
+    await page.route(endpoint, (route) => route.request().method() === "POST"
+      ? route.fulfill({status: 503, json: {error: {code: "TEMPORARILY_UNAVAILABLE", message: "Could not post."}}})
+      : route.continue());
+    await page.getByRole("button", {name: "Post comment"}).click();
+    await expect(page.getByRole("alert")).toContainText("Could not post.");
+    await expect(field).toHaveValue("Change the heading");
+    await expect(targets.getByRole("listitem")).toHaveCount(2);
+    expect(await listThreadsOverApi(fixture, body.artifact.id)).toHaveLength(0);
+    await page.unroute(endpoint);
+    await page.getByRole("button", {name: "Retry post"}).click();
+    await expect(page.getByRole("article").filter({hasText: "Change the heading"})).toBeVisible();
+    const threads = await listThreadsOverApi(fixture, body.artifact.id);
+    expect(threads).toHaveLength(1);
+    expect(threads[0]).toMatchObject({
+      anchor: {
+        htmlAdditionalTargets: [{anchor: {selector: "#paragraph"}, text: "A second item"}],
+        htmlAnchor: {selector: "#heading"},
+        originalText: "Estuary",
+      },
+      body: "Change the heading",
+      path: "index.html",
+      versionId: body.version.id,
+    });
+    await expect(note).toHaveValue("General draft");
+    page.on("dialog", (dialog) => void dialog.accept());
+    await page.reload();
+    await expect(note).toHaveValue("General draft");
+    await paragraph.click();
+    await expect(field).toHaveValue("Change the paragraph");
+    await page.getByRole("button", {name: "Discard"}).click();
+    await paragraph.click();
+    await expect(field).toHaveValue("");
+  } finally {
+    await stopBrowserFixture(fixture);
+  }
+});
+
+test("CMT-003-B CMT-003-F: coincident notes share one margin control and open the selected thread without hiding the text", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page} = fixture;
+  try {
+    const {body} = await publishNew(fixture.server, fixture.installation, {
+      accessSetting: "account_required", content: sample, idempotencyKey: "selection-margin-group",
+    });
+    const addSuggestion = (text: string) =>
+      createThreadOverApi(fixture, {
+        artifactId: body.artifact.id,
+        anchor: {htmlAnchor: {selector: "#heading", tagName: "H1"}, originalText: "Estuary"},
+        body: text, idempotencyKey: `comment-${text.replace(" ", "-")}`, path: "index.html", versionId: body.version.id,
+      });
+    // Pins follow creation order. Seed the first two deterministically.
+    await addSuggestion("First suggestion");
+    await addSuggestion("Second suggestion");
+    await Promise.all(["Third suggestion", "Fourth suggestion", "Fifth suggestion"].map(addSuggestion));
+    await localLogin(fixture);
+    const url = new URL(body.links.review);
+    url.searchParams.delete("view");
+    await page.goto(url.href);
+    const document = page.frameLocator(".as-artifact-frame").frameLocator("iframe");
+    const marker = document.getByRole("button", {name: "5 comments here"});
+    await expect(marker).toBeInViewport({ratio: 1});
+    const bounds = await document.locator("#heading").boundingBox();
+    if (bounds === null) throw new Error("Missing the anchor heading");
+    expect((await marker.boundingBox())?.x).toBeGreaterThanOrEqual(bounds.x + bounds.width);
+    await marker.click();
+    const options = document.getByRole("group", {name: "Comments here"});
+    await expect(options.getByRole("button")).toHaveCount(5);
+    await page.keyboard.press("Escape");
+    await expect(options).toBeHidden();
+    await expect(marker).toBeFocused();
+    await page.keyboard.press("Enter");
+    await options.getByRole("button", {name: "Comment 2"}).click();
+    const second = page.getByRole("article").filter({hasText: "Second suggestion"});
+    await expect(second).toHaveAttribute("aria-current", "true");
+    await second.getByRole("button", {name: "Resolve"}).click();
+    const remaining = document.getByRole("button", {name: "4 comments here"});
+    await expect(remaining).toBeVisible();
+    await page.getByRole("button", {name: "Close inspector"}).click();
+    await page.getByRole("button", {name: "Collapse artifact catalog"}).click();
+    await page.setViewportSize({width: 720, height: 500});
+    await remaining.click();
+    await expect(options.getByRole("button")).toHaveCount(4);
+    await expect(options.getByRole("button", {name: "Comment 2"})).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({width: 1280, height: 720});
+    await page.getByRole("button", {name: "Open inspector"}).click();
+    await page.getByRole("combobox", {name: "Comment filter"}).selectOption("resolved");
+    await second.getByRole("button", {name: "Reopen"}).click();
+    await expect(marker).toBeVisible();
+    await page.getByRole("button", {name: "Interact mode"}).click();
+    await marker.click();
+    await options.getByRole("button", {name: "Comment 1"}).click();
+    await expect(page.getByRole("article").filter({hasText: "First suggestion"})).toHaveAttribute("aria-current", "true");
+  } finally {
+    await stopBrowserFixture(fixture);
+  }
+});
+
+test("CMT-015-B: tapping a lower illustration leaves the target above its phone editor and saves the draft for reselection", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser, {hasTouch: true});
+  const {page} = fixture;
+  try {
+    const {body} = await publishNew(fixture.server, fixture.installation, {
+      accessSetting: "account_required", content: sample, idempotencyKey: "selection-phone-lower",
+    });
+    await page.setViewportSize({width: 390, height: 844});
+    await page.goto(body.links.review);
+    const document = page.frameLocator(".as-artifact-frame").frameLocator("iframe");
+    const illustration = document.getByRole("img", {name: "Inlet"});
+    const field = page.getByRole("textbox", {name: "Comment on selection"});
+    await illustration.tap();
+    await field.fill("Increase contrast on the map.");
+    await expect(illustration).toBeInViewport({ratio: 0.98});
+    const bounds = await illustration.boundingBox();
+    if (bounds === null) throw new Error("Missing the lower illustration");
+    expect((await page.getByRole("complementary", {name: "Comments"}).boundingBox())?.y)
+      .toBeGreaterThanOrEqual(bounds.y + bounds.height - 1);
+    await page.getByRole("button", {name: "Cancel"}).tap();
+    await expect(field).toBeHidden();
+    await illustration.tap();
+    await expect(field).toHaveValue("Increase contrast on the map.");
+    await page.getByRole("button", {name: "Add target"}).tap();
+    await document.locator("#paragraph").tap();
+    await expect(page.getByRole("list", {name: "Selected targets"}).getByRole("listitem")).toHaveCount(2);
+    await expect(field).toHaveValue("Increase contrast on the map.");
+    await page.getByRole("button", {name: "Discard"}).tap();
+    await expect(page.getByRole("complementary", {name: "Comments"})).toBeHidden();
+  } finally {
+    await stopBrowserFixture(fixture);
+  }
+});
+
+test("DRF-001-B CMT-003-F: a failed pin stays with its version and a slow retry cannot replace another discussion", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page} = fixture;
+  const gate = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  try {
+    const first = (await publishNew(fixture.server, fixture.installation, {
+      accessSetting: "account_required", content: sample, idempotencyKey: "selection-version-first",
+    })).body;
+    const second = (await publishVersion(fixture.server, fixture.installation, {
+      artifactId: first.artifact.id, content: sample.replace("Inlet", "Cove"),
+      expectedCurrentVersionId: first.version.id, idempotencyKey: "selection-version-second",
+    })).body;
+    await createThreadOverApi(fixture, {
+      artifactId: first.artifact.id, body: "Only on the first version", idempotencyKey: "selection-version-note",
+      versionId: first.version.id,
+    });
+    await localLogin(fixture);
+    const url = new URL(second.links.review);
+    url.searchParams.delete("view");
+    await page.goto(url.href);
+    const heading = page.frameLocator(".as-artifact-frame").frameLocator("iframe").locator("#heading");
+    const field = page.getByRole("textbox", {name: "Comment on selection"});
+    const post = page.getByRole("button", {name: "Post comment"});
+    const endpoint = "**/api/v1/artifacts/*/versions/*/comments?*";
+    let rejected = false;
+    await page.route(endpoint, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      if (!rejected) {
+        rejected = true;
+        return route.fulfill({status: 503, json: {error: {code: "TEMPORARILY_UNAVAILABLE", message: "Busy."}}});
+      }
+      started.resolve();
+      await gate.promise;
+      return route.continue();
+    });
+    const view = async (version: 1 | 2) => {
+      await page.getByRole("button", {name: /View history for v/u}).click();
+      await page.getByRole("button", {name: new RegExp(`^Version ${version}`, "u")}).click();
+      await page.getByRole("tab", {name: /Comments/u}).click();
+      await expect(page.getByRole("button", {name: new RegExp(`View history for v${version}`, "u")})).toBeVisible();
+    };
+    await heading.click();
+    await field.fill("Only on the second version");
+    await post.click();
+    await expect(page.getByRole("alert")).toContainText("Busy.");
+    await view(1);
+    await heading.click();
+    await expect(field).toHaveValue("");
+    await field.fill("Unrelated first version draft");
+    await view(2);
+    await heading.click();
+    await expect(field).toHaveValue("Only on the second version");
+    await post.click();
+    await started.promise;
+    await view(1);
+    await heading.click();
+    await expect(field).toHaveValue("Unrelated first version draft");
+    const completed = page.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().includes("/comments?"));
+    gate.resolve();
+    expect((await completed).status()).toBe(201);
+    await expect(page.getByRole("article")).toHaveText(/Only on the first version/u);
+    await expect(field).toHaveValue("Unrelated first version draft");
+    await view(2);
+    await expect(page.getByRole("article")).toHaveText(/Only on the second version/u);
+    await heading.click();
+    await expect(field).toHaveValue("");
+    const threads = await listThreadsOverApi(fixture, first.artifact.id);
+    expect(threads.filter((thread) => thread.versionId === second.version.id)).toHaveLength(1);
+  } finally {
+    gate.resolve();
+    await stopBrowserFixture(fixture);
+  }
+});

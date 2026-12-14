@@ -6,3 +6,6 @@ packages:
   - integrations/claude-channel
   - integrations/opencode
   - integrations/pi
+
+patchedDependencies:
+  '@plannotator/ui@0.31.0': apps/web/patches/plannotator-ui-0.31.0.patch
