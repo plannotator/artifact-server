@@ -142,6 +142,7 @@ export function ReviewKeyboardShortcuts({
             <h3 id="review-shortcuts-always">Always available</h3>
             <dl>
               <div><dt>Back or close current layer</dt><dd><kbd>Esc</kbd></dd></div>
+              <div><dt>Reset focused panel width</dt><dd><kbd>Shift</kbd><span>+</span><kbd>Enter</kbd></dd></div>
               <div><dt>Reveal hidden viewer controls</dt><dd><kbd>{apple ? "⌘" : "Ctrl"}</kbd><span>+</span><kbd>\</kbd></dd></div>
             </dl>
           </section>

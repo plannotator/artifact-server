@@ -38,11 +38,10 @@ import {
   Sun03Icon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@hugeicons/react";
+import {HugeiconsIcon} from "@hugeicons/react";
 import {Dialog} from "@base-ui/react/dialog";
 import {Popover} from "@base-ui/react/popover";
 import {Tooltip} from "@base-ui/react/tooltip";
-import {motion} from "motion/react";
 
 import {setDraftPrincipal} from "@/components/comments/comment-drafts";
 import {useCommentPoll} from "@/components/comments/comment-poll";
@@ -66,11 +65,11 @@ import {
   type ReviewCommentsInspectorHandle,
 } from "./review-comments.tsx";
 import {CompareVersions, useVersionComparison} from "./review-comparison.tsx";
-import { ReviewPreview } from "./review-preview.tsx";
+import {ReviewPreview} from "./review-preview.tsx";
 import {ReviewProjectPicker} from "./review-project-picker.tsx";
 import {isSettingsPath, readReviewLocation, rememberReview, reviewHref} from "./review-routes.ts";
 import {ReviewSettings} from "./review-settings.tsx";
-import {ReviewPanelEdge} from "./review-panel-edge.tsx";
+import {ReviewSidePanel} from "./review-side-panel.tsx";
 import {FilesInspector, reviewDownload, ReviewDownloadControl} from "./review-files.tsx";
 import {DetailsInspector} from "./review-details.tsx";
 import {ActivityInspector, VersionsInspector, type VersionListItem} from "./review-history.tsx";
@@ -1076,10 +1075,7 @@ function ArtifactReview({
     setHomeOpen(true);
   };
 
-  return (
-    <SingleKeyShortcuts value={shortcuts.enabled}>
-    <Tooltip.Provider delay={480} timeout={420}>
-    <ReviewKeyboardShortcuts shortcuts={shortcuts} />
+  const workspace = (
     <div
       className="as-app"
       data-catalog-open={catalogOpen}
@@ -1115,12 +1111,12 @@ function ArtifactReview({
               <HugeiconsIcon aria-hidden="true" icon={Cancel01Icon} strokeWidth={1.8} />
             </Dialog.Close>
             <div className="as-home-overlay__content">
-            <img
-              alt=""
-              aria-hidden="true"
+              <img
+                alt=""
+                aria-hidden="true"
                 className="as-home-overlay__animation"
-              src={artifactServerAnimationUrl}
-            />
+                src={artifactServerAnimationUrl}
+              />
               <nav aria-label="Artifact Server resources" className="as-home-resources">
                 <a
                   className="as-home-resources__link"
@@ -1193,130 +1189,118 @@ function ArtifactReview({
       </Dialog.Root>
 
       {!focusMode && catalogOpen ? (
-        <div className="as-panel-assembly" data-side="left" inert={covered && overlay === "inspector"}>
-          <div
-            className="as-panel-clip as-catalog-clip"
-            data-side="left"
-          >
-            <motion.aside
-              aria-label="Artifact catalog"
-              className="as-catalog"
-              ref={catalogPanelRef}
-              style={{width: catalogResize.liveWidth}}
-            >
-        <header className="as-pane-header as-catalog__header">
-          <div className="as-catalog__context">
-            <a
-              aria-label="Artifact Server"
-              className="as-catalog__brand"
-              href="/review"
-              onClick={returnHome}
-              title="Artifact Server"
-            >
-              <ArtifactMark className="as-catalog__brand-mark" />
-            </a>
-            <ReviewProjectPicker
-              canCreate={canManageProjects}
-              onCreate={onCreateProject}
-              onSelect={selectProject}
-              projects={projects}
-              selectedProjectId={projectId}
-            />
-          </div>
-          <div className="as-catalog__header-actions">
-            <IconButton
-              keyShortcuts="["
-              label="Collapse artifact catalog"
-              onClick={() => setCatalogOpen(false)}
-              title="Collapse artifact catalog ([)"
-            >
-              <HugeiconsIcon icon={LayoutLeftIcon} strokeWidth={1.8} />
-            </IconButton>
-          </div>
-        </header>
+        <ReviewSidePanel
+          inert={covered && overlay === "inspector"}
+          onCollapse={() => setCatalogOpen(false)}
+          panelRef={catalogPanelRef}
+          resize={catalogResize}
+          side="left"
+        >
+          <header className="as-pane-header as-catalog__header">
+            <div className="as-catalog__context">
+              <a
+                aria-label="Artifact Server"
+                className="as-catalog__brand"
+                href="/review"
+                onClick={returnHome}
+                title="Artifact Server"
+              >
+                <ArtifactMark className="as-catalog__brand-mark" />
+              </a>
+              <ReviewProjectPicker
+                canCreate={canManageProjects}
+                onCreate={onCreateProject}
+                onSelect={selectProject}
+                projects={projects}
+                selectedProjectId={projectId}
+              />
+            </div>
+            <div className="as-catalog__header-actions">
+              <IconButton
+                keyShortcuts="["
+                label="Collapse artifact catalog"
+                onClick={() => setCatalogOpen(false)}
+                title="Collapse artifact catalog ([)"
+              >
+                <HugeiconsIcon icon={LayoutLeftIcon} strokeWidth={1.8} />
+              </IconButton>
+            </div>
+          </header>
 
-        <CatalogBrowser
-          catalog={catalog}
-          details={details}
-          onReveal={() => {
-            if (phoneScreen.matches) setCatalogOpen(false);
-            previewPanelRef.current?.focus({preventScroll: true});
-          }}
-          onSelect={selectArtifact}
-          selectedArtifactId={selectedArtifactId}
-          versionCount={versions.length}
-        />
+          <CatalogBrowser
+            catalog={catalog}
+            details={details}
+            onReveal={() => {
+              if (phoneScreen.matches) setCatalogOpen(false);
+              previewPanelRef.current?.focus({preventScroll: true});
+            }}
+            onSelect={selectArtifact}
+            selectedArtifactId={selectedArtifactId}
+            versionCount={versions.length}
+          />
 
-        <footer className="as-app-footer as-catalog__footer">
-          <button
-            aria-busy={catalogRefreshState === "loading"}
-            aria-label="Refresh artifacts published by agents, the CLI, or other sessions"
-            className="as-catalog-refresh"
-            data-state={catalogRefreshState}
-            disabled={catalog.loading}
-            onClick={() => void catalog.refresh()}
-            title="Refresh artifacts published by agents, the CLI, or other sessions"
-            type="button"
-          >
-            <HugeiconsIcon
-              aria-hidden="true"
-              className="as-catalog-refresh__icon"
-              icon={catalogRefreshState === "complete" ? Tick02Icon : RefreshIcon}
-              strokeWidth={1.8}
-            />
-            <span>
-              {catalogRefreshState === "loading"
-                ? "Refreshing…"
-                : catalogRefreshState === "complete"
-                  ? "Refreshed"
-                  : "Refresh"}
-            </span>
-          </button>
-          <span aria-live="polite" className="as-visually-hidden">
-            {catalogRefreshState === "loading"
-              ? "Refreshing artifact catalog."
-              : catalogRefreshState === "complete"
-                ? "Artifact catalog refreshed."
-                : ""}
-          </span>
-          <div className="as-catalog__footer-actions">
-            <IconButton
-              label={theme === "moon" ? "Use light theme" : "Use dark theme"}
-              onClick={onThemeChange}
-            >
-              <HugeiconsIcon icon={theme === "moon" ? Sun03Icon : Moon02Icon} strokeWidth={1.8} />
-            </IconButton>
+          <footer className="as-app-footer as-catalog__footer">
             <button
-              aria-keyshortcuts={shortcuts.enabled ? "?" : undefined}
-              aria-label="Keyboard shortcuts"
-              className="as-keyboard-shortcuts__trigger"
-              onClick={shortcuts.show}
-              title="Keyboard shortcuts"
+              aria-busy={catalogRefreshState === "loading"}
+              aria-label="Refresh artifacts published by agents, the CLI, or other sessions"
+              className="as-catalog-refresh"
+              data-state={catalogRefreshState}
+              disabled={catalog.loading}
+              onClick={() => void catalog.refresh()}
+              title="Refresh artifacts published by agents, the CLI, or other sessions"
               type="button"
             >
-              <HugeiconsIcon aria-hidden="true" icon={KeyboardIcon} strokeWidth={1.8} />
+              <HugeiconsIcon
+                aria-hidden="true"
+                className="as-catalog-refresh__icon"
+                icon={catalogRefreshState === "complete" ? Tick02Icon : RefreshIcon}
+                strokeWidth={1.8}
+              />
+              <span>
+                {catalogRefreshState === "loading"
+                  ? "Refreshing…"
+                  : catalogRefreshState === "complete"
+                    ? "Refreshed"
+                    : "Refresh"}
+              </span>
             </button>
-            <a
-              aria-label="Open settings"
-              className="as-icon-button"
-              href={selectedProject === null
-                ? "/review/settings/projects"
-                : `/review/settings/projects/${encodeURIComponent(selectedProject.id)}`}
-              title="Open settings"
-            >
-              <HugeiconsIcon icon={Settings02Icon} strokeWidth={1.8} />
-            </a>
-          </div>
-        </footer>
-            </motion.aside>
-          </div>
-            <ReviewPanelEdge
-              label="Artifact catalog width"
-              onCollapse={() => setCatalogOpen(false)}
-              resize={catalogResize}
-              side="left"
-            />
-        </div>
+            <span aria-live="polite" className="as-visually-hidden">
+              {catalogRefreshState === "loading"
+                ? "Refreshing artifact catalog."
+                : catalogRefreshState === "complete"
+                  ? "Artifact catalog refreshed."
+                  : ""}
+            </span>
+            <div className="as-catalog__footer-actions">
+              <IconButton
+                label={theme === "moon" ? "Use light theme" : "Use dark theme"}
+                onClick={onThemeChange}
+              >
+                <HugeiconsIcon icon={theme === "moon" ? Sun03Icon : Moon02Icon} strokeWidth={1.8} />
+              </IconButton>
+              <button
+                aria-keyshortcuts={shortcuts.enabled ? "?" : undefined}
+                aria-label="Keyboard shortcuts"
+                className="as-keyboard-shortcuts__trigger"
+                onClick={shortcuts.show}
+                title="Keyboard shortcuts"
+                type="button"
+              >
+                <HugeiconsIcon aria-hidden="true" icon={KeyboardIcon} strokeWidth={1.8} />
+              </button>
+              <a
+                aria-label="Open settings"
+                className="as-icon-button"
+                href={selectedProject === null
+                  ? "/review/settings/projects"
+                  : `/review/settings/projects/${encodeURIComponent(selectedProject.id)}`}
+                title="Open settings"
+              >
+                <HugeiconsIcon icon={Settings02Icon} strokeWidth={1.8} />
+              </a>
+            </div>
+          </footer>
+        </ReviewSidePanel>
       ) : null}
 
       <main className="as-workspace">
@@ -1771,129 +1755,122 @@ function ArtifactReview({
         </section>
 
         {!focusMode && inspectorOpen ? (
-          <div className="as-panel-assembly" data-side="right">
-              <ReviewPanelEdge
-                label="Artifact inspector width"
-                onCollapse={() => setInspectorOpen(false)}
-                resize={inspectorResize}
-                side="right"
-              />
-            <div
-              className="as-panel-clip as-inspector-clip"
-              data-side="right"
-            >
-              <motion.aside
-                aria-label="Artifact inspector"
-                className="as-inspector"
-                ref={inspectorPanelRef}
-                style={{width: inspectorResize.liveWidth}}
-              >
-          <header className="as-pane-header as-inspector__header">
-            <div aria-label="Artifact inspector" className="as-tabs" role="tablist">
-              <InspectorTabButton active={inspectorTab === "comments"} count={openCommentCount} label="Comments" onClick={() => setInspectorTab("comments")} tab="comments" />
-              <InspectorTabButton active={inspectorTab === "files"} count={selectedVersion?.manifest.entries.length ?? 0} label="Files" onClick={() => setInspectorTab("files")} tab="files" />
-              <InspectorTabButton active={inspectorTab === "history"} count={versions.length} label="History" onClick={() => setInspectorTab("history")} tab="history" />
-              <InspectorTabButton active={inspectorTab === "details"} label="Details" onClick={() => setInspectorTab("details")} tab="details" />
-            </div>
-            <IconButton
-              keyShortcuts="]"
-              label="Close inspector"
-              onClick={() => setInspectorOpen(false)}
-              title="Close inspector (])"
-            >
-              <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.8} />
-            </IconButton>
-          </header>
-          <div
-            aria-labelledby={`review-inspector-tab-${inspectorTab}`}
-            className="as-inspector__body"
-            id="review-inspector-panel"
-            role="tabpanel"
+          <ReviewSidePanel
+            onCollapse={() => setInspectorOpen(false)}
+            panelRef={inspectorPanelRef}
+            resize={inspectorResize}
+            side="right"
           >
-            {selectedArtifactId === null ? (
-              <InlineState description="Choose a file from the catalog." title="Nothing selected" />
-            ) : details === null || selectedVersion === null ? (
-              <p className="as-inspector-empty" role="status">
-                {detailError === null ? "Loading version…" : "This version is unavailable."}
-              </p>
-            ) : inspectorTab === "details" ? (
-              <DetailsInspector
-                canManage={canManageArtifacts}
-                details={details}
-                linkedArtifacts={session.capabilities.linkedArtifacts}
-                onCapture={captureLinkedArtifact}
-                onOpenLive={openLinkedArtifact}
-                onTagsChange={changeTags}
-                onTombstone={tombstoneArtifact}
-                onTransferOwner={transferOwnership}
-                version={selectedVersion}
-                viewer={session.principal}
-              />
-            ) : inspectorTab === "comments" ? (
-              <ReviewCommentsInspector
-                key={selectedVersionId}
-                editor={editor}
-                canComment={canComment}
-                canDeleteAny={canDeleteAnyComment}
-                canDispatch={canManageArtifacts}
-                principalId={session.principal.id}
-                ref={commentsInspectorRef}
-                session={comments}
-                versionId={selectedVersionId}
-              />
-            ) : inspectorTab === "files" ? (
-              <FilesInspector
-                key={selectedVersion.version.id}
-                onSelect={(path) => {
-                  selectManifestPath(path);
-                  if (window.matchMedia("(max-width: 1180px)").matches) {
-                    setInspectorOpen(false);
-                    previewPanelRef.current?.focus({preventScroll: true});
-                  }
-                }}
-                selectedPath={selectedPath ?? selectedVersion.manifest.entryPath}
-                version={selectedVersion}
-              />
-            ) : (
-              <>
-                <div aria-label="History view" className="as-history-view" role="group">
-                  <button aria-pressed={historyView === "versions"} onClick={() => setHistoryView("versions")} type="button">Versions</button>
-                  <button aria-pressed={historyView === "activity"} onClick={() => setHistoryView("activity")} type="button">Activity</button>
-                </div>
-                {historyView === "versions" ? (
-                  <div className="as-inspector-stack">
-                    {versions.length > 1 ? (
-                      <CompareVersions comparison={comparison} onOpen={openHistoryFile} versions={versions} />
-                    ) : null}
-                    <VersionsInspector
-                      canManage={canManageArtifacts}
-                      current={details.current.version}
-                      onMakeCurrent={makeVersionCurrent}
-                      onSelect={followCommentVersion}
-                      selectedVersionId={selectedVersionId}
+            <header className="as-pane-header as-inspector__header">
+              <div aria-label="Artifact inspector" className="as-tabs" role="tablist">
+                <InspectorTabButton active={inspectorTab === "comments"} count={openCommentCount} label="Comments" onClick={() => setInspectorTab("comments")} tab="comments" />
+                <InspectorTabButton active={inspectorTab === "files"} count={selectedVersion?.manifest.entries.length ?? 0} label="Files" onClick={() => setInspectorTab("files")} tab="files" />
+                <InspectorTabButton active={inspectorTab === "history"} count={versions.length} label="History" onClick={() => setInspectorTab("history")} tab="history" />
+                <InspectorTabButton active={inspectorTab === "details"} label="Details" onClick={() => setInspectorTab("details")} tab="details" />
+              </div>
+              <IconButton
+                keyShortcuts="]"
+                label="Close inspector"
+                onClick={() => setInspectorOpen(false)}
+                title="Close inspector (])"
+              >
+                <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.8} />
+              </IconButton>
+            </header>
+            <div
+              aria-labelledby={`review-inspector-tab-${inspectorTab}`}
+              className="as-inspector__body"
+              id="review-inspector-panel"
+              role="tabpanel"
+            >
+              {selectedArtifactId === null ? (
+                <InlineState description="Choose a file from the catalog." title="Nothing selected" />
+              ) : details === null || selectedVersion === null ? (
+                <p className="as-inspector-empty" role="status">
+                  {detailError === null ? "Loading version…" : "This version is unavailable."}
+                </p>
+              ) : inspectorTab === "details" ? (
+                <DetailsInspector
+                  canManage={canManageArtifacts}
+                  details={details}
+                  linkedArtifacts={session.capabilities.linkedArtifacts}
+                  onCapture={captureLinkedArtifact}
+                  onOpenLive={openLinkedArtifact}
+                  onTagsChange={changeTags}
+                  onTombstone={tombstoneArtifact}
+                  onTransferOwner={transferOwnership}
+                  version={selectedVersion}
+                  viewer={session.principal}
+                />
+              ) : inspectorTab === "comments" ? (
+                <ReviewCommentsInspector
+                  key={selectedVersionId}
+                  editor={editor}
+                  canComment={canComment}
+                  canDeleteAny={canDeleteAnyComment}
+                  canDispatch={canManageArtifacts}
+                  principalId={session.principal.id}
+                  ref={commentsInspectorRef}
+                  session={comments}
+                  versionId={selectedVersionId}
+                />
+              ) : inspectorTab === "files" ? (
+                <FilesInspector
+                  key={selectedVersion.version.id}
+                  onSelect={(path) => {
+                    selectManifestPath(path);
+                    if (window.matchMedia("(max-width: 1180px)").matches) {
+                      setInspectorOpen(false);
+                      previewPanelRef.current?.focus({preventScroll: true});
+                    }
+                  }}
+                  selectedPath={selectedPath ?? selectedVersion.manifest.entryPath}
+                  version={selectedVersion}
+                />
+              ) : (
+                <>
+                  <div aria-label="History view" className="as-history-view" role="group">
+                    <button aria-pressed={historyView === "versions"} onClick={() => setHistoryView("versions")} type="button">Versions</button>
+                    <button aria-pressed={historyView === "activity"} onClick={() => setHistoryView("activity")} type="button">Activity</button>
+                  </div>
+                  {historyView === "versions" ? (
+                    <div className="as-inspector-stack">
+                      {versions.length > 1 ? (
+                        <CompareVersions comparison={comparison} onOpen={openHistoryFile} versions={versions} />
+                      ) : null}
+                      <VersionsInspector
+                        canManage={canManageArtifacts}
+                        current={details.current.version}
+                        onMakeCurrent={makeVersionCurrent}
+                        onSelect={followCommentVersion}
+                        selectedVersionId={selectedVersionId}
+                        versions={versions}
+                      />
+                    </div>
+                  ) : (
+                    <ActivityInspector
+                      artifactId={details.artifact.id}
+                      comments={comments}
+                      key={details.artifact.id}
+                      principal={session.principal}
+                      projectId={details.artifact.projectId}
                       versions={versions}
                     />
-                  </div>
-                ) : (
-                  <ActivityInspector
-                    artifactId={details.artifact.id}
-                    comments={comments}
-                    key={details.artifact.id}
-                    principal={session.principal}
-                    projectId={details.artifact.projectId}
-                    versions={versions}
-                  />
-                )}
-              </>
-            )}
-          </div>
-              </motion.aside>
+                  )}
+                </>
+              )}
             </div>
-          </div>
+          </ReviewSidePanel>
         ) : null}
       </main>
     </div>
-    </Tooltip.Provider>
+  );
+  return (
+    <SingleKeyShortcuts value={shortcuts.enabled}>
+      <Tooltip.Provider delay={480} timeout={420}>
+        <ReviewKeyboardShortcuts shortcuts={shortcuts} />
+        {workspace}
+      </Tooltip.Provider>
     </SingleKeyShortcuts>
   );
 }

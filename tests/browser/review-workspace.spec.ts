@@ -347,3 +347,48 @@ test("CMT-001-B DRF-001-B ART-010-B: posting and resolving obey the viewed versi
     await stopBrowserFixture(fixture);
   }
 });
+
+test("CMT-015-B CMT-015-F: resetting a panel follows the responsive default without changing the other panel or the file", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page} = fixture;
+  try {
+    const {body} = await publishNew(fixture.server, fixture.installation, {
+      accessSetting: "account_required", content, idempotencyKey: "workspace-panel-width-reset",
+    });
+    await openInWorkspace(page, body.links.review);
+    const catalog = page.getByRole("separator", {name: "Artifact catalog width"});
+    const inspector = page.getByRole("separator", {name: "Artifact inspector width"});
+    const frame = page.locator(".as-artifact-frame");
+    const input = frame.contentFrame().frameLocator("iframe").getByRole("textbox", {name: "Local value"});
+    await page.getByRole("button", {name: "Interact mode"}).click();
+    await input.fill("Keep working here");
+    await catalog.press("Home");
+    await expect(catalog).toHaveAttribute("aria-valuenow", "240");
+    await catalog.press("End");
+    await expect(catalog).toHaveAttribute("aria-valuenow", "520");
+    await inspector.press("ArrowLeft");
+    await expect(inspector).toHaveAttribute("aria-valuenow", "350");
+    await catalog.press("Shift+Enter");
+    await expect(catalog).toBeFocused();
+    await expect(catalog).toHaveAttribute("aria-valuetext", "248 pixels");
+    await expect(inspector).toHaveAttribute("aria-valuenow", "350");
+    await page.setViewportSize({width: 1440, height: 900});
+    await expect(catalog).toHaveAttribute("aria-valuenow", "260");
+    await expect(inspector).toHaveAttribute("aria-valuenow", "350");
+    const hit = inspector.locator(".as-panel-edge__hit");
+    await hit.hover({position: {x: 5, y: 882}});
+    const hint = page.getByRole("tooltip", {name: /Shift-click to reset width/u});
+    await expect(hint).toBeInViewport({ratio: 1});
+    await hit.click({modifiers: ["Shift"]});
+    await expect(inspector).toHaveAttribute("aria-valuenow", "352");
+    await expect(input).toHaveValue("Keep working here");
+    await expect(frame).toHaveCSS("width", "796px");
+    await page.reload();
+    await page.setViewportSize({width: 1280, height: 800});
+    await expect(catalog).toHaveAttribute("aria-valuenow", "248");
+    await expect(inspector).toHaveAttribute("aria-valuenow", "340");
+    await expect(frame).toHaveCSS("width", "668px");
+  } finally {
+    await stopBrowserFixture(fixture);
+  }
+});

@@ -129,6 +129,8 @@ test.describe("Artifact Server frontend MVP", () => {
         "F",
         "?",
         "Esc",
+        "Shift",
+        "Enter",
         await fixture.page.evaluate(() => /Mac|iPhone|iPad/u.test(navigator.platform) ? "⌘" : "Ctrl"),
         "\\",
       ]);

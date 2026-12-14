@@ -397,13 +397,6 @@ select:focus-visible {
   position: relative;
 }
 
-.as-panel-clip {
-  flex: 0 0 auto;
-  height: 100%;
-  min-width: 0;
-  overflow: hidden;
-}
-
 .as-catalog {
   background: var(--as-rail);
   max-width: 100vw;
@@ -460,10 +453,10 @@ select:focus-visible {
   background: var(--as-surface-raised);
   border: 1px solid var(--as-border);
   color: var(--as-subtle);
-  font-family: "Atkinson Hyperlegible Mono", monospace;
-  font-size: 0.68rem;
-  line-height: 1;
-  padding: 0.45rem 0.55rem;
+  border-radius: var(--as-radius);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  padding: 0.45rem 0.65rem;
   pointer-events: none;
   position: fixed;
   white-space: nowrap;

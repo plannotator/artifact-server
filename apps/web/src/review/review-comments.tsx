@@ -53,7 +53,7 @@ export interface ReviewCommentsInspectorHandle {
   readonly compose: () => void;
 }
 
-/** Review-native thread list kept beside, never over, the artifact. */
+/** The same discussion appears in the desktop inspector and the mobile sheet. */
 export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle, {
   readonly canDeleteAny: boolean;
   readonly canDispatch: boolean;
@@ -342,217 +342,217 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
         </p>
       )}
       <div className="as-comments__conversation">
-      {editor.notice === null ? null : <p className="as-inspector-empty" role="status">{editor.notice}</p>}
-      {view === "sent" && sentThreads.length > 0 ? (
-        <p className="as-comments__read-only">Sent comments stay out of Open while held for delivery.</p>
-      ) : null}
-      {view === "sent" && returned.length > 0 ? (
-        <div className="as-comments__read-only">
-          {returned.length === 1 ? "1 comment returned to Open." : `${returned.length} comments returned to Open.`}
-          <button
-            className="as-button"
-            onClick={() => {
-              setView("open");
-              filter.current?.focus();
-            }}
-            type="button"
-          >
-            View open
-          </button>
-        </div>
-      ) : null}
-      {visibleError === null && loadingVisible && visibleThreads.length === 0 ? (
-        <p className="as-inspector-empty">Loading comments…</p>
-      ) : null}
-      {visibleError === null && !loadingVisible && visibleThreads.length === 0 && (view !== "sent" || returned.length === 0) ? (
-        <p className="as-inspector-empty">
-          {view === "all"
-            ? "No comments on this version yet."
-            : view === "sent"
-              ? "No sent comments on this version."
-              : view === "open" && resolvedThreads.length > 0
-                ? "All comments on this version are resolved."
-                : `No ${view} comments on this version.`}
-        </p>
-      ) : null}
-      <ol className="as-comment-list">
-        {visibleThreads.map((thread) => {
-          const receipt = receipts.get(thread.id);
-          const sentDispatch = view === "sent" ? receipt : undefined;
-          const recipient = receipt && agents?.find(({id}) => id === receipt.agentId);
-          const showReceipt = receipt && (view === "sent" || receipt.state === "failed" || receipt.state === "canceled");
-          const replies = visibleReplies.get(thread.id) ?? [];
-          const parsed = reviewAnchorSchema.safeParse(thread.anchor);
-          const target = parsed.success && thread.path !== null ? parsed.data : null;
-          const lost = view !== "sent" && thread.state === "open" && target !== null
-            && session.activePath === thread.path && unanchored.has(thread.id);
-          const number = numbering.get(thread.id);
-          const updated = new Date(thread.updatedAt);
-          return (
-            <li key={thread.id}>
-              <article
-                aria-current={session.selectedThreadId === thread.id ? "true" : undefined}
-                className="as-comment-card"
-                data-thread={thread.id}
-                tabIndex={-1}
-                data-selected={session.selectedThreadId === thread.id}
-                ref={session.selectedThreadId === thread.id ? selectedCard : null}
-              >
-                <header>
-                  <span aria-hidden="true" className="as-comment-initials">
-                    {thread.author.displayName.trim().split(/\s+/u).slice(0, 2).map((word) => word[0]).join("").toUpperCase()}
-                  </span>
-                  <strong title={thread.author.displayName}>{thread.author.displayName}</strong>
-                  <time dateTime={thread.updatedAt} title={formatTimestamp(thread.updatedAt)}>
-                    {updated.toLocaleTimeString(undefined, {hour: "numeric", minute: "2-digit"})}
-                  </time>
-                  <span className={thread.state === "open" ? "as-visually-hidden" : undefined} data-state={thread.state}>{thread.state}</span>
-                </header>
-                <div className="as-comment-card__body">
-                  {target === null ? null : (
-                    <button
-                      className="as-comment-quote"
-                      disabled={view === "sent" || thread.state !== "open" || lost}
-                      onClick={() => {
-                        if (thread.path !== null && thread.path !== session.activePath) session.openPath(thread.path);
-                        session.selectThread(thread.id);
-                      }}
-                      type="button"
-                    >
-                      {number === undefined ? null : <span className="as-comment-pin">{number}</span>}
-                      <span>{target.originalText || target.htmlAnchor?.text || target.htmlAnchor?.tagName || "Page selection"}</span>
-                      {target.htmlAdditionalTargets?.length
-                        ? <small>+{target.htmlAdditionalTargets.length}</small> : null}
-                    </button>
-                  )}
-                  <p>{thread.body}</p>
-                  <footer>
-                    <div className="as-comment-card__meta">
-                      <span className="as-visually-hidden">
-                        Updated <time dateTime={thread.updatedAt}>
-                          {formatTimestamp(thread.updatedAt)}
-                        </time>
-                      </span>
-                      <span className={target !== null && !lost && session.activePath === thread.path ? "as-visually-hidden" : undefined}>
-                        {thread.path === null ? "Whole version" : (
-                          <>Page <code>{thread.path}</code></>
-                        )}
-                      </span>
-                    </div>
-                    {lost ? (
-                      <small>Location unavailable in this version. The saved selection could not be found.</small>
-                    ) : null}
-
-                  </footer>
-                </div>
-                {showReceipt ? (
-                  <DispatchReceipt
-                    agent={recipient}
-                    directory={recipient && destination.ambiguous(recipient) ? destination.directory(recipient) : null}
-                    dispatch={receipt}
-                    hasReplies={replies.length > 0}
-                  />
-                ) : null}
-                {replies.length === 0 ? null : (
-                  <section
-                    aria-label={`${replies.length} ${replies.length === 1 ? "reply" : "replies"}`}
-                    className="as-comment-card__conversation"
-                  >
-                    <p className="as-comment-card__conversation-label">
-                      {replies.length} {replies.length === 1 ? "reply" : "replies"}
-                    </p>
-                    <ol className="as-comment-replies">
-                      {replies.map((reply) => (
-                        <ReviewReply
-                          canDeleteAny={canDeleteAny}
-                          canMutate={canComment}
-                          key={reply.id}
-                          onDelete={async (item) => {
-                            const removed = await session.deleteReply(item);
-                            if (removed && view === "sent") await loadSent();
-                            return removed;
-                          }}
-                          onUpdate={async (item, body) => {
-                            const updatedReply = await session.updateReply(item, body);
-                            if (updatedReply && view === "sent") await loadSent();
-                            return updatedReply;
-                          }}
-                          principalId={principalId}
-                          reply={reply}
-                        />
-                      ))}
-                    </ol>
-                  </section>
-                )}
-                <div className="as-comment-card__actions">
-                {view !== "sent" && canComment && thread.state === "open"
-                    && session.artifactId !== null ? (
-                  <ReviewDraftComposer
-                    context={{artifactId: session.artifactId, principalId, threadId: thread.id, versionId: null}}
-                    submit={(body, key) => session.createReply(thread, body, key)}
-                  />
-                ) : null}
-                {view === "sent" ? (
-                  canDispatch && sentDispatch !== undefined && dispatchIsCancelable(sentDispatch.state) ? (
-                    <button
-                      className="as-button"
-                      disabled={dispatchUndo.pending || destination.busy}
-                      onClick={() => void dispatchUndo.cancel([sentDispatch])}
-                      type="button"
-                    >
-                      {sentDispatch.threadIds.length > 1
-                        ? `Cancel send (${sentDispatch.threadIds.length} comments)`
-                        : "Cancel send"}
-                    </button>
-                  ) : null
-                ) : (
-                  <>
-                    {canSend && hasDestination && thread.state === "open" ? (
-                      <SendToAgentControl
-                        destination={destination}
-                        buttonSize="xs"
-                        buttonVariant="outline"
-                        feedback={dispatchUndo.feedback}
-                        label="Send…"
-                        onRefresh={reloadDispatchSurface}
-                        oneAgentLabel={(name) => `Send to ${name}`}
-                        openCount={1}
-                        projectId={session.projectId}
-                        reasonDisplay="hidden"
-                        resolveBundle={() => Promise.resolve(bundleOfThreads([thread]))}
-                      />
-                    ) : null}
-                    {thread.path === null || (target !== null && !lost && thread.state === "open") ? null : (
+        {editor.notice === null ? null : <p className="as-inspector-empty" role="status">{editor.notice}</p>}
+        {view === "sent" && sentThreads.length > 0 ? (
+          <p className="as-comments__read-only">Sent comments stay out of Open while held for delivery.</p>
+        ) : null}
+        {view === "sent" && returned.length > 0 ? (
+          <div className="as-comments__read-only">
+            {returned.length === 1 ? "1 comment returned to Open." : `${returned.length} comments returned to Open.`}
+            <button
+              className="as-button"
+              onClick={() => {
+                setView("open");
+                filter.current?.focus();
+              }}
+              type="button"
+            >
+              View open
+            </button>
+          </div>
+        ) : null}
+        {visibleError === null && loadingVisible && visibleThreads.length === 0 ? (
+          <p className="as-inspector-empty">Loading comments…</p>
+        ) : null}
+        {visibleError === null && !loadingVisible && visibleThreads.length === 0 && (view !== "sent" || returned.length === 0) ? (
+          <p className="as-inspector-empty">
+            {view === "all"
+              ? "No comments on this version yet."
+              : view === "sent"
+                ? "No sent comments on this version."
+                : view === "open" && resolvedThreads.length > 0
+                  ? "All comments on this version are resolved."
+                  : `No ${view} comments on this version.`}
+          </p>
+        ) : null}
+        <ol className="as-comment-list">
+          {visibleThreads.map((thread) => {
+            const receipt = receipts.get(thread.id);
+            const sentDispatch = view === "sent" ? receipt : undefined;
+            const recipient = receipt && agents?.find(({id}) => id === receipt.agentId);
+            const showReceipt = receipt && (view === "sent" || receipt.state === "failed" || receipt.state === "canceled");
+            const replies = visibleReplies.get(thread.id) ?? [];
+            const parsed = reviewAnchorSchema.safeParse(thread.anchor);
+            const target = parsed.success && thread.path !== null ? parsed.data : null;
+            const lost = view !== "sent" && thread.state === "open" && target !== null
+              && session.activePath === thread.path && unanchored.has(thread.id);
+            const number = numbering.get(thread.id);
+            const updated = new Date(thread.updatedAt);
+            return (
+              <li key={thread.id}>
+                <article
+                  aria-current={session.selectedThreadId === thread.id ? "true" : undefined}
+                  className="as-comment-card"
+                  data-thread={thread.id}
+                  tabIndex={-1}
+                  data-selected={session.selectedThreadId === thread.id}
+                  ref={session.selectedThreadId === thread.id ? selectedCard : null}
+                >
+                  <header>
+                    <span aria-hidden="true" className="as-comment-initials">
+                      {thread.author.displayName.trim().split(/\s+/u).slice(0, 2).map((word) => word[0]).join("").toUpperCase()}
+                    </span>
+                    <strong title={thread.author.displayName}>{thread.author.displayName}</strong>
+                    <time dateTime={thread.updatedAt} title={formatTimestamp(thread.updatedAt)}>
+                      {updated.toLocaleTimeString(undefined, {hour: "numeric", minute: "2-digit"})}
+                    </time>
+                    <span className={thread.state === "open" ? "as-visually-hidden" : undefined} data-state={thread.state}>{thread.state}</span>
+                  </header>
+                  <div className="as-comment-card__body">
+                    {target === null ? null : (
                       <button
-                        className="as-button"
+                        className="as-comment-quote"
+                        disabled={view === "sent" || thread.state !== "open" || lost}
                         onClick={() => {
-                          if (thread.path !== null) session.openPath(thread.path);
+                          if (thread.path !== null && thread.path !== session.activePath) session.openPath(thread.path);
+                          session.selectThread(thread.id);
                         }}
                         type="button"
                       >
-                        Open file
+                        {number === undefined ? null : <span className="as-comment-pin">{number}</span>}
+                        <span>{target.originalText || target.htmlAnchor?.text || target.htmlAnchor?.tagName || "Page selection"}</span>
+                        {target.htmlAdditionalTargets?.length
+                          ? <small>+{target.htmlAdditionalTargets.length}</small> : null}
                       </button>
                     )}
-                    {canComment ? (
-                      <button
-                        className="as-button"
-                        disabled={changing !== null}
-                        onClick={() => void changeState(thread)}
-                        type="button"
-                      >
-                        {changing === thread.id
-                          ? thread.state === "open" ? "Resolving…" : "Reopening…"
-                          : thread.state === "open" ? "Resolve" : "Reopen"}
-                      </button>
+                    <p>{thread.body}</p>
+                    <footer>
+                      <div className="as-comment-card__meta">
+                        <span className="as-visually-hidden">
+                          Updated <time dateTime={thread.updatedAt}>
+                            {formatTimestamp(thread.updatedAt)}
+                          </time>
+                        </span>
+                        <span className={target !== null && !lost && session.activePath === thread.path ? "as-visually-hidden" : undefined}>
+                          {thread.path === null ? "Whole version" : (
+                            <>Page <code>{thread.path}</code></>
+                          )}
+                        </span>
+                      </div>
+                      {lost ? (
+                        <small>Location unavailable in this version. The saved selection could not be found.</small>
+                      ) : null}
+
+                    </footer>
+                  </div>
+                  {showReceipt ? (
+                    <DispatchReceipt
+                      agent={recipient}
+                      directory={recipient && destination.ambiguous(recipient) ? destination.directory(recipient) : null}
+                      dispatch={receipt}
+                      hasReplies={replies.length > 0}
+                    />
+                  ) : null}
+                  {replies.length === 0 ? null : (
+                    <section
+                      aria-label={`${replies.length} ${replies.length === 1 ? "reply" : "replies"}`}
+                      className="as-comment-card__conversation"
+                    >
+                      <p className="as-comment-card__conversation-label">
+                        {replies.length} {replies.length === 1 ? "reply" : "replies"}
+                      </p>
+                      <ol className="as-comment-replies">
+                        {replies.map((reply) => (
+                          <ReviewReply
+                            canDeleteAny={canDeleteAny}
+                            canMutate={canComment}
+                            key={reply.id}
+                            onDelete={async (item) => {
+                              const removed = await session.deleteReply(item);
+                              if (removed && view === "sent") await loadSent();
+                              return removed;
+                            }}
+                            onUpdate={async (item, body) => {
+                              const updatedReply = await session.updateReply(item, body);
+                              if (updatedReply && view === "sent") await loadSent();
+                              return updatedReply;
+                            }}
+                            principalId={principalId}
+                            reply={reply}
+                          />
+                        ))}
+                      </ol>
+                    </section>
+                  )}
+                  <div className="as-comment-card__actions">
+                    {view !== "sent" && canComment && thread.state === "open"
+                        && session.artifactId !== null ? (
+                      <ReviewDraftComposer
+                        context={{artifactId: session.artifactId, principalId, threadId: thread.id, versionId: null}}
+                        submit={(body, key) => session.createReply(thread, body, key)}
+                      />
                     ) : null}
-                  </>
-                )}
-                </div>
-              </article>
-            </li>
-          );
-        })}
-      </ol>
+                    {view === "sent" ? (
+                      canDispatch && sentDispatch !== undefined && dispatchIsCancelable(sentDispatch.state) ? (
+                        <button
+                          className="as-button"
+                          disabled={dispatchUndo.pending || destination.busy}
+                          onClick={() => void dispatchUndo.cancel([sentDispatch])}
+                          type="button"
+                        >
+                          {sentDispatch.threadIds.length > 1
+                            ? `Cancel send (${sentDispatch.threadIds.length} comments)`
+                            : "Cancel send"}
+                        </button>
+                      ) : null
+                    ) : (
+                      <>
+                        {canSend && hasDestination && thread.state === "open" ? (
+                          <SendToAgentControl
+                            destination={destination}
+                            buttonSize="xs"
+                            buttonVariant="outline"
+                            feedback={dispatchUndo.feedback}
+                            label="Send…"
+                            onRefresh={reloadDispatchSurface}
+                            oneAgentLabel={(name) => `Send to ${name}`}
+                            openCount={1}
+                            projectId={session.projectId}
+                            reasonDisplay="hidden"
+                            resolveBundle={() => Promise.resolve(bundleOfThreads([thread]))}
+                          />
+                        ) : null}
+                        {thread.path === null || (target !== null && !lost && thread.state === "open") ? null : (
+                          <button
+                            className="as-button"
+                            onClick={() => {
+                              if (thread.path !== null) session.openPath(thread.path);
+                            }}
+                            type="button"
+                          >
+                            Open file
+                          </button>
+                        )}
+                        {canComment ? (
+                          <button
+                            className="as-button"
+                            disabled={changing !== null}
+                            onClick={() => void changeState(thread)}
+                            type="button"
+                          >
+                            {changing === thread.id
+                              ? thread.state === "open" ? "Resolving…" : "Reopening…"
+                              : thread.state === "open" ? "Resolve" : "Reopen"}
+                          </button>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
+                </article>
+              </li>
+            );
+          })}
+        </ol>
       </div>
       {canComment && editor.active !== null ? (
         <SelectionComposer
