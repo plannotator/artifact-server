@@ -135,6 +135,36 @@ the chart mounts it as a file. `identity.oidcScopes` overrides the default
 `openid email profile`. The chart rejects a partial OIDC configuration, and an
 OIDC client secret or scope list without an issuer and client.
 
+Browser login requires an active membership by default. To let the configured
+issuer admit new people as members on their first browser login, enable
+`identity.oidcAutoAdmit` (default `false`). Automatic admission needs an ID token
+whose `email_verified` claim is exactly `true`. Leave
+`identity.oidcAllowedEmailDomains` at its default empty list to admit every person
+the issuer signs in, or list exact email domains for new members:
+
+```yaml
+identity:
+  oidcIssuer: https://idp.example.com/realms/main
+  oidcClientId: artifact-server
+  oidcAutoAdmit: true
+  oidcAllowedEmailDomains:
+    - example.com
+    - example.org
+```
+
+Domains are matched case-insensitively against the complete email domain; wildcards
+and implicit subdomain matches are unsupported. The chart rejects enabled
+automatic admission or a nonempty domain list without an OIDC issuer and client.
+The rendered variables are `ARTIFACT_SERVER_OIDC_AUTO_ADMIT` and
+`ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS`.
+
+The bootstrap administrator must sign in first. Automatic admission grants only
+the member role and never reactivates a deactivated member. Existing members keep
+their roles and may sign in from outside the domain list. Only OIDC browser login
+admits automatically; MCP bearer tokens and WorkOS keep explicit admission.
+Microsoft Entra ID does not send `email_verified` by default, so on Entra nobody
+is admitted automatically. See `docs/deployment.md` for the full rule.
+
 The same issuer also protects the MCP endpoint: agents may present an end-user
 access token instead of an API key, and the server binds each call to the person
 who obtained it. Such a token must name `configuration.applicationOrigin`

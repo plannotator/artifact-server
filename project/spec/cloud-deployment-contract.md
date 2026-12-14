@@ -111,6 +111,8 @@ The Cloudflare package additionally receives:
 | `oidcIssuer` | OIDC browser login only | Exact HTTPS issuer whose discovery document and ID tokens Artifact Server verifies |
 | `oidcClientSecretRef` | no | Provider secret reference for a confidential client; omit for a public PKCE client |
 | `oidcScopes` | no | Space-separated scopes; defaults to `openid email profile` |
+| `oidcAutoAdmit` | no | Boolean; `true` admits a person as a member on first OIDC browser login when the ID token asserts `email_verified: true` (decision 0033). Defaults to off |
+| `oidcAllowedEmailDomains` | no | Exact email domains that automatic admission accepts; empty or absent accepts every domain |
 
 Alchemy and the Cloudflare compatibility date are exact package dependencies.
 Team and CI deployments use `Cloudflare.state()`; the account-level state

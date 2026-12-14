@@ -100,6 +100,8 @@ The client secret is optional for a public client that uses PKCE. A confidential
 
 Use `ARTIFACT_SERVER_OIDC_CLIENT_SECRET_FILE` for a mounted secret file. Add a private Compose override that mounts this file read-only.
 
+To admit people automatically on their first sign-in, set `ARTIFACT_SERVER_OIDC_AUTO_ADMIT=true`. To accept only some email domains, set `ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS`. [Read the admission rules →](/docs/members-and-api-keys/#admit-members-automatically-with-oidc)
+
 ### WorkOS
 
 Set the exact AuthKit issuer and client ID:

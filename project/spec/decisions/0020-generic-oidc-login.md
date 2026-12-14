@@ -153,3 +153,14 @@ repositories.
 This is the strictest reading of the claim, and it refuses logins from
 mainstream identity providers that never send it. The recorded decision above
 takes the industry-standard posture instead.
+
+## December 13, 2026: Opt-in automatic admission
+
+[0033](./0033-oidc-automatic-member-admission.md) amends "explicit member
+admission still decides whether they may enter" and "Admission stays explicit".
+An installation can opt in to admitting people automatically after an OIDC
+browser login. Explicit admission stays the default. Automatic admission grants
+only the member role and never reactivates a deactivated member. It also needs
+a positive `email_verified: true` assertion. The absent-claim rule above still
+applies to people an administrator admitted, but it never admits anyone
+automatically.

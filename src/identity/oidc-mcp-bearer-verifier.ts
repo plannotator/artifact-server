@@ -304,6 +304,7 @@ export class OidcMcpBearerVerifier implements ExternalMcpBearerVerifier {
       // access-token email may be a mutable profile field, and on first use it
       // can link an admitted member or claim the bootstrap administrator.
       emailVerified: claims.email_verified === true,
+      emailVerifiedAsserted: claims.email_verified === true,
       provider: this.#provider,
       subject,
     };
