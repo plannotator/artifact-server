@@ -705,6 +705,7 @@ export class SqliteArtifactRepository implements
           WHERE version.project_id = ?
             AND artifact.project_id = ?
             AND artifact.deleted_at IS NULL
+            AND artifact.restricted = 0
         ), version_totals AS (
           SELECT active.id,
             COALESCE(SUM(entry.size), 0) AS totalBytes,
@@ -717,7 +718,8 @@ export class SqliteArtifactRepository implements
         )
         SELECT
           (SELECT COUNT(*) FROM artifacts
-            WHERE project_id = ? AND deleted_at IS NULL) AS repositories,
+            WHERE project_id = ? AND deleted_at IS NULL
+              AND restricted = 0) AS repositories,
           (SELECT COUNT(*) FROM active_versions) AS versions,
           COALESCE(SUM(CASE
             WHEN eligibleBytes > ? THEN ? ELSE eligibleBytes
@@ -803,6 +805,7 @@ export class SqliteArtifactRepository implements
             AND mapping.version_id = version.id
             AND mapping.status = 'recorded'
           WHERE version.project_id = ? AND artifact.deleted_at IS NULL
+            AND artifact.restricted = 0
             AND mapping.version_id IS NULL
           ORDER BY version.artifact_id, version.number
         `).all(this.#installationId, setting.projectId));
@@ -838,6 +841,7 @@ export class SqliteArtifactRepository implements
         WHERE installation_id = ? AND state = 'claimed'
           AND lease_expires_at <= ?
       `).run(now, now, this.#installationId, now);
+      this.#withholdRestrictedMirrorJobs(now);
       const row = this.#database.prepare(`
         SELECT job.id, job.project_id AS projectId,
           job.artifact_id AS artifactId, job.version_id AS versionId,
@@ -1007,7 +1011,8 @@ export class SqliteArtifactRepository implements
             JOIN git_history_jobs job
               ON job.installation_id = ? AND job.id = ?
             WHERE artifact.project_id = ? AND artifact.id = ?
-              AND artifact.deleted_at IS NULL AND job.state = 'claimed'
+              AND artifact.deleted_at IS NULL AND artifact.restricted = 0
+              AND job.state = 'claimed'
           ) AS eligible
         `).get(
           this.#installationId,
@@ -1626,6 +1631,11 @@ export class SqliteArtifactRepository implements
         }
         if (stored.restricted) {
           this.#revokeContentAccessExceptOwner(artifact);
+          this.#withdrawGitHistoryMirror(
+            command.projectId,
+            command.artifactId,
+            command.createdAt,
+          );
         }
         this.#insertAction(
           command.projectId,
@@ -3132,7 +3142,11 @@ export class SqliteArtifactRepository implements
         storage_budget_bytes AS storageBudgetBytes
       FROM git_history_project_settings
       WHERE installation_id = ? AND project_id = ? AND enabled = 1
-    `).get(this.#installationId, projectId) ?? null);
+        AND NOT EXISTS (
+          SELECT 1 FROM artifacts
+          WHERE project_id = ? AND id = ? AND restricted = 1
+        )
+    `).get(this.#installationId, projectId, projectId, artifactId) ?? null);
     if (setting === null) return;
     this.#insertMirrorJob(projectId, artifactId, versionId, createdAt, {
       fileCopyBytes: setting.fileCopyBytes,
@@ -3175,6 +3189,40 @@ export class SqliteArtifactRepository implements
       createdAt,
       createdAt,
     );
+  }
+
+  /**
+   * Stop mirroring a restricted artifact: retire its queued mirror jobs and
+   * queue deletion of any repository already pushed. A job already claimed
+   * finds the artifact ineligible at completion and deletes the repository.
+   */
+  #withdrawGitHistoryMirror(
+    projectId: string,
+    artifactId: string,
+    createdAt: string,
+  ): void {
+    this.#database.prepare(`
+      UPDATE git_history_jobs SET state = 'done', lease_expires_at = NULL,
+        last_error = 'artifact_restricted', updated_at = ?
+      WHERE installation_id = ? AND project_id = ? AND artifact_id = ?
+        AND kind = 'mirror-version' AND state = 'queued'
+    `).run(createdAt, this.#installationId, projectId, artifactId);
+    this.#queueGitHistoryDeletionIfPresent(projectId, artifactId, createdAt);
+  }
+
+  /** Retire queued mirror jobs whose artifact has become restricted. */
+  #withholdRestrictedMirrorJobs(now: string): void {
+    this.#database.prepare(`
+      UPDATE git_history_jobs SET state = 'done', lease_expires_at = NULL,
+        last_error = 'artifact_restricted', updated_at = ?
+      WHERE installation_id = ? AND kind = 'mirror-version' AND state = 'queued'
+        AND EXISTS (
+          SELECT 1 FROM artifacts artifact
+          WHERE artifact.project_id = git_history_jobs.project_id
+            AND artifact.id = git_history_jobs.artifact_id
+            AND artifact.restricted = 1
+        )
+    `).run(now, this.#installationId);
   }
 
   #queueGitHistoryDeletionIfPresent(

@@ -701,6 +701,7 @@ export class PostgresArtifactRepository implements
           WHERE version.installation_id = $1
             AND version.project_id = $2
             AND artifact.deleted_at IS NULL
+            AND NOT artifact.restricted
         ), version_totals AS (
           SELECT active.id,
             COALESCE(SUM(entry.size), 0) AS total_bytes,
@@ -715,7 +716,7 @@ export class PostgresArtifactRepository implements
         SELECT
           (SELECT COUNT(*) FROM artifacts
             WHERE installation_id = $1 AND project_id = $2
-              AND deleted_at IS NULL) AS repositories,
+              AND deleted_at IS NULL AND NOT restricted) AS repositories,
           (SELECT COUNT(*) FROM active_versions) AS versions,
           COALESCE(SUM(CASE
             WHEN eligible_bytes > $4 THEN $4 ELSE eligible_bytes
@@ -803,7 +804,8 @@ export class PostgresArtifactRepository implements
               AND mapping.version_id = version.id
               AND mapping.status = 'recorded'
             WHERE version.installation_id = $1 AND version.project_id = $2
-              AND artifact.deleted_at IS NULL AND mapping.version_id IS NULL
+              AND artifact.deleted_at IS NULL AND NOT artifact.restricted
+              AND mapping.version_id IS NULL
             ORDER BY version.artifact_id, version.number
           `, [installationId, setting.projectId]);
           for (const version of versions) {
@@ -835,6 +837,20 @@ export class PostgresArtifactRepository implements
             available_at = $1, updated_at = $1
           WHERE installation_id = $2 AND state = 'claimed'
             AND lease_expires_at <= $1
+        `, [now, installationId]);
+        // A mirror job never runs for a restricted artifact, however queued.
+        yield* sql.unsafe(`
+          UPDATE git_history_jobs SET state = 'done', lease_expires_at = NULL,
+            last_error = 'artifact_restricted', updated_at = $1
+          WHERE installation_id = $2 AND kind = 'mirror-version'
+            AND state = 'queued'
+            AND EXISTS (
+              SELECT 1 FROM artifacts artifact
+              WHERE artifact.installation_id = git_history_jobs.installation_id
+                AND artifact.project_id = git_history_jobs.project_id
+                AND artifact.id = git_history_jobs.artifact_id
+                AND artifact.restricted
+            )
         `, [now, installationId]);
         const rows = yield* sql.unsafe<object>(`
           SELECT job.id, job.project_id AS "projectId",
@@ -1005,7 +1021,7 @@ export class PostgresArtifactRepository implements
             ON job.installation_id = $1 AND job.id = $2
           WHERE artifact.installation_id = $1 AND artifact.project_id = $3
             AND artifact.id = $4 AND artifact.deleted_at IS NULL
-            AND job.state = 'claimed'
+            AND NOT artifact.restricted AND job.state = 'claimed'
           FOR UPDATE OF artifact, job
         `, [installationId, job.id, mapping.projectId, mapping.artifactId]);
         if (eligible.length === 0) {
@@ -1447,20 +1463,28 @@ export class PostgresArtifactRepository implements
             AND deleted_at IS NULL
           RETURNING id, owner_principal_id AS "ownerPrincipalId"`;
         if (!stored.restricted) return update;
-        // Content opened by anyone but the owner stops serving at once.
-        return update.pipe(Effect.tap(() => Effect.forEach(
-          ["content_sessions", "content_bootstraps"] as const,
-          (table) => sql.unsafe(
-            `DELETE FROM ${table}
-             WHERE installation_id = $1 AND project_id = $2 AND artifact_id = $3
-               AND principal_id IS DISTINCT FROM (
-                 SELECT owner_principal_id FROM artifacts
-                 WHERE installation_id = $1 AND project_id = $2 AND id = $3
-               )`,
-            [installationId, command.projectId, command.artifactId],
-          ),
-          {discard: true},
-        )));
+        // Content opened by anyone but the owner stops serving at once, and
+        // the artifact leaves the Git history mirror.
+        return update.pipe(
+          Effect.tap(() => Effect.forEach(
+            ["content_sessions", "content_bootstraps"] as const,
+            (table) => sql.unsafe(
+              `DELETE FROM ${table}
+               WHERE installation_id = $1 AND project_id = $2 AND artifact_id = $3
+                 AND principal_id IS DISTINCT FROM (
+                   SELECT owner_principal_id FROM artifacts
+                   WHERE installation_id = $1 AND project_id = $2 AND id = $3
+                 )`,
+              [installationId, command.projectId, command.artifactId],
+            ),
+            {discard: true},
+          )),
+          Effect.tap(() => this.#withdrawGitHistoryMirror(
+            command.projectId,
+            command.artifactId,
+            command.createdAt,
+          ).pipe(Effect.provideService(SqlClient, sql))),
+        );
       },
     );
   }
@@ -4314,6 +4338,7 @@ export class PostgresArtifactRepository implements
     const installationId = this.#installationId;
     return Effect.gen({self: this}, function*() {
       const sql = yield* SqlClient;
+      // A restricted artifact is never mirrored.
       const rows = yield* sql.unsafe<object>(`
         SELECT file_copy_limit_bytes AS "fileCopyBytes",
           version_copy_limit_bytes AS "versionCopyBytes",
@@ -4321,7 +4346,12 @@ export class PostgresArtifactRepository implements
           storage_budget_bytes AS "storageBudgetBytes"
         FROM git_history_project_settings
         WHERE installation_id = $1 AND project_id = $2 AND enabled = TRUE
-      `, [installationId, projectId]);
+          AND NOT EXISTS (
+            SELECT 1 FROM artifacts
+            WHERE installation_id = $1 AND project_id = $2 AND id = $3
+              AND restricted
+          )
+      `, [installationId, projectId, artifactId]);
       const limits = z.object({
         fileCopyBytes: nonnegativeIntegerSchema,
         maximumCopiedFiles: positiveIntegerSchema,
@@ -4380,6 +4410,33 @@ export class PostgresArtifactRepository implements
         gitHistoryCopyPolicyDigest(limits, maximumCopiedFiles),
         createdAt,
       ]);
+    });
+  }
+
+  /**
+   * Stop mirroring a restricted artifact: retire its queued mirror jobs and
+   * queue deletion of any repository already pushed. A job already claimed
+   * finds the artifact ineligible at completion and deletes the repository.
+   */
+  #withdrawGitHistoryMirror(
+    projectId: string,
+    artifactId: string,
+    createdAt: string,
+  ): Effect.Effect<void, unknown, SqlClient> {
+    const installationId = this.#installationId;
+    return Effect.gen({self: this}, function*() {
+      const sql = yield* SqlClient;
+      yield* sql.unsafe(`
+        UPDATE git_history_jobs SET state = 'done', lease_expires_at = NULL,
+          last_error = 'artifact_restricted', updated_at = $1
+        WHERE installation_id = $2 AND project_id = $3 AND artifact_id = $4
+          AND kind = 'mirror-version' AND state = 'queued'
+      `, [createdAt, installationId, projectId, artifactId]);
+      yield* this.#queueGitHistoryDeletionIfPresent(
+        projectId,
+        artifactId,
+        createdAt,
+      );
     });
   }
 

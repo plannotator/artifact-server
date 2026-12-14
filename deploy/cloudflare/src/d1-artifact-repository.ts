@@ -1089,6 +1089,10 @@ export function createD1ArtifactRepository(
     FROM git_history_project_settings setting
     WHERE setting.installation_id = ? AND setting.project_id = ?
       AND setting.enabled = 1
+      AND NOT EXISTS (
+        SELECT 1 FROM artifacts
+        WHERE project_id = ? AND id = ? AND restricted = 1
+      )
   `).bind(
     d1MirrorJobId(versionId),
     artifactId,
@@ -1098,7 +1102,50 @@ export function createD1ArtifactRepository(
     createdAt,
     installationId,
     projectId,
+    projectId,
+    artifactId,
   );
+  /**
+   * Stop mirroring a restricted artifact: retire its queued mirror jobs and
+   * queue deletion of any repository already pushed. A job already claimed
+   * finds the artifact ineligible at completion and deletes the repository.
+   */
+  const mirrorWithdrawalStatements = (
+    projectId: string,
+    artifactId: string,
+    createdAt: string,
+  ): D1PreparedStatement[] => [
+    database.prepare(`
+      UPDATE git_history_jobs SET state = 'done', lease_expires_at = NULL,
+        last_error = 'artifact_restricted', updated_at = ?
+      WHERE installation_id = ? AND project_id = ? AND artifact_id = ?
+        AND kind = 'mirror-version' AND state = 'queued'
+    `).bind(createdAt, installationId, projectId, artifactId),
+    database.prepare(`
+      INSERT OR IGNORE INTO git_history_jobs (
+        id, installation_id, project_id, artifact_id, version_id,
+        kind, state, attempts, available_at, created_at, updated_at
+      )
+      SELECT ?, installation_id, project_id, artifact_id, NULL,
+        'delete-repository', 'queued', 0, ?, ?, ?
+      FROM git_history_repositories
+      WHERE installation_id = ? AND project_id = ? AND artifact_id = ?
+        AND status <> 'deleted'
+    `).bind(
+      gitHistoryJobId(gitHistoryJobKinds.deleteRepository, artifactId, null),
+      createdAt,
+      createdAt,
+      createdAt,
+      installationId,
+      projectId,
+      artifactId,
+    ),
+    database.prepare(`
+      UPDATE git_history_repositories SET status = 'deleting', updated_at = ?
+      WHERE installation_id = ? AND project_id = ? AND artifact_id = ?
+        AND status <> 'deleted'
+    `).bind(createdAt, installationId, projectId, artifactId),
+  ];
   const managementReplay = async (
     command: {readonly idempotencyKey: string; readonly inputDigest: string; readonly projectId: string},
     operation: typeof artifactActionKinds.changeAccess | typeof artifactActionKinds.changeTags |
@@ -1602,6 +1649,7 @@ export function createD1ArtifactRepository(
           WHERE version.project_id = ?
             AND artifact.project_id = ?
             AND artifact.deleted_at IS NULL
+            AND artifact.restricted = 0
         ), version_totals AS (
           SELECT active.id,
             COALESCE(SUM(entry.size), 0) AS totalBytes,
@@ -1614,7 +1662,8 @@ export function createD1ArtifactRepository(
         )
         SELECT
           (SELECT COUNT(*) FROM artifacts
-            WHERE project_id = ? AND deleted_at IS NULL) AS repositories,
+            WHERE project_id = ? AND deleted_at IS NULL
+              AND restricted = 0) AS repositories,
           (SELECT COUNT(*) FROM active_versions) AS versions,
           COALESCE(SUM(CASE
             WHEN eligibleBytes > ? THEN ? ELSE eligibleBytes
@@ -1706,6 +1755,7 @@ export function createD1ArtifactRepository(
             AND mapping.version_id = version.id
             AND mapping.status = 'recorded'
           WHERE version.project_id = ? AND artifact.deleted_at IS NULL
+            AND artifact.restricted = 0
             AND mapping.version_id IS NULL AND setting.enabled = 1
         `).bind(
           setting.updatedAt,
@@ -1732,6 +1782,18 @@ export function createD1ArtifactRepository(
         WHERE installation_id = ? AND state = 'claimed'
           AND lease_expires_at <= ?
       `).bind(now, now, installationId, now).run();
+      // A mirror job never runs for a restricted artifact, however queued.
+      await database.prepare(`
+        UPDATE git_history_jobs SET state = 'done', lease_expires_at = NULL,
+          last_error = 'artifact_restricted', updated_at = ?
+        WHERE installation_id = ? AND kind = 'mirror-version' AND state = 'queued'
+          AND EXISTS (
+            SELECT 1 FROM artifacts artifact
+            WHERE artifact.project_id = git_history_jobs.project_id
+              AND artifact.id = git_history_jobs.artifact_id
+              AND artifact.restricted = 1
+          )
+      `).bind(now, installationId).run();
       const result = await database.prepare(`
         UPDATE git_history_jobs
         SET state = 'claimed', attempts = attempts + 1,
@@ -1896,7 +1958,8 @@ export function createD1ArtifactRepository(
             JOIN git_history_jobs claimed
               ON claimed.installation_id = ? AND claimed.id = ?
             WHERE artifact.project_id = ? AND artifact.id = ?
-              AND artifact.deleted_at IS NULL AND claimed.state = 'claimed'
+              AND artifact.deleted_at IS NULL AND artifact.restricted = 0
+              AND claimed.state = 'claimed'
           )
         `).bind(
           installationId,
@@ -1966,7 +2029,7 @@ export function createD1ArtifactRepository(
             AND artifact.id = repository.artifact_id
           WHERE repository.installation_id = ? AND repository.project_id = ?
             AND repository.artifact_id = ? AND repository.status <> 'deleted'
-            AND artifact.deleted_at IS NOT NULL
+            AND (artifact.deleted_at IS NOT NULL OR artifact.restricted = 1)
         `).bind(
           gitHistoryJobId(
             gitHistoryJobKinds.deleteRepository,
@@ -1986,7 +2049,7 @@ export function createD1ArtifactRepository(
             AND status <> 'deleted' AND EXISTS (
               SELECT 1 FROM artifacts artifact
               WHERE artifact.project_id = ? AND artifact.id = ?
-                AND artifact.deleted_at IS NOT NULL
+                AND (artifact.deleted_at IS NOT NULL OR artifact.restricted = 1)
             )
         `).bind(
           completedAt,
@@ -2682,18 +2745,26 @@ export function createD1ArtifactRepository(
       const artifact = await readArtifact(command.projectId, command.artifactId);
       assertCurrent(artifact, command.expectedCurrentVersionId);
       const stored = storedAccessSetting(command.accessSetting);
-      // Content opened by anyone but the owner stops serving in the same batch.
+      // Content opened by anyone but the owner stops serving, and the artifact
+      // leaves the Git history mirror, in the same batch.
       const revocations = stored.restricted
-        ? ["content_sessions", "content_bootstraps"].map((table) => database.prepare(`
-          DELETE FROM ${table}
-          WHERE project_id = ? AND artifact_id = ?
-            AND (? IS NULL OR principal_id <> ?)
-        `).bind(
-          command.projectId,
-          command.artifactId,
-          artifact.ownerPrincipalId,
-          artifact.ownerPrincipalId,
-        ))
+        ? [
+          ...["content_sessions", "content_bootstraps"].map((table) => database.prepare(`
+            DELETE FROM ${table}
+            WHERE project_id = ? AND artifact_id = ?
+              AND (? IS NULL OR principal_id <> ?)
+          `).bind(
+            command.projectId,
+            command.artifactId,
+            artifact.ownerPrincipalId,
+            artifact.ownerPrincipalId,
+          )),
+          ...mirrorWithdrawalStatements(
+            command.projectId,
+            command.artifactId,
+            command.createdAt,
+          ),
+        ]
         : [];
       return applyManagementMutation(command, artifactActionKinds.changeAccess, [
         database.prepare(`
