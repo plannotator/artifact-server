@@ -1,5 +1,6 @@
 import {expect, test} from "@playwright/test";
 
+import {MutableClock} from "../support/agent-dispatch.js";
 import {publishNew, publishVersion} from "../support/publishing.js";
 import {localLogin, startBrowserFixture, stopBrowserFixture} from "./browser-fixture.js";
 import {createThreadOverApi, listThreadsOverApi} from "./comment-api.js";
@@ -91,7 +92,8 @@ test("CMT-001-B CMT-003-F DRF-001-B: anchored drafts survive a failed request an
 });
 
 test("CMT-003-B CMT-003-F: coincident notes share one margin control and open the selected thread without hiding the text", async ({browser}) => {
-  const fixture = await startBrowserFixture(browser);
+  const clock = new MutableClock();
+  const fixture = await startBrowserFixture(browser, {clock});
   const {page} = fixture;
   try {
     const {body} = await publishNew(fixture.server, fixture.installation, {
@@ -103,9 +105,11 @@ test("CMT-003-B CMT-003-F: coincident notes share one margin control and open th
         anchor: {htmlAnchor: {selector: "#heading", tagName: "H1"}, originalText: "Estuary"},
         body: text, idempotencyKey: `comment-${text.replace(" ", "-")}`, path: "index.html", versionId: body.version.id,
       });
-    // Pins follow creation order. Seed the first two deterministically.
+    // Two ordered pins followed by three with the same creation time.
     await addSuggestion("First suggestion");
+    clock.advance(1);
     await addSuggestion("Second suggestion");
+    clock.advance(1);
     await Promise.all(["Third suggestion", "Fourth suggestion", "Fifth suggestion"].map(addSuggestion));
     await localLogin(fixture);
     const url = new URL(body.links.review);
@@ -149,6 +153,17 @@ test("CMT-003-B CMT-003-F: coincident notes share one margin control and open th
     await marker.click();
     await options.getByRole("button", {name: "Comment 1"}).click();
     await expect(page.getByRole("article").filter({hasText: "First suggestion"})).toHaveAttribute("aria-current", "true");
+
+    // The simultaneous suggestions must keep their numbers across reloads.
+    const third = page.getByRole("article").filter({
+      has: page.getByRole("button", {name: /3.*Estuary/u}),
+    });
+    const text = await third.getByText(/^(Third|Fourth|Fifth) suggestion$/u).innerText();
+    await page.reload();
+    await marker.click();
+    await options.getByRole("button", {name: "Comment 3"}).click();
+    await expect(third).toHaveAttribute("aria-current", "true");
+    await expect(third).toContainText(text);
   } finally {
     await stopBrowserFixture(fixture);
   }
@@ -265,7 +280,8 @@ test("DRF-001-B CMT-003-F: a failed pin stays with its version and a slow retry 
 });
 
 test("CMT-003-B CMT-003-F: margin pins sit near a centered column, leave neighboring controls usable and group on touch", async ({browser}) => {
-  const fixture = await startBrowserFixture(browser, {hasTouch: true});
+  const clock = new MutableClock();
+  const fixture = await startBrowserFixture(browser, {clock, hasTouch: true});
   const {page} = fixture;
   try {
     const {body} = await publishNew(fixture.server, fixture.installation, {
@@ -284,6 +300,7 @@ test("CMT-003-B CMT-003-F: margin pins sit near a centered column, leave neighbo
       idempotencyKey: `margin-touch-annotation-${index}`, path: "index.html", versionId: body.version.id,
     });
     await Promise.all([1, 2, 3, 4, 5].map((i) => add(i)));
+    clock.advance(1);
     await add(6, "last");
     await page.setViewportSize({width: 1440, height: 900});
     await page.goto(body.links.review);

@@ -1,5 +1,6 @@
 import {expect, type Browser, type BrowserContext, type Page} from "@playwright/test";
 
+import type {Clock} from "../../src/core/ports.js";
 import {
   createTestInstallation,
   removeTestInstallation,
@@ -18,10 +19,14 @@ export interface BrowserFixture {
 
 export async function startBrowserFixture(
   browser: Browser,
-  options: {readonly hasTouch?: boolean; readonly timezoneId?: string} = {},
+  {clock, ...options}: {
+    readonly clock?: Clock;
+    readonly hasTouch?: boolean;
+    readonly timezoneId?: string;
+  } = {},
 ): Promise<BrowserFixture> {
   const installation = await createTestInstallation();
-  const server = await startTestServer(installation);
+  const server = await startTestServer(installation, clock === undefined ? {} : {clock});
   const context = await browser.newContext(options);
   const page = await context.newPage();
   return {context, installation, page, server};

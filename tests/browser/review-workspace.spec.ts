@@ -1,5 +1,6 @@
 import {expect, test, type Page} from "@playwright/test";
 
+import {MutableClock} from "../support/agent-dispatch.js";
 import {publishNew, publishVersion} from "../support/publishing.js";
 import {localLogin, startBrowserFixture, stopBrowserFixture} from "./browser-fixture.js";
 import {createThreadOverApi} from "./comment-api.js";
@@ -86,7 +87,8 @@ test("CMT-015-B CMT-015-F CMT-021-B PUB-013-B: touch links leave every viewer ac
 });
 
 test("CMT-001-B CMT-003-F: whole-version and file notes stay distinct from a lost anchor, and a placed marker keeps its number", async ({browser}) => {
-  const fixture = await startBrowserFixture(browser);
+  const clock = new MutableClock();
+  const fixture = await startBrowserFixture(browser, {clock});
   const {page} = fixture;
   try {
     const {body} = await publishNew(fixture.server, fixture.installation, {
@@ -96,6 +98,8 @@ test("CMT-001-B CMT-003-F: whole-version and file notes stay distinct from a los
     });
     const subject = {artifactId: body.artifact.id, versionId: body.version.id};
     await createThreadOverApi(fixture, {...subject, body: "General", idempotencyKey: "workspace-note-general"});
+    // This pin is second. Adjacent HTTP writes can otherwise share a millisecond.
+    clock.advance(1);
     const placed = await createThreadOverApi(fixture, {
       ...subject,
       anchor: {htmlAnchor: {selector: "#title", tagName: "H1"}, originalText: "Survey results"},
@@ -103,6 +107,7 @@ test("CMT-001-B CMT-003-F: whole-version and file notes stay distinct from a los
       idempotencyKey: "workspace-note-heading",
       path: "index.html",
     });
+    clock.advance(1);
     await createThreadOverApi(fixture, {...subject, body: "Page note", idempotencyKey: "workspace-note-file", path: "index.html"});
     await createThreadOverApi(fixture, {
       ...subject,
