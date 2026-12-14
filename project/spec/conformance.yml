@@ -1372,6 +1372,20 @@ requirements:
     depends_on: [AUTH-003]
     evidence: []
 
+  - id: AUTH-036
+    kind: security
+    behavior: A public artifact also answers at the short address /review/<artifact id>, which redirects to its current version without caching; an unknown, private, or no-longer-public artifact, and every other path form under it, gets one identical uncached not-found answer.
+    owner: authorization
+    source: {file: artifact-server-product-spec.html, anchor: sharing}
+    acceptance:
+      behavior: {id: AUTH-036-B, description: "Open /review/<public artifact id> signed out and follow a no-store redirect to the current version's content."}
+      failure: {id: AUTH-036-F, description: "An unknown, private, or unpublished artifact id, a malformed id, and trailing-slash or nested forms all receive the same no-store ARTIFACT_NOT_FOUND body, never the application shell or content, while /review and /review/settings routes still serve the application."}
+    deployments: *all
+    status: implementing
+    proof_gap: The acceptance-ID tests prove the redirect, the identical not-found answers, and the unchanged application routes on the local runtime; the other deployment suites do not yet exercise the short address, and no recorded run is attached to these IDs yet.
+    depends_on: [AUTH-003, AUTH-004]
+    evidence: []
+
   - id: AUTH-007
     kind: behavior
     behavior: Changing public content to account required stops new public origin requests, purges supported caches, and warns that downloaded or externally cached copies cannot be recalled.
