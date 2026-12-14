@@ -635,6 +635,11 @@ const widenRegisteredAgentKind = Effect.gen(function*() {
   for (const statement of statements) yield* sql.unsafe(statement);
 });
 
+const addStagedUploadGrant = Effect.gen(function*() {
+  const sql = yield* SqlClient;
+  yield* sql.unsafe("ALTER TABLE staged_uploads ADD COLUMN grant_digest TEXT");
+});
+
 const addArtifactSearchName = Effect.gen(function*() {
   const sql = yield* SqlClient;
   yield* sql.unsafe("ALTER TABLE artifacts ADD COLUMN search_name TEXT");
@@ -687,11 +692,12 @@ const migrationLoader = Migrator.fromRecord({
   "0009_git_history_mirror": addGitHistoryMirror,
   "0010_agent_capabilities": widenRegisteredAgentKind,
   "0011_artifact_search_name": addArtifactSearchName,
-  "0012_artifact_review_mode": addArtifactReviewMode,
+  "0012_staged_upload_grant": addStagedUploadGrant,
+  "0013_artifact_review_mode": addArtifactReviewMode,
 });
 
 /** Schema revision required by this Artifact Server build. */
-export const requiredPostgresSchemaVersion = 12;
+export const requiredPostgresSchemaVersion = 13;
 
 /** Migration compatibility observed without changing Postgres. */
 export interface PostgresMigrationStatus {
@@ -781,6 +787,9 @@ export const readPostgresMigrationStatus = Effect.gen(function*() {
     name: "artifact_search_name",
   }, {
     migration_id: 12,
+    name: "staged_upload_grant",
+  }, {
+    migration_id: 13,
     name: "artifact_review_mode",
   }] as const;
   const observedRequiredHistory = rows.filter(

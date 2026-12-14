@@ -114,6 +114,26 @@ describe("OIDC id_token validation", () => {
     expect(rowCount(installation, "installation_members")).toBe(1);
   });
 
+  test("an issuer published with a trailing slash completes login, and only its exact form verifies", async () => {
+    // Authentik and others publish their issuer with a trailing slash and sign
+    // `iss` with that exact string (OIDC Core 3.1.3.7).
+    const publishedIssuer = `${provider.issuer}/`;
+    provider.defects.discoveryIssuer = publishedIssuer;
+    provider.claims.issuer = publishedIssuer;
+    const login = await completeStubLogin(server.baseUrl);
+    expect(login.status).toBe(303);
+    const session = await fetch(`${server.baseUrl}/api/v1/session`, {
+      headers: {Cookie: applicationCookieHeader(login.headers.getSetCookie())},
+    });
+    expect(session.status).toBe(200);
+    sessionResponseSchema.parse(await session.json());
+
+    // The comparison stays exact: the same issuer without its slash is refused.
+    provider.claims.issuer = provider.issuer;
+    await expectProviderRefusalFor(server.baseUrl);
+    expect(rowCount(installation, "installation_members")).toBe(1);
+  });
+
   test("AUTH-020-F: every token, state, and attempt defect is refused without a session, a member, or a leaked credential", async () => {
     provider.defects.signWithForeignKey = true;
     const tampered = await startStubOidcLogin(server.baseUrl);
@@ -248,7 +268,7 @@ async function captureProviderLogs(
     scopes,
   });
   const authorization = await Effect.runPromise(
-    directProvider.start().pipe(Effect.provide(capturing)),
+    directProvider.start({selectAccount: false}).pipe(Effect.provide(capturing)),
   );
   const redirected = await fetch(authorization.authorizationUrl, {
     redirect: "manual",

@@ -366,8 +366,9 @@ The existing permission model remains:
 
 - admitted human members can work with artifacts in every installation
   project;
-- only human administrators can admit and deactivate members or manage API
-  keys;
+- only human administrators can admit and deactivate members or issue and
+  revoke API keys; a member signed in through the browser can also rotate
+  their own active API keys;
 - service principals act only through explicit capabilities.
 
 Deactivating a member blocks new provider logins, application sessions, and
