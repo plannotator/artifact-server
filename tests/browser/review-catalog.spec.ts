@@ -171,3 +171,46 @@ test("CMT-016-F ADM-006-F: opening, settings and catalog failures offer their ow
     await stopBrowserFixture(fixture);
   }
 });
+
+test("CMT-015-B CMT-016-B: a phone starts in the list for a project and on the exact file for a link, then Back restores the list", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser, {hasTouch: true});
+  const {page} = fixture;
+  try {
+    const guide = await publishFiles(fixture, [
+      htmlFile("index.html", "Entry"), htmlFile("pages/birds.html", "Bird survey"),
+    ]);
+    await addToCatalog(fixture, 1, 15);
+    await page.setViewportSize({width: 390, height: 760});
+    await page.goto(`${fixture.server.baseUrl}/review?project=prj_default`);
+    const rail = page.getByRole("complementary", {name: "Artifact catalog"});
+    const list = rail.locator(".as-catalog__list");
+    await expect(list.locator("[data-result]")).toHaveCount(16);
+    await list.evaluate((node) => { node.scrollTop = 355; });
+    const row = list.locator("[data-result]").nth(9);
+    const name = await row.locator("strong").innerText();
+    await expect(row).toBeInViewport({ratio: 1});
+    await row.tap();
+    await expect(rail).toBeHidden();
+    await expect(page.getByRole("heading", {name, exact: true})).toBeVisible();
+    await page.goBack();
+    await expect(rail).toBeVisible();
+    await expect.poll(() => list.evaluate((node) => node.scrollTop)).toBe(355);
+    await page.goForward();
+    await expect(rail).toBeHidden();
+    await expect(page.getByRole("heading", {name, exact: true})).toBeVisible();
+    const exact = new URL(guide.links.review);
+    exact.searchParams.delete("view");
+    exact.searchParams.set("path", "pages/birds.html");
+    await page.goto(exact.href);
+    const preview = page.frameLocator(".as-artifact-frame").frameLocator("iframe");
+    await expect(preview.getByText("Bird survey")).toBeVisible();
+    await expect(rail).toHaveCount(0);
+    await page.getByRole("button", {name: "Open artifact catalog"}).tap();
+    await expect(rail).toBeVisible();
+    await page.getByRole("button", {name: "Collapse artifact catalog"}).tap();
+    await expect(preview.getByText("Bird survey")).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("path")).toBe("pages/birds.html");
+  } finally {
+    await stopBrowserFixture(fixture);
+  }
+});

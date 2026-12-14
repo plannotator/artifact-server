@@ -122,6 +122,22 @@ test.describe("Review send-all", () => {
       await expect(page.getByRole("button", {
         name: "Send all open (101) to builder",
       })).toBeVisible();
+      await expect(page.getByRole("tab", {name: "Comments 101"})).toContainText("99+");
+      await page.getByRole("button", {name: "Full screen", exact: true}).click();
+      await page.setViewportSize({width: 320, height: 640});
+      const bar = page.getByRole("toolbar", {name: "Artifact viewer controls"});
+      const allComments = bar.getByRole("button", {name: "Comments 101 open"});
+      await expect(allComments).toContainText("99+");
+      await expect(bar.getByRole("button")).toHaveCount(5);
+      await Promise.all((await bar.getByRole("button").all()).map(async (button) => {
+        await expect(button).toBeInViewport({ratio: 1});
+      }));
+      await allComments.click();
+      await expect(page.getByRole("complementary", {name: "Comments"}).getByRole("article")).toHaveCount(101);
+      await page.getByRole("button", {name: "Close comments"}).click();
+      await expect(allComments).toHaveAttribute("aria-expanded", "false");
+      await bar.getByRole("button", {name: "Exit full screen"}).click();
+      await page.setViewportSize({width: 1280, height: 720});
       const catalogRow = page.getByRole("button", {name: /Send all fixture.*101 comments across versions/u});
       await expect(catalogRow).toBeVisible();
       await expect(page.locator(".as-comment-card")).toHaveCount(101);

@@ -148,12 +148,14 @@ test.describe("Artifact review mode", () => {
       url.searchParams.set("mode", "interact");
       await fixture.page.goto(url.href);
       await fixture.page.getByRole("button", {name: "Full screen", exact: true}).click();
-      await fixture.page.getByRole("button", {name: "Interact mode", exact: true}).click();
-      await expect(fixture.page.getByRole("button", {name: "Annotate mode", exact: true})).toBeVisible();
+      await expect(fixture.page.getByRole("button", {name: "Interact mode", exact: true})).toHaveAttribute("aria-pressed", "true");
+      const annotate = fixture.page.getByRole("button", {name: "Annotate mode", exact: true});
+      await annotate.click();
+      await expect(annotate).toHaveAttribute("aria-pressed", "true");
       await fixture.page.goBack();
       await expect(fixture.page.getByRole("button", {name: /^Interact mode/u})).toHaveAttribute("aria-pressed", "true");
       await fixture.page.goForward();
-      await expect(fixture.page.getByRole("button", {name: "Interact mode", exact: true})).toBeVisible();
+      await expect(fixture.page.getByRole("button", {name: "Interact mode", exact: true})).toHaveAttribute("aria-pressed", "true");
     } finally {
       await stopBrowserFixture(fixture);
     }

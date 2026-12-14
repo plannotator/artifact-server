@@ -122,12 +122,14 @@ test.describe("Artifact Server frontend MVP", () => {
         "↑",
         "J",
         "↓",
+        "/",
         "[",
         "]",
         "C",
         "F",
+        "?",
         "Esc",
-        "⌘ / Ctrl",
+        await fixture.page.evaluate(() => /Mac|iPhone|iPad/u.test(navigator.platform) ? "⌘" : "Ctrl"),
         "\\",
       ]);
       await fixture.page.keyboard.press("Escape");
@@ -276,12 +278,14 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect(catalog).toBeVisible();
 
       await fixture.page.setViewportSize({height: 720, width: 1024});
+      await fixture.page.getByRole("button", {name: "Open inspector"}).click();
       await expect(fixture.page.locator('.as-panel-assembly[data-side="right"]'))
         .toHaveCSS("position", "absolute");
       await expect.poll(async () =>
         (await fixture.page.locator(".as-preview-panel").boundingBox())?.width ?? 0
       ).toBeGreaterThan(600);
       await fixture.page.setViewportSize({height: 720, width: 680});
+      await fixture.page.getByRole("button", {name: "Open artifact catalog"}).click();
       await expect(fixture.page.locator('.as-panel-assembly[data-side="left"]'))
         .toHaveCSS("position", "absolute");
       await fixture.page.setViewportSize({height: 720, width: 1280});
@@ -467,8 +471,9 @@ test.describe("Artifact Server frontend MVP", () => {
         name: "Interact mode",
         exact: true,
       });
+      await expect(focusInteractMode).toHaveAttribute("aria-pressed", "true");
+      await fixture.page.getByRole("button", {name: "Annotate mode", exact: true}).click();
       await expect(focusInteractMode).toHaveAttribute("aria-pressed", "false");
-      await focusInteractMode.click();
       const focusComments = fixture.page.getByRole("complementary", {name: "Comments"});
       await expect(focusComments).toBeHidden();
       await preview.locator("#review-native-action").click();
@@ -501,9 +506,10 @@ test.describe("Artifact Server frontend MVP", () => {
       });
       await viewerControls.hover();
       await fixture.page.getByRole("button", {name: "Hide viewer controls"}).click();
-      await expect(restoreViewerControls).toHaveCSS("opacity", "0");
-      await expect(restoreViewerControls).toHaveCSS("pointer-events", "none");
-      await expect(viewerControlsDock).toHaveCSS("width", "12px");
+      await expect(restoreViewerControls).toBeInViewport({ratio: 1});
+      await expect(restoreViewerControls).toHaveCSS("pointer-events", "auto");
+      await expect(viewerControlsDock).toHaveAttribute("data-collapsed", "true");
+      await expect(fixture.page.getByRole("button", {name: "Exit full screen"})).toBeInViewport({ratio: 1});
       await expect(viewerControlsElement).toHaveCSS("pointer-events", "none");
       await expect(viewerControlsElement).toHaveCSS("visibility", "hidden");
       await fixture.page.keyboard.press("Escape");
@@ -527,7 +533,7 @@ test.describe("Artifact Server frontend MVP", () => {
       await viewerControls.hover();
       await fixture.page.getByRole("button", {name: "Hide viewer controls"}).click();
       await fixture.page.mouse.move(100, 100);
-      await expect(restoreViewerControls).toHaveCSS("opacity", "0");
+      await expect(restoreViewerControls).toBeInViewport({ratio: 1});
       await fixture.page.keyboard.press("Control+Backslash");
       await expect(viewerControlsDock).toHaveAttribute("data-collapsed", "false");
       await expect(viewerControls).toBeVisible();
@@ -820,12 +826,14 @@ test.describe("Artifact Server frontend MVP", () => {
       });
       await focusViewerControls.hover();
       await fixture.page.getByRole("button", {name: "Hide viewer controls"}).click();
-      await expect(focusViewerDock).toHaveAttribute("data-hover-armed", "false");
-      await expect(restoreFocusViewer).toHaveCSS("opacity", "0");
+      await expect(focusViewerDock).toHaveAttribute("data-collapsed", "true");
+      await expect(focusViewerControls).toBeHidden();
+      await expect(restoreFocusViewer).toBeInViewport({ratio: 1});
+      await expect(fixture.page.getByRole("button", {name: "Exit full screen"})).toBeInViewport({ratio: 1});
       await expect.poll(() => fixture.page.locator(".as-preview-panel")
         .evaluate((node) => node.scrollLeft)).toBe(0);
       await fixture.page.mouse.move(100, 160);
-      await expect(focusViewerDock).toHaveAttribute("data-hover-armed", "true");
+      await expect(focusViewerDock).toHaveAttribute("data-collapsed", "true");
       const reviewViewport = fixture.page.viewportSize();
       expect(reviewViewport).not.toBeNull();
       await fixture.page.mouse.move((reviewViewport?.width ?? 0) - 160, 48);

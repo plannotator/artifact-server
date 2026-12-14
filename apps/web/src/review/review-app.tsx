@@ -1,7 +1,9 @@
 import {
   type MouseEvent as ReactMouseEvent,
   useCallback,
+  useContext,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -75,13 +77,14 @@ import {ActivityInspector, VersionsInspector, type VersionListItem} from "./revi
 import {ReviewShareControl} from "./review-share.tsx";
 import {AgentLogos} from "./review-share-agent.tsx";
 import {useSelectionEditor} from "./review-selection.tsx";
+import {ReviewKeyboardShortcuts, SingleKeyShortcuts, useReviewShortcuts} from "./review-shortcuts.tsx";
+import {phoneScreen, useReviewPanels} from "./use-review-panels.ts";
 import {useReviewResizablePanel} from "./use-review-resizable-panel.ts";
 import {useWebmcp, type WebmcpBindings} from "./webmcp.tsx";
 
 type ReviewTheme = "dawn" | "moon";
 type InspectorTab = "comments" | "details" | "files" | "history";
 const wideScreen = window.matchMedia("(min-width: 1360px)");
-const phoneScreen = window.matchMedia("(max-width: 720px)");
 
 function subscribeToWidth(update: () => void): () => void {
   wideScreen.addEventListener("change", update);
@@ -94,46 +97,6 @@ const inspectorMinimumWidth = 240;
 const inspectorMaximumWidth = 480;
 const markdownSourceAnnotationLabel = "Comments are paused while Source is shown. Switch to Preview to comment.";
 
-function reviewShortcutBlocked(event: KeyboardEvent): boolean {
-  if (
-    event.defaultPrevented
-    || event.isComposing
-    || event.altKey
-    || event.ctrlKey
-    || event.metaKey
-    || event.shiftKey
-  ) {
-    return true;
-  }
-
-  const target = event.target instanceof Element ? event.target : null;
-  if (target?.closest([
-    "input",
-    "textarea",
-    "select",
-    "audio",
-    "video",
-    ".as-image-viewport",
-    "[contenteditable]:not([contenteditable='false'])",
-    "[role='dialog']",
-    "[role='listbox']",
-    "[role='menu']",
-    "[role='radiogroup']",
-    "[role='slider']",
-    "[role='tablist']",
-  ].join(", "))) {
-    return true;
-  }
-
-  return document.querySelector([
-    ".as-catalog-filter-popover[data-open]",
-    "[data-slot='popover-content'][data-open]",
-    "[role='dialog'][data-open]",
-    "[role='listbox'][data-open]",
-    "[role='menu'][data-open]",
-  ].join(", ")) !== null;
-}
-
 interface ReviewLocation {
   readonly artifactId: string | null;
   readonly mode: ReviewMode | null;
@@ -141,81 +104,6 @@ interface ReviewLocation {
   readonly projectId: string | null;
   readonly versionId: string | null;
   readonly view: "focus" | null;
-}
-
-function ReviewKeyboardShortcuts() {
-  return (
-    <Popover.Root>
-      <Popover.Trigger
-        render={(
-          <button
-            aria-label="Keyboard shortcuts"
-            className="as-keyboard-shortcuts__trigger"
-            title="Keyboard shortcuts"
-            type="button"
-          />
-        )}
-      >
-        <HugeiconsIcon aria-hidden="true" icon={KeyboardIcon} strokeWidth={1.8} />
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Positioner
-          align="end"
-          className="as-keyboard-shortcuts__positioner"
-          side="top"
-          sideOffset={8}
-        >
-          <Popover.Popup className="as-keyboard-shortcuts">
-            <Popover.Title className="as-keyboard-shortcuts__title">
-              Keyboard shortcuts
-            </Popover.Title>
-            <section aria-labelledby="review-shortcuts-navigation">
-              <h3 id="review-shortcuts-navigation">Navigate</h3>
-              <dl>
-                <div>
-                  <dt>Previous artifact</dt>
-                  <dd><kbd>K</kbd><span>or</span><kbd>↑</kbd></dd>
-                </div>
-                <div>
-                  <dt>Next artifact</dt>
-                  <dd><kbd>J</kbd><span>or</span><kbd>↓</kbd></dd>
-                </div>
-              </dl>
-            </section>
-            <section aria-labelledby="review-shortcuts-layout">
-              <h3 id="review-shortcuts-layout">Layout</h3>
-              <dl>
-                <div>
-                  <dt>Artifact catalog</dt>
-                  <dd><kbd>[</kbd></dd>
-                </div>
-                <div>
-                  <dt>Inspector or comments</dt>
-                  <dd><kbd>]</kbd></dd>
-                </div>
-                <div>
-                  <dt>Add a comment</dt>
-                  <dd><kbd>C</kbd></dd>
-                </div>
-                <div>
-                  <dt>Full screen</dt>
-                  <dd><kbd>F</kbd></dd>
-                </div>
-                <div>
-                  <dt>Back or close current layer</dt>
-                  <dd><kbd>Esc</kbd></dd>
-                </div>
-                <div>
-                  <dt>Reveal hidden viewer controls</dt>
-                  <dd><kbd>⌘ / Ctrl</kbd><span>+</span><kbd>\</kbd></dd>
-                </div>
-              </dl>
-            </section>
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
-  );
 }
 
 /** Start the artifact-first Artifact Server review application. */
@@ -424,15 +312,11 @@ function ArtifactReview({
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<Error | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("comments");
-  const [catalogOpen, setCatalogOpen] = useState(
-    initialLocation.artifactId === null || !phoneScreen.matches,
-  );
-  const [inspectorOpen, setInspectorOpen] = useState(readInitialInspectorOpen);
   const [opening, setOpening] = useState(false);
   const [focusMode, setFocusMode] = useState(initialLocation.view === "focus");
-  const [focusCommentsOpen, setFocusCommentsOpen] = useState(false);
+  const [focusCommentsOpen, setFocusCommentsOpen] = useState(() => window.history.state === "review-comments");
+  const sheetLocation = useRef<string | null>(focusCommentsOpen ? window.location.href : null);
   const [focusControlsCollapsed, setFocusControlsCollapsed] = useState(false);
-  const [focusControlsHoverArmed, setFocusControlsHoverArmed] = useState(true);
   const [focusOptionsOpen, setFocusOptionsOpen] = useState(false);
   const [focusControlsInstant, setFocusControlsInstant] = useState(false);
   // Markdown Preview or Source; kept while moving between versions and files.
@@ -472,7 +356,10 @@ function ArtifactReview({
   const openedForSelection = useRef(false);
   const focusCommentsButtonRef = useRef<HTMLButtonElement>(null);
   const focusControlsRestoreRef = useRef<HTMLButtonElement>(null);
-  const previewPanelRef = useRef<HTMLElement>(null);
+  const {
+    catalog: catalogPanelRef, catalogOpen, inspector: inspectorPanelRef, inspectorOpen,
+    overlay, phone, preview: previewPanelRef, setCatalogOpen, setInspectorOpen,
+  } = useReviewPanels(initialLocation.artifactId === null, focusMode);
   const commentsInspectorRef = useRef<ReviewCommentsInspectorHandle>(null);
   const wide = useSyncExternalStore(subscribeToWidth, () => wideScreen.matches);
   const catalogResize = useReviewResizablePanel({
@@ -674,27 +561,52 @@ function ArtifactReview({
       versionId: selectedVersionId,
       view: focusMode ? "focus" : null,
     });
-    window.history.replaceState(null, "", href);
+    window.history.replaceState(window.history.state, "", href);
     window.sessionStorage.setItem("artifact-review-return-url", href);
   }, [focusMode, modeOverride, projectId, selectedArtifactId, selectedPath, selectedVersionId]);
 
-  useEffect(() => {
-    const restoreLocation = (): void => {
-      const restored = readReviewLocation();
-      if (restored.projectId !== null) {
-        if (restored.projectId !== projectId) changeCatalogProject();
-        setProjectId(restored.projectId);
+  // A phone's Back gesture dismisses a discussion before leaving its target.
+  // Keep these entries local to browser history so copying a link still opens
+  // the document. Returning to an unchanged URL must not reset the page mode.
+  const openFocusComments = (): void => {
+    if (phoneScreen.matches && !focusCommentsOpen && window.history.state !== "review-comments") {
+      sheetLocation.current = window.location.href;
+      window.history.pushState("review-comments", "");
+    }
+    setFocusCommentsOpen(true);
+  };
+  const restoreReview = useEffectEvent((event: PopStateEvent) => {
+    const sameDocument = sheetLocation.current === window.location.href;
+    if (sameDocument && (event.state === "review-comments" || focusCommentsOpen)) {
+      setFocusCommentsOpen(event.state === "review-comments");
+      if (event.state !== "review-comments") {
+        openedForSelection.current = false;
+        focusCommentsButtonRef.current?.focus({preventScroll: true});
       }
-      setSelectedArtifactId(restored.artifactId);
-      setModeOverride(restored.mode);
-      setReviewModeRestoration((restoration) => restoration + 1);
-      setSelectedVersionId(restored.versionId);
-      setSelectedPath(restored.path);
-      setFocusMode(restored.view === "focus");
-    };
-    window.addEventListener("popstate", restoreLocation);
-    return () => window.removeEventListener("popstate", restoreLocation);
-  }, [changeCatalogProject, projectId]);
+      return;
+    }
+    const restored = readReviewLocation();
+    if (restored.projectId !== null) {
+      if (restored.projectId !== projectId) changeCatalogProject();
+      setProjectId(restored.projectId);
+    }
+    if (phoneScreen.matches) {
+      setCatalogOpen(event.state === "review-catalog");
+      setInspectorOpen(false);
+    }
+    setFocusCommentsOpen(event.state === "review-comments");
+    setSelectedArtifactId(restored.artifactId);
+    setModeOverride(restored.mode);
+    setReviewModeRestoration((restoration) => restoration + 1);
+    setSelectedVersionId(restored.versionId);
+    setSelectedPath(restored.path);
+    setFocusMode(restored.view === "focus");
+  });
+  useEffect(() => {
+    const restore = (event: PopStateEvent) => restoreReview(event);
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
 
   const openRawArtifact = async (): Promise<void> => {
     if (selectedArtifactId === null || selectedVersionId === null) return;
@@ -756,6 +668,10 @@ function ArtifactReview({
   const download = reviewDownload(selectedVersion);
   const selectArtifact = useCallback((artifactId: string, versionId?: string): void => {
     if (phoneScreen.matches) {
+      if (catalogOpen && !focusMode) {
+        window.history.replaceState("review-catalog", "");
+        window.history.pushState(null, "");
+      }
       setCatalogOpen(false);
       previewPanelRef.current?.focus({preventScroll: true});
     }
@@ -763,7 +679,7 @@ function ArtifactReview({
     setSelectedArtifactId(artifactId);
     setSelectedVersionId(versionId ?? null);
     setSelectedPath(null);
-  }, []);
+  }, [catalogOpen, focusMode, previewPanelRef, setCatalogOpen]);
   const selectProject = (nextProjectId: string): void => {
     if (nextProjectId !== projectId) {
       changeCatalogProject();
@@ -981,92 +897,7 @@ function ArtifactReview({
     setFocusCommentsOpen(false);
     setFocusControlsCollapsed(false);
     setFocusMode(false);
-  }, [modeOverride, projectId, selectedArtifactId, selectedPath, selectedVersionId]);
-  useEffect(() => {
-    const handleReviewShortcut = (event: KeyboardEvent): void => {
-      if (homeOpen || reviewShortcutBlocked(event)) return;
-
-      const key = event.key.toLowerCase();
-      if (key === "escape") {
-        if (focusCommentsOpen) {
-          event.preventDefault();
-          setFocusCommentsOpen(false);
-        } else if (htmlAnnotateModeActive) {
-          event.preventDefault();
-          changeHtmlAnnotateMode(false);
-        } else if (focusMode) {
-          event.preventDefault();
-          exitFocusMode();
-        }
-        return;
-      }
-
-      if (key === "c" && canComment && selectedVersionId !== null) {
-        event.preventDefault();
-        setInspectorTab("comments");
-        if (focusMode) setFocusCommentsOpen(true);
-        else {
-          if (phoneScreen.matches) setCatalogOpen(false);
-          setInspectorOpen(true);
-        }
-        window.requestAnimationFrame(() => commentsInspectorRef.current?.compose());
-        return;
-      }
-
-      if (key === "f" && selectedVersionId !== null) {
-        event.preventDefault();
-        if (focusMode) exitFocusMode();
-        else enterFocusMode();
-        return;
-      }
-
-      if (key === "]") {
-        event.preventDefault();
-        if (focusMode) setFocusCommentsOpen((current) => !current);
-        else {
-          if (phoneScreen.matches) setCatalogOpen(false);
-          setInspectorOpen((current) => !current);
-        }
-        return;
-      }
-
-      if (key === "[" && !focusMode) {
-        event.preventDefault();
-        if (phoneScreen.matches) setInspectorOpen(false);
-        setCatalogOpen((current) => !current);
-        return;
-      }
-
-      const direction = key === "j" || key === "arrowdown"
-        ? 1
-        : key === "k" || key === "arrowup"
-          ? -1
-          : 0;
-      if (direction === 0) return;
-
-      event.preventDefault();
-      const next = catalogItems[selectedIndex + direction];
-      if (next !== undefined) {
-        selectArtifact(next.artifact.id, next.artifact.currentVersionId);
-      }
-    };
-
-    window.addEventListener("keydown", handleReviewShortcut);
-    return () => window.removeEventListener("keydown", handleReviewShortcut);
-  }, [
-    canComment,
-    catalogItems,
-    changeHtmlAnnotateMode,
-    enterFocusMode,
-    exitFocusMode,
-    focusCommentsOpen,
-    focusMode,
-    homeOpen,
-    htmlAnnotateModeActive,
-    selectArtifact,
-    selectedIndex,
-    selectedVersionId,
-  ]);
+  }, [modeOverride, projectId, selectedArtifactId, selectedPath, selectedVersionId, setCatalogOpen]);
   const viewFiles = (): void => {
     if (focusMode) exitFocusMode();
     if (phoneScreen.matches) setCatalogOpen(false);
@@ -1075,14 +906,92 @@ function ArtifactReview({
   };
   const closeFocusComments = useCallback((): void => {
     openedForSelection.current = false;
-    setFocusCommentsOpen(false);
+    if (window.history.state === "review-comments" && sheetLocation.current === window.location.href) {
+      window.history.back();
+    } else {
+      setFocusCommentsOpen(false);
+    }
     const trigger = focusControlsCollapsed ? focusControlsRestoreRef : focusCommentsButtonRef;
     trigger.current?.focus({preventScroll: true});
   }, [focusControlsCollapsed]);
+  const shortcuts = useReviewShortcuts((command) => {
+    switch (command) {
+      case "close":
+        if (editor.active !== null) editor.close(editor.active);
+        else if (focusMode && focusCommentsOpen) closeFocusComments();
+        else if (overlay === "inspector") setInspectorOpen(false);
+        else if (overlay === "catalog") setCatalogOpen(false);
+        else if (htmlAnnotateModeActive && (canToggleMode || detailLoading) && !annotationPaused) {
+          changeHtmlAnnotateMode(false);
+        }
+        else if (focusMode) exitFocusMode();
+        break;
+      case "search":
+        if (focusMode) exitFocusMode();
+        if (overlay === "inspector") setInspectorOpen(false);
+        setCatalogOpen(true);
+        window.requestAnimationFrame(() => catalog.searchInput.current?.focus());
+        break;
+      case "comment":
+        if (!canComment || selectedVersion === null) break;
+        setInspectorTab("comments");
+        if (focusMode) openFocusComments();
+        else setInspectorOpen(true);
+        window.requestAnimationFrame(() => commentsInspectorRef.current?.compose());
+        break;
+      case "focus":
+        if (focusMode) exitFocusMode();
+        else if (selectedVersion !== null) enterFocusMode();
+        break;
+      case "inspector":
+        if (!focusMode) setInspectorOpen(!inspectorOpen);
+        else if (focusCommentsOpen) closeFocusComments();
+        else openFocusComments();
+        break;
+      case "catalog":
+        if (!focusMode) setCatalogOpen(!catalogOpen);
+        break;
+      case "previous":
+      case "next": {
+        if (overlay === "inspector" || focusCommentsOpen || filteredOut) break;
+        const next = catalogItems[selectedIndex + (command === "next" ? 1 : -1)];
+        if (next !== undefined) selectArtifact(next.artifact.id, next.artifact.currentVersionId);
+        break;
+      }
+    }
+  });
+  const targeting = editor.active !== null && inspectorTab === "comments";
+  const covered = overlay !== null && !(overlay === "inspector" && targeting);
+  const pageMode = canToggleMode ? (
+    <div aria-label="Page mode" className="as-mode-switch" role="group">
+      <IconButton
+        active={!htmlAnnotateModeActive || annotationPaused}
+        disabled={annotationPaused}
+        label="Interact mode"
+        onClick={() => changeHtmlAnnotateMode(false)}
+        title={annotationPaused ? markdownSourceAnnotationLabel : "Use links and controls on the page (Esc)"}
+      >
+        <HugeiconsIcon aria-hidden="true" icon={Cursor01Icon} strokeWidth={1.8} />
+        <span>Interact</span>
+      </IconButton>
+      <IconButton
+        active={htmlAnnotateModeActive && !annotationPaused}
+        disabled={annotationPaused}
+        label="Annotate mode"
+        onClick={() => changeHtmlAnnotateMode(true)}
+        title={annotationPaused ? markdownSourceAnnotationLabel : "Click an element or select text to comment"}
+      >
+        <HugeiconsIcon aria-hidden="true" icon={Edit02Icon} strokeWidth={1.8} />
+        <span>Annotate</span>
+      </IconButton>
+      <span className="as-visually-hidden" role="status">
+        {annotationPaused ? markdownSourceAnnotationLabel : htmlAnnotateModeActive ? "Annotate mode" : "Interact mode"}
+      </span>
+    </div>
+  ) : null;
   const hideFocusControls = (event: ReactMouseEvent<HTMLButtonElement>): void => {
     previewPanelRef.current?.focus({preventScroll: true});
     setFocusOptionsOpen(false);
-    setFocusControlsHoverArmed(event.detail === 0);
     setFocusControlsCollapsed(true);
     if (event.detail === 0) {
       window.requestAnimationFrame(() => {
@@ -1091,7 +1000,6 @@ function ArtifactReview({
     }
   };
   const showFocusControls = (): void => {
-    setFocusControlsHoverArmed(true);
     setFocusControlsCollapsed(false);
     window.requestAnimationFrame(() => focusCommentsButtonRef.current?.focus({preventScroll: true}));
   };
@@ -1137,16 +1045,30 @@ function ArtifactReview({
   };
 
   return (
+    <SingleKeyShortcuts value={shortcuts.enabled}>
     <Tooltip.Provider delay={480} timeout={420}>
+    <ReviewKeyboardShortcuts shortcuts={shortcuts} />
     <div
       className="as-app"
       data-catalog-open={catalogOpen}
       data-focus-mode={focusMode}
       data-html-annotate-mode={htmlAnnotateModeActive}
       data-inspector-open={inspectorOpen}
+      data-targeting={targeting}
+      data-overlay={overlay ?? undefined}
       data-panel-resizing={catalogResize.isDragging || inspectorResize.isDragging}
     >
-      <a className="as-skip-link" href="#review-preview">Skip to artifact preview</a>
+      {covered ? (
+        <button
+          aria-hidden="true"
+          className="as-drawer-backdrop"
+          onClick={() => overlay === "inspector" ? setInspectorOpen(false) : setCatalogOpen(false)}
+          tabIndex={-1}
+          type="button"
+        />
+      ) : (
+        <a className="as-skip-link" href="#review-preview">Skip to artifact preview</a>
+      )}
 
       <Dialog.Root onOpenChange={setHomeOpen} open={homeOpen}>
         <Dialog.Portal>
@@ -1239,7 +1161,7 @@ function ArtifactReview({
       </Dialog.Root>
 
       {!focusMode && catalogOpen ? (
-        <div className="as-panel-assembly" data-side="left">
+        <div className="as-panel-assembly" data-side="left" inert={covered && overlay === "inspector"}>
           <div
             className="as-panel-clip as-catalog-clip"
             data-side="left"
@@ -1247,6 +1169,7 @@ function ArtifactReview({
             <motion.aside
               aria-label="Artifact catalog"
               className="as-catalog"
+              ref={catalogPanelRef}
               style={{width: catalogResize.liveWidth}}
             >
         <header className="as-pane-header as-catalog__header">
@@ -1331,7 +1254,16 @@ function ArtifactReview({
             >
               <HugeiconsIcon icon={theme === "moon" ? Sun03Icon : Moon02Icon} strokeWidth={1.8} />
             </IconButton>
-            <ReviewKeyboardShortcuts />
+            <button
+              aria-keyshortcuts={shortcuts.enabled ? "?" : undefined}
+              aria-label="Keyboard shortcuts"
+              className="as-keyboard-shortcuts__trigger"
+              onClick={shortcuts.show}
+              title="Keyboard shortcuts"
+              type="button"
+            >
+              <HugeiconsIcon aria-hidden="true" icon={KeyboardIcon} strokeWidth={1.8} />
+            </button>
             <a
               aria-label="Open settings"
               className="as-icon-button"
@@ -1359,6 +1291,7 @@ function ArtifactReview({
         <section
           className="as-preview-panel"
           id="review-preview"
+          inert={covered}
           ref={previewPanelRef}
           tabIndex={-1}
         >
@@ -1368,11 +1301,8 @@ function ArtifactReview({
                 className="as-focus-controls-dock"
                 data-collapsed={focusControlsCollapsed}
                 data-comments-open={focusCommentsOpen}
-                data-hover-armed={focusControlsHoverArmed}
                 data-instant={focusControlsInstant}
-                onPointerLeave={() => setFocusControlsHoverArmed(true)}
               >
-                <span aria-hidden="true" className="as-focus-controls__hover-zone" />
                 <div
                   aria-hidden={focusControlsCollapsed}
                   aria-label="Artifact viewer controls"
@@ -1380,6 +1310,7 @@ function ArtifactReview({
                   inert={focusControlsCollapsed}
                   role="toolbar"
                 >
+                  {pageMode}
                   {canToggleMode ? (
                     <button
                       aria-label={htmlAnnotateModeActive ? "Annotate mode" : "Interact mode"}
@@ -1395,25 +1326,25 @@ function ArtifactReview({
                         : "Interact mode: links and controls work normally. Select text or turn annotation mode back on to comment."}
                       type="button"
                     >
-                      <HugeiconsIcon aria-hidden="true" icon={Edit02Icon} strokeWidth={1.8} />
-                      <span>{htmlAnnotateModeActive ? "Annotate" : "Interact"}<span className="as-focus-controls__wide"> mode</span></span>
+                      <HugeiconsIcon aria-hidden="true" icon={htmlAnnotateModeActive ? Edit02Icon : Cursor01Icon} strokeWidth={1.8} />
+                      <span>{htmlAnnotateModeActive ? "Annotate" : "Interact"}</span>
                     </button>
                   ) : null}
                   <button
                     aria-controls="review-focus-comments"
                     aria-label={`Comments ${openCommentCount} open`}
                     aria-expanded={focusCommentsOpen}
-                    aria-keyshortcuts="]"
+                    aria-keyshortcuts={shortcuts.enabled ? "]" : undefined}
                     className="as-button as-focus-controls__button as-focus-controls__comments"
                     data-active={focusCommentsOpen}
-                    onClick={() => setFocusCommentsOpen((current) => !current)}
+                    onClick={focusCommentsOpen ? closeFocusComments : openFocusComments}
                     ref={focusCommentsButtonRef}
-                    title="Toggle comments (])"
+                    title={shortcuts.enabled ? "Toggle comments (])" : "Toggle comments"}
                     type="button"
                   >
                     <HugeiconsIcon aria-hidden="true" icon={Comment01Icon} strokeWidth={1.8} />
                     Comments
-                    <span className="as-focus-controls__count">{openCommentCount}</span>
+                    <span className="as-focus-controls__count">{openCommentCount > 99 ? "99+" : openCommentCount}</span>
                   </button>
                   <ReviewShareControl
                     {...share}
@@ -1472,15 +1403,14 @@ function ArtifactReview({
                     </Popover.Portal>
                   </Popover.Root>
                   <button
-                    aria-keyshortcuts="F"
+                    aria-keyshortcuts={shortcuts.enabled ? "F" : undefined}
                     aria-label="Exit full screen"
                     className="as-button as-focus-controls__button as-focus-controls__exit"
                     onClick={exitFocusMode}
-                    title="Exit full screen (F)"
+                    title={shortcuts.enabled ? "Exit full screen (F)" : "Exit full screen"}
                     type="button"
                   >
                     <HugeiconsIcon aria-hidden="true" icon={ArrowShrinkIcon} strokeWidth={1.8} />
-                    <span className="as-focus-controls__wide">Exit full screen</span>
                   </button>
                   <button
                     aria-label="Hide viewer controls"
@@ -1489,16 +1419,16 @@ function ArtifactReview({
                     title="Hide viewer controls"
                     type="button"
                   >
-                    <HugeiconsIcon aria-hidden="true" icon={ArrowRight01Icon} strokeWidth={1.8} />
+                    <HugeiconsIcon aria-hidden="true" icon={ArrowDown01Icon} strokeWidth={1.8} />
                   </button>
                 </div>
                 {focusControlsCollapsed ? (
                   <button
-                    aria-keyshortcuts="F"
+                    aria-keyshortcuts={shortcuts.enabled ? "F" : undefined}
                     aria-label="Exit full screen"
                     className="as-icon-button as-focus-controls__exit-edge"
                     onClick={exitFocusMode}
-                    title="Exit full screen (F)"
+                    title={shortcuts.enabled ? "Exit full screen (F)" : "Exit full screen"}
                     type="button"
                   >
                     <HugeiconsIcon aria-hidden="true" icon={ArrowShrinkIcon} strokeWidth={1.8} />
@@ -1515,7 +1445,7 @@ function ArtifactReview({
                   title="Show viewer controls (Command/Control + \\)"
                   type="button"
                 >
-                  <HugeiconsIcon aria-hidden="true" icon={ArrowLeft01Icon} strokeWidth={1.8} />
+                  <HugeiconsIcon aria-hidden="true" icon={ArrowDown01Icon} strokeWidth={1.8} />
                 </button>
               </div>
               <aside
@@ -1561,6 +1491,7 @@ function ArtifactReview({
                 <IconButton
                   keyShortcuts="["
                   label="Open artifact catalog"
+                  opens="catalog"
                   onClick={() => {
                     if (phoneScreen.matches) setInspectorOpen(false);
                     setCatalogOpen(true);
@@ -1602,33 +1533,7 @@ function ArtifactReview({
               ) : null}
             </div>
             <div className="as-preview-header__actions">
-              {canToggleMode ? (
-                <div aria-label="Page mode" className="as-mode-switch" role="group">
-                  <IconButton
-                    active={!htmlAnnotateModeActive || annotationPaused}
-                    disabled={annotationPaused}
-                    label="Interact mode"
-                    onClick={() => changeHtmlAnnotateMode(false)}
-                    title={annotationPaused ? markdownSourceAnnotationLabel : "Use links and controls on the page (Esc)"}
-                  >
-                    <HugeiconsIcon aria-hidden="true" icon={Cursor01Icon} strokeWidth={1.8} />
-                    <span>Interact</span>
-                  </IconButton>
-                  <IconButton
-                    active={htmlAnnotateModeActive && !annotationPaused}
-                    disabled={annotationPaused}
-                    label="Annotate mode"
-                    onClick={() => changeHtmlAnnotateMode(true)}
-                    title={annotationPaused ? markdownSourceAnnotationLabel : "Click an element or select text to comment"}
-                  >
-                    <HugeiconsIcon aria-hidden="true" icon={Edit02Icon} strokeWidth={1.8} />
-                    <span>Annotate</span>
-                  </IconButton>
-                  <span className="as-visually-hidden" role="status">
-                    {annotationPaused ? markdownSourceAnnotationLabel : htmlAnnotateModeActive ? "Annotate mode" : "Interact mode"}
-                  </span>
-                </div>
-              ) : null}
+              {pageMode}
               <ReviewShareControl
                 {...share}
                 key={`header-share-${selectedVersionId}-${selectedPath}`}
@@ -1647,6 +1552,7 @@ function ArtifactReview({
                 <IconButton
                   keyShortcuts="]"
                   label="Open inspector"
+                  opens="inspector"
                   onClick={() => {
                     if (phoneScreen.matches) setCatalogOpen(false);
                     setInspectorOpen(true);
@@ -1659,7 +1565,11 @@ function ArtifactReview({
             </div>
           </header>
 
-          <div className="as-preview-panel__body" data-preview-kind={previewKind}>
+          <div
+            className="as-preview-panel__body"
+            data-preview-kind={previewKind}
+            inert={phone && focusMode && focusCommentsOpen && editor.active === null}
+          >
             {detailError === null || selectedVersion === null ? null : (
               <div className="as-preview-error" role="alert">{detailError.message}</div>
             )}
@@ -1712,7 +1622,7 @@ function ArtifactReview({
                   if (threadId !== null) {
                     setInspectorTab("comments");
                     if (focusMode) {
-                      setFocusCommentsOpen(true);
+                      openFocusComments();
                     } else {
                       setInspectorOpen(true);
                     }
@@ -1721,14 +1631,14 @@ function ArtifactReview({
                 onSelectionChange={(selection) => {
                   editor.receive(selection);
                   if (selection === null) {
-                    if (openedForSelection.current) setFocusCommentsOpen(false);
+                    if (openedForSelection.current) closeFocusComments();
                     openedForSelection.current = false;
                     return;
                   }
                   setInspectorTab("comments");
                   if (focusMode) {
                     if (!focusCommentsOpen) openedForSelection.current = true;
-                    setFocusCommentsOpen(true);
+                    openFocusComments();
                   } else {
                     if (phoneScreen.matches) setCatalogOpen(false);
                     setInspectorOpen(true);
@@ -1841,6 +1751,7 @@ function ArtifactReview({
               <motion.aside
                 aria-label="Artifact inspector"
                 className="as-inspector"
+                ref={inspectorPanelRef}
                 style={{width: inspectorResize.liveWidth}}
               >
           <header className="as-pane-header as-inspector__header">
@@ -1945,6 +1856,7 @@ function ArtifactReview({
       </main>
     </div>
     </Tooltip.Provider>
+    </SingleKeyShortcuts>
   );
 }
 
@@ -2003,6 +1915,7 @@ function IconButton({
   keyShortcuts,
   label,
   onClick,
+  opens,
   title,
 }: {
   readonly active?: boolean;
@@ -2011,13 +1924,17 @@ function IconButton({
   readonly keyShortcuts?: string;
   readonly label: string;
   readonly onClick: () => void;
+  readonly opens?: "catalog" | "inspector";
   readonly title?: string;
 }) {
+  const enabled = useContext(SingleKeyShortcuts);
+  const hint = enabled || keyShortcuts === undefined ? title : label;
   return (
     <Tooltip.Root>
       <Tooltip.Trigger
-        aria-description={title}
-        aria-keyshortcuts={keyShortcuts}
+        aria-description={hint}
+        aria-keyshortcuts={enabled ? keyShortcuts : undefined}
+        data-open-panel={opens}
         aria-label={label}
         aria-pressed={active}
         className="as-icon-button"
@@ -2030,7 +1947,7 @@ function IconButton({
       </Tooltip.Trigger>
       <Tooltip.Portal>
         <Tooltip.Positioner className="as-hint-positioner" sideOffset={6}>
-          <Tooltip.Popup className="as-hint" role="tooltip">{title ?? label}</Tooltip.Popup>
+          <Tooltip.Popup className="as-hint" role="tooltip">{hint ?? label}</Tooltip.Popup>
         </Tooltip.Positioner>
       </Tooltip.Portal>
     </Tooltip.Root>
@@ -2081,10 +1998,6 @@ function readInitialTheme(): ReviewTheme {
   return window.localStorage.getItem("artifact-review-theme") === "dawn"
     ? "dawn"
     : "moon";
-}
-
-function readInitialInspectorOpen(): boolean {
-  return window.matchMedia("(min-width: 1181px)").matches;
 }
 
 function readReviewLocation(): ReviewLocation {

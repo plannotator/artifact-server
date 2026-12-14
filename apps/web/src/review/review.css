@@ -181,7 +181,7 @@ select:focus-visible {
 }
 
 @media (min-width: 68.001rem) {
-  .as-app[data-focus-mode="true"]:has(.as-focus-comments[data-open="true"] .as-selection) .as-preview-panel__body {
+  .as-app[data-focus-mode="true"]:has(.as-focus-comments[data-open="true"]) .as-preview-panel__body {
     margin-right: var(--as-focus-comments-width);
   }
 }
@@ -1310,52 +1310,73 @@ select:focus-visible {
   width: 0.95rem;
 }
 
-.as-keyboard-shortcuts__positioner {
-  isolation: isolate;
-  z-index: 70;
-}
-
 .as-keyboard-shortcuts {
   background: var(--as-surface);
   border: 1px solid var(--as-border);
-  box-shadow:
-    0 1rem 3rem rgb(0 0 0 / 42%),
-    0 0.2rem 0.8rem rgb(0 0 0 / 22%);
+  border-radius: 16px;
+  box-shadow: 0 12px 42px rgb(0 0 0 / 22%);
   color: var(--as-text);
-  max-height: min(28rem, var(--available-height));
+  left: 50%;
+  max-height: calc(100dvh - 2rem);
   outline: none;
-  overflow-y: auto;
-  transform-origin: var(--transform-origin);
-  transition: opacity 140ms ease, transform 160ms cubic-bezier(0.19, 1, 0.22, 1);
-  width: min(19rem, calc(100vw - 1rem));
+  overflow: auto;
+  overscroll-behavior: contain;
+  position: fixed;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  transition: transform 160ms cubic-bezier(0.19, 1, 0.22, 1);
+  width: min(25rem, calc(100vw - 1.5rem));
+  z-index: 81;
 }
 
-.as-keyboard-shortcuts[data-starting-style],
-.as-keyboard-shortcuts[data-ending-style] {
-  opacity: 0;
-  transform: translateY(0.2rem) scale(0.985);
+.as-keyboard-shortcuts[data-starting-style] {
+  transform: translate(-50%, calc(-50% + 5px)) scale(0.985);
+}
+
+.as-keyboard-shortcuts header,
+.as-keyboard-shortcuts label {
+  align-items: center;
+  display: flex;
+  gap: 9px;
+  min-height: 40px;
+  padding-inline: 1rem;
+}
+
+.as-keyboard-shortcuts header {
+  justify-content: space-between;
+  padding-block: 8px 0;
+}
+
+.as-keyboard-shortcuts label {
+  color: var(--as-subtle);
+  cursor: pointer;
+  font-size: 0.875rem;
+  margin-bottom: 4px;
+}
+
+.as-keyboard-shortcuts label input {
+  accent-color: var(--as-iris);
+  height: 1rem;
+  margin: 0;
+  width: 1rem;
 }
 
 .as-keyboard-shortcuts__title {
-  display: block;
-  font-size: 0.8rem;
+  font-size: 1.0625rem;
   font-weight: 600;
-  padding: 0.75rem;
+  margin: 0;
 }
 
 .as-keyboard-shortcuts section {
   border-top: 1px solid var(--as-border);
-  padding: 0.65rem 0.75rem;
+  padding: 0.75rem 1rem;
 }
 
 .as-keyboard-shortcuts h3 {
   color: var(--as-subtle);
-  font-family: "Atkinson Hyperlegible Mono", monospace;
-  font-size: 0.6rem;
-  font-weight: 500;
-  letter-spacing: 0.08em;
+  font-size: 0.8125rem;
+  font-weight: 600;
   margin: 0 0 0.35rem;
-  text-transform: uppercase;
 }
 
 .as-keyboard-shortcuts dl {
@@ -1373,8 +1394,8 @@ select:focus-visible {
 }
 
 .as-keyboard-shortcuts dt {
-  color: var(--as-muted);
-  font-size: 0.72rem;
+  color: var(--as-text);
+  font-size: 0.875rem;
   line-height: 1.3;
 }
 
@@ -1388,21 +1409,22 @@ select:focus-visible {
 
 .as-keyboard-shortcuts dd span {
   color: var(--as-subtle);
-  font-size: 0.6rem;
+  font-size: 0.8125rem;
 }
 
 .as-keyboard-shortcuts kbd {
   align-items: center;
   background: var(--as-surface-raised);
   border: 1px solid var(--as-border);
+  border-radius: 4px;
   box-shadow: 0 1px 0 color-mix(in oklab, var(--as-text) 10%, transparent);
   color: var(--as-text);
   display: inline-flex;
   font-family: "Atkinson Hyperlegible Mono", monospace;
-  font-size: 0.64rem;
+  font-size: 0.8125rem;
   justify-content: center;
-  min-height: 1.35rem;
-  min-width: 1.35rem;
+  min-height: 1.5rem;
+  min-width: 1.5rem;
   padding: 0.12rem 0.35rem;
 }
 
@@ -1440,42 +1462,34 @@ select:focus-visible {
 }
 
 .as-focus-controls-dock {
+  bottom: 1rem;
+  left: 50%;
   position: absolute;
-  right: 0.75rem;
-  top: 0.75rem;
+  transform: translateX(-50%);
+  width: max-content;
   transition: transform 270ms cubic-bezier(0.32, 0.72, 0, 1);
   z-index: 21;
 }
 
 .as-focus-controls-dock[data-comments-open="true"] {
-  transform: translateX(calc(0rem - var(--as-focus-comments-width)));
+  transform: translateX(calc(-50% - var(--as-focus-comments-width) / 2));
 }
 
 .as-focus-controls-dock[data-collapsed="true"] {
-  bottom: 0;
-  right: 0;
-  top: 0;
-  width: 0.75rem;
-}
-
-.as-focus-controls__hover-zone {
-  display: none;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .as-focus-controls-dock[data-collapsed="true"][data-comments-open="false"]
-    .as-focus-controls__hover-zone {
-    display: block;
-    height: 6.5rem;
-    position: absolute;
-    right: 0;
-    top: 0;
-    width: min(18rem, 42vw);
-  }
-}
-
-.as-focus-controls-dock[data-collapsed="true"][data-comments-open="true"] {
+  bottom: auto;
+  height: 44px;
+  left: auto;
+  right: 0.75rem;
+  top: 0.75rem;
   transform: none;
+  transition: none;
+  width: 92px;
+}
+
+@media (min-width: 68.001rem) {
+  .as-focus-controls-dock[data-collapsed="true"][data-comments-open="true"] {
+    right: calc(var(--as-focus-comments-width) + 0.75rem);
+  }
 }
 
 .as-focus-controls {
@@ -1491,18 +1505,19 @@ select:focus-visible {
 .as-focus-controls-dock[data-collapsed="true"] .as-focus-controls {
   opacity: 0;
   pointer-events: none;
-  transform: translateX(calc(100% + 1.5rem));
+  display: none;
   visibility: hidden;
 }
 
 .as-focus-controls {
   background: var(--as-surface);
-  border-radius: 12px;
-  box-shadow: 0 4px 22px rgb(0 0 0 / 18%);
-  padding: 4px;
+  border-radius: 14px;
+  box-shadow: 0 6px 28px rgb(0 0 0 / 24%), 0 0 0 1px var(--as-border);
+  padding: 6px;
 }
 
-.as-focus-controls .as-focus-controls__more {
+.as-focus-controls .as-focus-controls__mode,
+.as-focus-controls .as-focus-controls__wide .as-button__label {
   display: none;
 }
 
@@ -1518,8 +1533,8 @@ select:focus-visible {
   height: 44px;
   min-width: 44px;
   position: absolute;
-  right: 2.25rem;
-  top: 0.75rem;
+  right: 0;
+  top: 0;
 }
 
 .as-focus-options {
@@ -1571,6 +1586,11 @@ select:focus-visible {
   white-space: nowrap;
 }
 
+.as-focus-controls .as-focus-controls__share {
+  background: var(--as-action);
+  color: var(--as-on-action);
+}
+
 .as-focus-controls .as-focus-controls__button[data-active="true"] {
   background: color-mix(in oklab, var(--as-iris) 18%, var(--as-surface));
   border-color: color-mix(in oklab, var(--as-iris) 48%, var(--as-border));
@@ -1578,11 +1598,12 @@ select:focus-visible {
 
 .as-focus-controls__count {
   align-items: center;
+  border-radius: 5px;
   background: var(--as-iris-soft);
   color: var(--as-iris);
   display: inline-flex;
   font-family: "Atkinson Hyperlegible Mono", monospace;
-  font-size: 0.6rem;
+  font-size: 0.75rem;
   justify-content: center;
   min-height: 1.1rem;
   min-width: 1.1rem;
@@ -1590,14 +1611,9 @@ select:focus-visible {
 }
 
 .as-focus-controls__collapse {
-  opacity: 0;
-  pointer-events: none;
-  transform: translateX(0.35rem);
   transition:
     background-color 140ms ease,
-    border-color 140ms ease,
-    opacity 140ms ease,
-    transform 180ms cubic-bezier(0.19, 1, 0.22, 1);
+    border-color 140ms ease;
 }
 
 .as-focus-controls__collapse:focus-visible {
@@ -1608,43 +1624,26 @@ select:focus-visible {
 
 .as-focus-controls__restore {
   align-items: center;
-  border: 1px solid color-mix(in oklab, var(--as-border) 80%, transparent);
-  border-right: 0;
+  border: 1px solid var(--as-border);
+  border-radius: 8px;
   cursor: pointer;
-  display: flex;
-  height: 2.5rem;
+  display: none;
+  height: 44px;
   justify-content: center;
-  opacity: 0;
   padding: 0;
-  pointer-events: none;
   position: absolute;
-  right: -0.75rem;
+  right: 48px;
   top: 0;
-  transform: translateX(100%);
-  transition:
-    background-color 140ms ease,
-    opacity 140ms ease,
-    transform 180ms cubic-bezier(0.19, 1, 0.22, 1);
-  width: 1.85rem;
+  width: 44px;
 }
 
 .as-focus-controls__restore svg {
-  height: 0.95rem;
-  width: 0.95rem;
+  height: 1.125rem;
+  width: 1.125rem;
 }
 
 .as-focus-controls-dock[data-collapsed="true"] .as-focus-controls__restore {
-  opacity: 0;
-  pointer-events: none;
-  right: 0;
-  top: 0.75rem;
-  transform: translateX(calc(100% + 1px));
-}
-
-.as-focus-controls-dock[data-collapsed="true"]:focus-within .as-focus-controls__restore {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateX(0);
+  display: flex;
 }
 
 .as-focus-controls-dock[data-instant="true"],
@@ -1814,6 +1813,14 @@ select:focus-visible {
 
 .as-hint-positioner {
   z-index: 75;
+}
+
+/* Keyboard focus can show a hint on a tablet before the next tap. */
+@media (any-pointer: coarse) {
+  .as-hint-positioner,
+  .as-hint {
+    pointer-events: none;
+  }
 }
 
 .as-hint {
@@ -2052,6 +2059,24 @@ select:focus-visible {
   .as-preview-footer__status,
   .as-preview-footer__nav {
     gap: 0;
+  }
+}
+
+@container preview-panel (max-width: 28rem) {
+  .as-preview-footer__nav:has(.as-filtered-out) .as-icon-button {
+    display: none;
+  }
+
+  .as-filtered-out {
+    padding: 0 2px;
+    white-space: normal;
+    max-width: 90px;
+  }
+}
+
+@container preview-panel (max-width: 22.5rem) {
+  .as-preview-footer__nav .as-tabular {
+    display: none;
   }
 }
 
@@ -3556,19 +3581,6 @@ select:focus-visible {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .as-focus-controls-dock:hover .as-focus-controls__collapse {
-    opacity: 1;
-    pointer-events: auto;
-    transform: translateX(0);
-  }
-
-  .as-focus-controls-dock[data-collapsed="true"][data-hover-armed="true"]:hover
-    .as-focus-controls__restore {
-    opacity: 1;
-    pointer-events: auto;
-    transform: translateX(0);
-  }
-
   .as-focus-controls__button:hover,
   .as-focus-controls__collapse:hover,
   .as-focus-controls__restore:hover {
@@ -3937,7 +3949,19 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
   }
 }
 
+.as-drawer-backdrop {
+  background: rgb(0 0 0 / 24%);
+  border: none;
+  inset: 0;
+  position: fixed;
+  z-index: 9;
+}
+
 @media (max-width: 1180px) {
+  .as-panel-assembly[data-side="right"] .as-panel-edge {
+    display: none;
+  }
+
   .as-panel-assembly[data-side="right"] {
     bottom: 0;
     height: auto;
@@ -3955,6 +3979,25 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
   }
 }
 
+@media (min-width: 721px) and (max-width: 1180px) {
+  .as-catalog {
+    max-width: max(240px, calc(100vw - 620px));
+  }
+
+  .as-app[data-targeting="true"][data-overlay="inspector"] .as-panel-assembly[data-side="left"] {
+    display: none;
+  }
+
+  .as-app[data-targeting="true"][data-overlay="inspector"] .as-panel-assembly[data-side="right"] {
+    position: relative;
+  }
+
+  .as-app[data-targeting="true"] .as-inspector {
+    max-width: min(22rem, 45vw);
+    box-shadow: none;
+  }
+}
+
 @media (pointer: coarse) {
   .as-focus-controls__collapse {
     min-height: 2.75rem;
@@ -3962,10 +4005,6 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
     opacity: 1;
     pointer-events: auto;
     transform: translateX(0);
-  }
-
-  .as-focus-controls-dock .as-focus-controls__exit-edge {
-    right: 3rem;
   }
 
   .as-focus-controls .as-button {
@@ -4051,6 +4090,10 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
     display: block;
   }
 
+  .as-panel-assembly[data-side="left"] .as-panel-edge {
+    display: none;
+  }
+
   .as-panel-assembly[data-side="left"] {
     bottom: 0;
     box-shadow: 18px 0 40px rgb(0 0 0 / 18%);
@@ -4069,6 +4112,33 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
     --as-gap: 0.5rem;
   }
 
+  .as-app[data-targeting="true"][data-overlay="inspector"] .as-workspace {
+    --editor-height: min(24rem, max(12rem, 56dvh));
+    padding-bottom: var(--editor-height);
+  }
+
+  .as-app[data-targeting="true"] .as-panel-assembly[data-side="right"] {
+    height: var(--editor-height);
+    left: 0;
+    top: auto;
+  }
+
+  .as-app[data-targeting="true"] .as-inspector {
+    border-top: 1px solid var(--as-border);
+    box-shadow: none;
+    min-width: 100vw;
+  }
+
+  .as-app[data-targeting="true"] .as-inspector :is(.as-comments__tools, .as-comments__agents),
+  .as-app[data-targeting="true"] .as-inspector .as-comments__conversation > :not([role="alert"]) {
+    display: none;
+  }
+
+  .as-app[data-targeting="true"] .as-inspector .as-comments__conversation {
+    flex: 0 0 auto;
+    max-height: 3.5rem;
+  }
+
   .as-button {
     padding-inline: 0.55rem;
   }
@@ -4084,6 +4154,9 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
   }
 
   .as-preview-panel .as-focus-controls-dock[data-collapsed="false"] {
+    bottom: auto;
+    left: auto;
+    width: 100%;
     background: var(--as-surface);
     border-top: 1px solid var(--as-border);
     grid-row: 2;
@@ -4114,8 +4187,12 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
     padding-inline: 5px;
   }
 
-  .as-focus-controls .as-focus-controls__more {
+  .as-focus-controls .as-focus-controls__mode {
     display: inline-flex;
+  }
+
+  .as-focus-controls .as-mode-switch {
+    display: none;
   }
 
   .as-focus-controls .as-focus-controls__wide,
@@ -4135,27 +4212,6 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
     right: max(8px, env(safe-area-inset-right));
     top: auto;
     width: 92px;
-  }
-
-  .as-focus-controls-dock[data-collapsed="true"] .as-focus-controls,
-  .as-focus-controls-dock[data-collapsed="true"] .as-focus-controls__hover-zone {
-    display: none;
-  }
-
-  .as-preview-panel .as-focus-controls-dock[data-collapsed="true"] .as-focus-controls__restore {
-    border-radius: 8px;
-    height: 44px;
-    opacity: 1;
-    pointer-events: auto;
-    right: 48px;
-    top: 0;
-    transform: none;
-    width: 44px;
-  }
-
-  .as-focus-controls-dock .as-focus-controls__exit-edge {
-    right: 0;
-    top: 0;
   }
 
   .as-focus-comments {
@@ -4206,6 +4262,7 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
     display: none;
   }
 
+  .as-app[data-targeting="true"] .as-inspector .as-comments [data-new-thread-composer].as-selection,
   .as-focus-comments .as-comments [data-new-thread-composer].as-selection {
     border: none;
     flex: 1 1 auto;
@@ -4249,14 +4306,6 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
   }
 }
 
-@media (hover: none) {
-  .as-focus-controls-dock[data-collapsed="true"] .as-focus-controls__restore {
-    opacity: 1;
-    pointer-events: auto;
-    transform: translateX(0);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .as-catalog-refresh {
     transform: none !important;
@@ -4268,7 +4317,6 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
     animation: none;
   }
 
-  .as-focus-controls-dock,
   .as-focus-controls,
   .as-focus-controls__collapse,
   .as-focus-controls__restore,
@@ -4278,12 +4326,9 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
     transition-property: opacity !important;
   }
 
-  .as-focus-controls-dock[data-comments-open="true"] {
-    right: calc(var(--as-focus-comments-width) + 0.75rem);
-  }
-
-  .as-focus-controls-dock[data-collapsed="true"][data-comments-open="true"] {
-    right: 0;
+  .as-focus-controls-dock,
+  .as-keyboard-shortcuts {
+    transition: none !important;
   }
 
   .as-home-overlay,
@@ -4301,8 +4346,7 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
     transition-property: opacity !important;
   }
 
-  .as-catalog-filter-popover,
-  .as-keyboard-shortcuts {
+  .as-catalog-filter-popover {
     transform: none !important;
     transition-property: opacity !important;
   }
@@ -4457,4 +4501,36 @@ body:has(.as-settings) [data-slot="dialog-trigger"]:active:not(:disabled) {
 
 .as-artifact-frame[data-pending="true"] {
   visibility: hidden;
+}
+
+/* Selection must survive when system colors replace backgrounds and shadows. */
+@media (forced-colors: active) {
+  .as-focus-controls,
+  .as-focus-comments,
+  .as-hint {
+    outline: 1px solid CanvasText;
+  }
+
+  .as-app [aria-current="true"],
+  .as-app [aria-pressed="true"],
+  .as-app [aria-selected="true"],
+  .as-settings__nav > a[data-active="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+  }
+
+  .as-app [aria-pressed="true"],
+  .as-app [aria-selected="true"] {
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+
+  .as-app .as-mode-switch [data-active="true"] svg {
+    color: ButtonText;
+  }
+
+  .as-app :is(button, input, textarea, select, a):focus-visible {
+    outline: 2px dashed CanvasText;
+    outline-offset: 1px;
+  }
 }

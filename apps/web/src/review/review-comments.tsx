@@ -1,6 +1,7 @@
 import {
   forwardRef,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useImperativeHandle,
@@ -9,6 +10,7 @@ import {
   useState,
 } from "react";
 import {z} from "zod";
+import {SingleKeyShortcuts} from "./review-shortcuts.tsx";
 import {Popover} from "@base-ui/react/popover";
 import {CommentAdd01Icon, FilterIcon, Link01Icon} from "@hugeicons/core-free-icons";
 import {HugeiconsIcon} from "@hugeicons/react";
@@ -483,6 +485,7 @@ function NewThreadComposer({
   readonly session: ReviewCommentSession;
   readonly versionId: string;
 }) {
+  const shortcuts = useContext(SingleKeyShortcuts);
   const draft = useCommentDraft({
     artifactId,
     principalId,
@@ -500,7 +503,7 @@ function NewThreadComposer({
     <div data-new-thread-composer data-expanded={expanded}>
       {!expanded ? (
         <button
-          aria-keyshortcuts="C"
+          aria-keyshortcuts={shortcuts ? "C" : undefined}
           className="as-comments__start"
           onClick={() => setExpanded(true)}
           ref={trigger}
@@ -508,7 +511,7 @@ function NewThreadComposer({
         >
           <HugeiconsIcon aria-hidden="true" icon={CommentAdd01Icon} size={18} strokeWidth={1.6} />
           {body.trim() === "" ? "Add a comment" : "Resume draft"}
-          <kbd aria-hidden="true">C</kbd>
+          {shortcuts ? <kbd aria-hidden="true">C</kbd> : null}
         </button>
       ) : (
         <CommentComposer
