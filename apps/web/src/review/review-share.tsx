@@ -18,7 +18,9 @@ import {
   type AccessSetting,
   type ArtifactDetails,
   type ArtifactVersion,
+  type Principal,
 } from "@/api/client";
+import {mayChangeRestriction, ownsArtifact} from "./artifact-ownership.ts";
 import claudeLogoUrl from "./assets/agents/claude.svg";
 import codexDarkLogoUrl from "./assets/agents/codex-dark.svg";
 import codexLightLogoUrl from "./assets/agents/codex-light.svg";
@@ -48,6 +50,8 @@ interface ReviewShareControlProps {
   readonly selectedPath: string | null;
   readonly selectedVersion: ArtifactVersion | null;
   readonly triggerClassName: string;
+  /** The signed-in principal, which decides whether restricting is offered. */
+  readonly viewer: Principal;
 }
 
 /** Share one artifact from either the standard viewer header or focus controls. */
@@ -57,6 +61,7 @@ export function ReviewShareControl({
   selectedPath,
   selectedVersion,
   triggerClassName,
+  viewer,
 }: ReviewShareControlProps) {
   const [open, setOpen] = useState(false);
   const [screen, setScreen] = useState<ShareScreen>("overview");
@@ -68,6 +73,11 @@ export function ReviewShareControl({
   const [failure, setFailure] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const copiedResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The server lets only the owner or a directly signed-in administrator move
+  // an artifact to or from restricted, so nobody else is offered the choice.
+  const offerRestricted = details !== null
+    && mayChangeRestriction(viewer, details.artifact);
+  const viewerOwns = details !== null && ownsArtifact(viewer, details.artifact);
 
   useEffect(() => () => {
     if (copiedResetTimer.current !== null) clearTimeout(copiedResetTimer.current);
@@ -419,14 +429,18 @@ export function ReviewShareControl({
                 <p>Choose who can open the current version from the stable artifact link.</p>
                 <fieldset>
                   <legend className="as-visually-hidden">Who can open this artifact</legend>
-                  <ShareAccessOption
-                    checked={selectedAccess === "restricted"}
-                    description="Only you and installation administrators can find or open it. Other members do not see it in lists or search."
-                    disabled={pending}
-                    label="Only me"
-                    onChange={() => setSelectedAccess("restricted")}
-                    value="restricted"
-                  />
+                  {offerRestricted ? (
+                    <ShareAccessOption
+                      checked={selectedAccess === "restricted"}
+                      description={viewerOwns
+                        ? "Only you and installation administrators can find or open it. Other members do not see it in lists or search."
+                        : "Only its owner and installation administrators can find or open it. Other members do not see it in lists or search."}
+                      disabled={pending}
+                      label={viewerOwns ? "Only me" : "Only the owner"}
+                      onChange={() => setSelectedAccess("restricted")}
+                      value="restricted"
+                    />
+                  ) : null}
                   <ShareAccessOption
                     checked={selectedAccess === "account_required"}
                     description="Every signed-in member of this installation can find and open it."

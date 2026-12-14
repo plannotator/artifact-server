@@ -5,7 +5,7 @@
 
 Amends AUTH-002, AUTH-008, and SCP-008, and the statement in the product
 specification that the installation is the only trust boundary for reading.
-Recorded as VIS-001 through VIS-005. Nothing changes for an artifact unless
+Recorded as VIS-001 through VIS-006. Nothing changes for an artifact unless
 someone chooses the new setting.
 
 Proposed by a contributor in pull request 88 for an installation of about 300
@@ -147,7 +147,8 @@ restricted and stays hidden from members, so a person leaving never exposes
 their drafts. The deactivated owner's credentials and open content sessions
 stop working. Administrators still see the artifact and can change its access,
 delete it, or hand it to another active member with
-`PUT /api/v1/artifacts/<id>/owner`. The handover is recorded as a
+`PUT /api/v1/artifacts/<id>/owner` or from the owner row in Review's Details
+panel. The handover is recorded as a
 `change_access` action, because the owner decides who can see a restricted
 artifact, and on a restricted artifact it ends the previous owner's content
 sessions in the same transaction. Only an active member can receive an
@@ -180,7 +181,8 @@ as they are, and the repositories map the pair to one API value. Adding a third
 CHECK value would need a rebuild of `artifacts` on SQLite and D1. Migrations:
 SQLite schema 15, D1 revision 12, Postgres `0014_artifact_owner`. On D1 the
 owner migration runs after the review-mode migration, which rebuilds
-`idempotency_records`. Existing
+`idempotency_records` and carries over a `restricted` column that a database
+upgraded from the contributor's revision 10 already holds. Existing
 artifacts take the publisher of their version 1 as owner.
 
 ## What changed in review
@@ -207,6 +209,8 @@ added hostile tests that try every read path as another member.
   and restricting a mirrored artifact deletes its pushed history.
 - **VIS-005:** deactivating an owner exposes nothing, and only an
   administrator hands an artifact to another active member.
+- **VIS-006:** Review offers the restricted setting only to those the server
+  lets restrict, shows the owner, and gives administrators the handover.
 
 ## What it amends
 
