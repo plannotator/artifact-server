@@ -12,8 +12,22 @@ updates:
       default-days: 7
     open-pull-requests-limit: 5
     groups:
+      # These move with breaking changes inside minor or prerelease versions,
+      # so each gets its own pull request instead of breaking the shared group.
+      effect:
+        patterns: ["effect", "@effect/*"]
+      oxlint:
+        patterns: ["oxlint", "oxlint-*", "@oxlint/*"]
       npm-minor-and-patch:
         patterns: ["*"]
+        exclude-patterns:
+          - "effect"
+          - "@effect/*"
+          - "oxlint"
+          - "oxlint-*"
+          - "@oxlint/*"
+          - "alchemy"
+          - "@plannotator/ui"
         update-types: [minor, patch]
 
   - package-ecosystem: github-actions
@@ -26,3 +40,6 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns: ["*"]

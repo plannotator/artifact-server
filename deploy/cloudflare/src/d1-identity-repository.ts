@@ -99,10 +99,13 @@ const loginAttemptRowSchema = z.object({
 });
 const presenceRowSchema = z.object({present: z.union([z.literal(0), z.literal(1)])});
 
-const memberSelect = `
-  SELECT id, installation_id AS installationId, email,
+const memberColumns = `
+  id, installation_id AS installationId, email,
     display_name AS displayName, role, status,
     created_at AS createdAt, updated_at AS updatedAt
+`;
+const memberSelect = `
+  SELECT ${memberColumns}
   FROM installation_members
 `;
 const apiKeySelect = `
@@ -164,7 +167,40 @@ export function createD1IdentityRepository(
       key.rotatedFromId,
     );
 
+  /**
+   * Run one single-statement member update with `RETURNING`, so D1 applies
+   * the guard and the write atomically. A missing row is either an unknown
+   * member or a refused guard; the caller names the refusal.
+   */
+  const updateMember = async (
+    installationId: string,
+    memberId: string,
+    statement: D1PreparedStatement,
+    refusal: IdentityConflict | null,
+  ): Promise<InstallationMember> => {
+    const row = await statement.first<z.input<typeof memberRowSchema>>();
+    if (row !== null) return memberRowSchema.parse(row);
+    if (refusal === null || await findMember(installationId, memberId) === null) {
+      throw new IdentityNotFound({message: "The member does not exist."});
+    }
+    throw refusal;
+  };
+
   return {
+    activateMember: (installationId, memberId, updatedAt) =>
+      // Sessions and API keys revoked by the earlier deactivation stay
+      // revoked: the member signs in again and issues fresh keys.
+      updateMember(
+        installationId,
+        memberId,
+        database.prepare(`
+          UPDATE installation_members SET status = ?, updated_at = ?
+          WHERE installation_id = ? AND id = ?
+          RETURNING ${memberColumns}
+        `).bind(memberStatuses.active, updatedAt, installationId, memberId),
+        null,
+      ),
+
     admitMember: async (command: AdmitMemberRecord) => {
       try {
         await database.prepare(`
@@ -519,6 +555,51 @@ export function createD1IdentityRepository(
       }
       return withoutSecretDigest(replacement);
     },
+
+    updateMemberDisplayName: (installationId, memberId, displayName, updatedAt) =>
+      updateMember(
+        installationId,
+        memberId,
+        database.prepare(`
+          UPDATE installation_members SET display_name = ?, updated_at = ?
+          WHERE installation_id = ? AND id = ?
+          RETURNING ${memberColumns}
+        `).bind(displayName, updatedAt, installationId, memberId),
+        null,
+      ),
+
+    updateMemberRole: (installationId, memberId, role, updatedAt) =>
+      // Demoting an active administrator succeeds only while another active
+      // administrator remains; the count runs inside the same statement.
+      updateMember(
+        installationId,
+        memberId,
+        database.prepare(`
+          UPDATE installation_members SET role = ?, updated_at = ?
+          WHERE installation_id = ? AND id = ? AND (
+            ? <> ? OR status <> ? OR role <> ? OR (
+              SELECT COUNT(*) FROM installation_members
+              WHERE installation_id = ? AND role = ? AND status = ?
+            ) > 1
+          )
+          RETURNING ${memberColumns}
+        `).bind(
+          role,
+          updatedAt,
+          installationId,
+          memberId,
+          role,
+          membershipRoles.member,
+          memberStatuses.active,
+          membershipRoles.administrator,
+          installationId,
+          membershipRoles.administrator,
+          memberStatuses.active,
+        ),
+        new IdentityConflict({
+          message: "The installation must retain one active administrator.",
+        }),
+      ),
   };
 }
 
