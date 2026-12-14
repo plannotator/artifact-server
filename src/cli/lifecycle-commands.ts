@@ -272,6 +272,7 @@ function configureMigrations(program: Command): void {
       );
       const database = await PostgresDatabase.inspect({
         applicationName: `artifact-server-migration-status:${configuration.installationId}`,
+        authentication: configuration.databaseAuthentication,
         maxConnections: 1,
         url: configuration.databaseUrl,
       });
@@ -290,6 +291,7 @@ function configureMigrations(program: Command): void {
       );
       const database = await PostgresDatabase.open({
         applicationName: `artifact-server-migration-apply:${configuration.installationId}`,
+        authentication: configuration.databaseAuthentication,
         maxConnections: 1,
         url: configuration.databaseUrl,
       }, "apply");
@@ -382,6 +384,7 @@ function configureExternalStorageStart(
         browserAccess,
         completedRequestLogSampleRate: parsed.completedRequestLogSampleRate,
         contentDomain: parsed.contentDomain,
+        databaseAuthentication: parsed.databaseAuthentication,
         databaseUrl: parsed.databaseUrl,
         gitHistory: parsed.gitHistory,
         hostname: parsed.hostname,
@@ -557,6 +560,7 @@ function externalMaintenanceConfig(
     browserAccess: privateTeamBrowserAccess(browserLoginKinds.oidc),
     completedRequestLogSampleRate: 0,
     contentDomain: configuration.contentDomain,
+    databaseAuthentication: configuration.databaseAuthentication,
     databaseUrl: configuration.databaseUrl,
     gitHistory: configuration.gitHistory,
     installationId: configuration.installationId,

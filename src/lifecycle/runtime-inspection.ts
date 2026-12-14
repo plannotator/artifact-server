@@ -98,6 +98,7 @@ async function openDatabase(
 ): Promise<PostgresDatabase | null> {
   return PostgresDatabase.inspect({
     applicationName: `artifact-server-config-check:${configuration.installationId}`,
+    authentication: configuration.databaseAuthentication,
     maxConnections: 1,
     url: configuration.databaseUrl,
   }).catch(() => null);

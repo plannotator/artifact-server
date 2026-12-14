@@ -194,6 +194,10 @@ CronJob receives its settings and secret; serving pods never do.
   value: {{ .Values.configuration.contentDomain | quote }}
 - name: ARTIFACT_SERVER_DATABASE_URL_FILE
   value: /run/secrets/artifact-server/database-url
+{{- if eq .Values.configuration.postgresAuth "rds-iam" }}
+- name: ARTIFACT_SERVER_DATABASE_AUTH
+  value: "rds-iam"
+{{- end }}
 - name: ARTIFACT_SERVER_INSTALLATION_ID
   value: {{ .Values.configuration.installationId | quote }}
 - name: ARTIFACT_SERVER_ORIGIN

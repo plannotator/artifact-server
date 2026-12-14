@@ -33,6 +33,29 @@ Compact Compose uses one SQLite database and one file volume. Run only one appli
 
 External-storage deployments use PostgreSQL and object storage. These deployments support replaceable application processes and horizontal scaling.
 
+### Authenticate to Amazon RDS with IAM
+
+By default the application reads a database password from `ARTIFACT_SERVER_DATABASE_URL` or `ARTIFACT_SERVER_DATABASE_URL_FILE`. On Amazon RDS for PostgreSQL or Aurora PostgreSQL it can instead sign an IAM authentication token for each new connection, so no long-lived database password exists.
+
+| Variable | Value |
+| --- | --- |
+| `ARTIFACT_SERVER_DATABASE_AUTH` | `rds-iam`. The default is `password`. |
+| `ARTIFACT_SERVER_DATABASE_URL` or `_FILE` | A URL with no password that names the database user, the RDS endpoint, and the database, for example `postgresql://artifactserver@mydb.abc123.us-east-1.rds.amazonaws.com:5432/artifactserver?sslmode=verify-full`. |
+
+An Amazon RDS endpoint (an instance, an Aurora cluster or reader, or an RDS Proxy) puts its region before `rds.amazonaws.com`, so the server reads the region from the URL. A custom DNS name, such as a CNAME, cannot be parsed, so the process must have `AWS_REGION` (or, failing that, `AWS_DEFAULT_REGION`) set to the region of the RDS instance. For an RDS endpoint the host decides and these variables are ignored.
+
+The server fails at configuration time, before it opens a connection, when the region cannot be determined, or when the URL has a password, has no user, does not set `sslmode` to `require`, `verify-ca`, or `verify-full`, or sets a `host`, `port`, `user`, or `password` query parameter. IAM tokens are never sent without TLS, and a query parameter cannot make the server sign a token for a different host or user than it connects to. Use `verify-full` and trust the RDS certificate authority: the release image ships the Amazon RDS global CA bundle at `/usr/local/share/ca-certificates/aws-rds-global-bundle.pem` for `NODE_EXTRA_CA_CERTS`.
+
+Prepare the database and the identity before you switch:
+
+1. Turn on IAM database authentication for the RDS instance.
+2. Create the database user and grant it the `rds_iam` role: `CREATE USER artifactserver WITH LOGIN; GRANT rds_iam TO artifactserver;`. A user with `rds_iam` can no longer sign in with a password. Grant the user the same privileges on the database that the password user had.
+3. Give the process an AWS identity (EKS Pod Identity, IRSA, an ECS task role, or an instance profile) whose policy allows `rds-db:connect` on `arn:aws:rds-db:<region>:<account>:dbuser:<db-resource-id>/<database-user>`. The server finds credentials through the AWS default provider chain, as it does for S3.
+
+An RDS IAM token is valid for 15 minutes and is checked only when a connection opens. The server signs a token before it opens its first connection, so a process with no usable AWS credentials fails at startup. It then signs a new token every five minutes. If a refresh fails, the server keeps the previous token, which keeps working until it expires, and logs a warning that never contains the token. Existing connections are not affected by token expiry. Signing is local and calls no network service.
+
+`migrate`, `integrity check`, `config check`, and the serving processes all use the same settings. In the Helm chart, set `configuration.postgresAuth: rds-iam`; see the chart README.
+
 ## Configure authentication
 
 Local-owner access works only on an exact loopback origin. Do not use it for remote access.

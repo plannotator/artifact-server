@@ -15,7 +15,10 @@ import type {
   "../storage/object-storage-provider.js";
 import {objectStorageProviderKinds} from
   "../storage/object-storage-provider.js";
-import {PostgresDatabase} from "../storage/postgres-database.js";
+import {
+  PostgresDatabase,
+  type PostgresAuthentication,
+} from "../storage/postgres-database.js";
 
 const artifactRowSchema = Schema.Struct({
   currentVersionId: Schema.NullOr(Schema.String),
@@ -138,6 +141,8 @@ export const checkCompactIntegrity = Effect.fn("checkCompactIntegrity")(
 
 /** Provider values required by an external-storage integrity scan. */
 export interface ExternalIntegrityConfiguration {
+  /** Defaults to password authentication through the database URL. */
+  readonly databaseAuthentication?: PostgresAuthentication;
   readonly databaseUrl: Redacted.Redacted;
   readonly installationId: string;
   readonly objectStorage: ObjectStorageProviderFactory;
@@ -151,6 +156,7 @@ export async function checkExternalStorageIntegrity(
   try {
     database = await PostgresDatabase.inspect({
       applicationName: `artifact-server-integrity:${configuration.installationId}`,
+      authentication: configuration.databaseAuthentication,
       maxConnections: 1,
       url: configuration.databaseUrl,
     });

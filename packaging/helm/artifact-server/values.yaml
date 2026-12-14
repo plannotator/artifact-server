@@ -16,6 +16,11 @@ configuration:
   bootstrapAdministratorEmail: ""
   applicationOrigin: ""
   contentDomain: ""
+  # How the application authenticates to Postgres. "password" reads the password
+  # from the database URL in the Secret. "rds-iam" signs an Amazon RDS IAM
+  # authentication token for each new connection, so the URL in the Secret has no
+  # password; see README.md "RDS IAM database authentication".
+  postgresAuth: password
   postgresConnectionBudget: 22
   postgresPoolSize: 10
   requestLogSampleRate: 0.01

@@ -264,6 +264,7 @@ async function openPurgeResources(options: PurgeOptions): Promise<PurgeResources
   );
   const database = await PostgresDatabase.open({
     applicationName: `artifact-server-git-history-purge:${configuration.installationId}`,
+    authentication: configuration.databaseAuthentication,
     maxConnections: 2,
     url: configuration.databaseUrl,
   }, "validate");

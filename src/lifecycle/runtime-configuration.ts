@@ -31,6 +31,7 @@ import {createAzureBlobObjectStorageProviderFactory} from
   "../storage/azure-blob-object-storage.js";
 import {createGcsObjectStorageProviderFactory} from
   "../storage/gcs-object-storage.js";
+import {regionFromRdsHostname} from "../storage/postgres-iam-auth.js";
 import {
   createS3ObjectStorageProviderFactory,
   type S3ObjectStorageProviderConfig,
@@ -70,6 +71,10 @@ const postgresUrlSchema = Schema.String.check(
   Schema.isPattern(/^postgres(?:ql)?:\/\/[^\s]+$/u),
 );
 const linkedFilesModeSchema = Schema.Literals(["off", "on"]);
+const databaseAuthenticationModeSchema = Schema.Literals(["password", "rds-iam"]);
+const awsRegionSchema = Schema.String.check(
+  Schema.isPattern(/^[a-z]{2}(?:-[a-z]+){1,2}-[0-9]{1,2}$/u),
+);
 const urlStringSchema = Schema.String.check(
   Schema.isPattern(/^https?:\/\/[^\s]+$/u),
 );
@@ -85,6 +90,11 @@ export type CredentialSource =
   | "generated_file"
   | "provider_chain";
 type ConfiguredCredentialSource = "environment" | "file";
+
+/** How the application authenticates to Postgres. */
+export type DatabaseAuthentication =
+  | {readonly kind: "password"}
+  | {readonly kind: "rds-iam"; readonly region: string};
 
 /** Parsed compact configuration used by serving and lifecycle commands. */
 export interface CompactRuntimeConfiguration {
@@ -118,6 +128,7 @@ export interface ExternalStorageRuntimeConfiguration {
     "apiToken" | "database" | "objectStorageAccessKey" | "objectStorageSecret",
     CredentialSource
   >>;
+  readonly databaseAuthentication: DatabaseAuthentication;
   readonly databaseUrl: Redacted.Redacted;
   readonly deploymentMode: "external-storage";
   readonly hostname: string;
@@ -134,7 +145,8 @@ export interface ExternalStorageRuntimeConfiguration {
 
 /** Minimum external-storage configuration required by migration commands. */
 export interface ExternalMigrationConfiguration {
-  readonly databaseCredentialSource: ConfiguredCredentialSource;
+  readonly databaseAuthentication: DatabaseAuthentication;
+  readonly databaseCredentialSource: CredentialSource;
   readonly databaseUrl: Redacted.Redacted;
   readonly installationId: string;
 }
@@ -200,8 +212,16 @@ export const parseExternalMigrationConfiguration = Effect.fn(
     postgresUrlSchema,
   );
   yield* assertPostgresUrl(Redacted.value(databaseUrl.value));
+  const databaseAuthentication = yield* parseDatabaseAuthentication(
+    environment,
+    Redacted.value(databaseUrl.value),
+  );
   return {
-    databaseCredentialSource: databaseUrl.source,
+    databaseAuthentication,
+    databaseCredentialSource: databaseCredentialSource(
+      databaseAuthentication,
+      databaseUrl.source,
+    ),
     databaseUrl: databaseUrl.value,
     installationId: yield* parseRequiredEnvironment(
       "ARTIFACT_SERVER_INSTALLATION_ID",
@@ -311,6 +331,10 @@ export const parseExternalStorageRuntimeConfiguration = Effect.fn(
     postgresUrlSchema,
   );
   yield* assertPostgresUrl(Redacted.value(databaseUrl.value));
+  const databaseAuthentication = yield* parseDatabaseAuthentication(
+    environment,
+    Redacted.value(databaseUrl.value),
+  );
   return {
     apiToken: apiToken.value,
     applicationOrigin,
@@ -323,10 +347,14 @@ export const parseExternalStorageRuntimeConfiguration = Effect.fn(
     contentDomain,
     credentialSources: {
       apiToken: apiToken.source,
-      database: databaseUrl.source,
+      database: databaseCredentialSource(
+        databaseAuthentication,
+        databaseUrl.source,
+      ),
       objectStorageAccessKey: configuredObjectStorage.accessKeySource,
       objectStorageSecret: configuredObjectStorage.secretSource,
     },
+    databaseAuthentication,
     databaseUrl: databaseUrl.value,
     deploymentMode: "external-storage",
     gitHistory: yield* loadNodeGitHistoryConfiguration(environment),
@@ -863,6 +891,95 @@ function assertPostgresUrl(
       "ARTIFACT_SERVER_DATABASE_URL",
       "The database URL must use postgres:// or postgresql://.",
     );
+}
+
+/** Postgres URL parameters that would override the host, port, or user an IAM token is signed for. */
+const rdsIamForbiddenUrlParameters = [
+  "host",
+  "password",
+  "port",
+  "user",
+] as const;
+
+/**
+ * Parse `ARTIFACT_SERVER_DATABASE_AUTH` and, for `rds-iam`, check that the URL
+ * can carry an IAM token: it names the user and keeps TLS on, and has no
+ * password or override that would sign a token for a different target. The
+ * token's region is the RDS host's, or the caller's `AWS_REGION`.
+ */
+function parseDatabaseAuthentication(
+  environment: NodeJS.ProcessEnv,
+  databaseUrl: string,
+): Effect.Effect<DatabaseAuthentication, RuntimeConfigurationError> {
+  return Effect.gen(function*() {
+    const mode = yield* parseRequiredEnvironment(
+      "ARTIFACT_SERVER_DATABASE_AUTH",
+      environment["ARTIFACT_SERVER_DATABASE_AUTH"] ?? "password",
+      databaseAuthenticationModeSchema,
+    );
+    if (mode === "password") return {kind: "password"} as const;
+    const url = new URL(databaseUrl);
+    const field = "ARTIFACT_SERVER_DATABASE_URL";
+    if (url.password !== "") {
+      return yield* invalidValue(
+        field,
+        "The database URL must not contain a password with ARTIFACT_SERVER_DATABASE_AUTH=rds-iam; the password is an IAM token.",
+      );
+    }
+    if (url.hostname === "" || url.username === "") {
+      return yield* invalidValue(
+        field,
+        "The database URL must name the host and the database user with ARTIFACT_SERVER_DATABASE_AUTH=rds-iam.",
+      );
+    }
+    const overriding = rdsIamForbiddenUrlParameters.filter(
+      (parameter) => url.searchParams.has(parameter),
+    );
+    if (overriding.length > 0) {
+      return yield* invalidValue(
+        field,
+        `The database URL must not set ${overriding.join(", ")} as a query parameter with ARTIFACT_SERVER_DATABASE_AUTH=rds-iam.`,
+      );
+    }
+    const sslMode = url.searchParams.get("sslmode");
+    if (
+      sslMode !== "require" && sslMode !== "verify-ca" &&
+      sslMode !== "verify-full"
+    ) {
+      return yield* invalidValue(
+        field,
+        "The database URL must set sslmode=verify-full (or require or verify-ca) with ARTIFACT_SERVER_DATABASE_AUTH=rds-iam; IAM tokens are never sent without TLS.",
+      );
+    }
+    // An Amazon RDS endpoint names its region, which is exact. A custom DNS name
+    // cannot be parsed, so the caller's AWS region setting names it instead.
+    const region = regionFromRdsHostname(url.hostname) ??
+      (yield* ambientAwsRegion(environment));
+    return {kind: "rds-iam", region} as const;
+  });
+}
+
+/** `AWS_REGION`, else `AWS_DEFAULT_REGION`: the caller's AWS region setting. */
+function ambientAwsRegion(
+  environment: NodeJS.ProcessEnv,
+): Effect.Effect<string, RuntimeConfigurationError> {
+  const field = environment["AWS_REGION"] ? "AWS_REGION" : "AWS_DEFAULT_REGION";
+  const value = environment[field];
+  if (value === undefined || value === "") {
+    return new RuntimeConfigurationError({
+      field: "AWS_REGION",
+      message: "The database host does not name an AWS region, so AWS_REGION (or AWS_DEFAULT_REGION) must be set to the region of the RDS instance.",
+      reason: "missing_value",
+    });
+  }
+  return parseRequiredEnvironment(field, value, awsRegionSchema);
+}
+
+function databaseCredentialSource(
+  authentication: DatabaseAuthentication,
+  urlSource: ConfiguredCredentialSource,
+): CredentialSource {
+  return authentication.kind === "rds-iam" ? "provider_chain" : urlSource;
 }
 
 function assertHttpServiceUrl(
