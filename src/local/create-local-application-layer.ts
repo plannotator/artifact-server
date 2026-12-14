@@ -3,6 +3,7 @@ import {createHash, randomUUID, timingSafeEqual} from "node:crypto";
 import { DateTime, Effect, Layer, Redacted } from "effect";
 
 import {
+  type ArtifactViewerDirectory,
   ArtifactVisibilityService,
   type ArtifactVisibilityDependencies,
 } from "../application/artifact-visibility.js";
@@ -275,21 +276,22 @@ export function createApplicationLayer(
   };
   // The only place raw artifact reads are handed to the application layer:
   // every service reads artifacts through the visibility gate built on these.
+  const memberDirectory: ArtifactViewerDirectory = {
+    findMembership: (principalId) => Effect.tryPromise({
+      try: async () => {
+        const member = await adapters.identityRepository.findMember(
+          adapters.installationId,
+          principalId,
+        );
+        return member === null
+          ? null
+          : {role: member.role, status: member.status};
+      },
+      catch: (cause) => repositoryFailure("findArtifactViewer", cause),
+    }),
+  };
   const visibilityDependencies: ArtifactVisibilityDependencies = {
-    directory: {
-      findMembership: (principalId) => Effect.tryPromise({
-        try: async () => {
-          const member = await adapters.identityRepository.findMember(
-            adapters.installationId,
-            principalId,
-          );
-          return member === null
-            ? null
-            : {role: member.role, status: member.status};
-        },
-        catch: (cause) => repositoryFailure("findArtifactViewer", cause),
-      }),
-    },
+    directory: memberDirectory,
     repository: {
       findArtifact: (projectId, artifactId) =>
         Effect.tryPromise({
@@ -532,6 +534,7 @@ export function createApplicationLayer(
   };
   const managementDependencies: ArtifactManagementDependencies = {
     clock,
+    members: memberDirectory,
     repository: {
       changeAccessSetting: (command) =>
         Effect.tryPromise({
@@ -566,6 +569,11 @@ export function createApplicationLayer(
         Effect.tryPromise({
           try: () => adapters.repository.restoreVersion(command),
           catch: classifyRestoreFailure,
+        }),
+      transferOwnership: (command) =>
+        Effect.tryPromise({
+          try: () => adapters.repository.transferOwnership(command),
+          catch: classifyChangeAccessFailure,
         }),
     },
   };

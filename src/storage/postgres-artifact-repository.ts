@@ -74,6 +74,7 @@ import type {
   CancelAgentDispatch,
   ChangeArtifactAccessSetting,
   ChangeArtifactTags,
+  TransferArtifactOwnership,
   ClearCommentThreads,
   CommentRepository,
   CommitArtifactVersion,
@@ -1485,6 +1486,45 @@ export class PostgresArtifactRepository implements
             command.createdAt,
           ).pipe(Effect.provideService(SqlClient, sql))),
         );
+      },
+    );
+  }
+
+  async transferOwnership(
+    command: TransferArtifactOwnership,
+  ): Promise<ArtifactState> {
+    return this.#managementTransaction(
+      command,
+      "change_access",
+      null,
+      null,
+      (sql, artifact) => {
+        const installationId = this.#installationId;
+        const update = sql`UPDATE artifacts
+          SET owner_principal_id = ${command.ownerPrincipalId}
+          WHERE installation_id = ${installationId}
+            AND project_id = ${command.projectId}
+            AND id = ${command.artifactId}
+            AND current_version_id = ${command.expectedCurrentVersionId}
+            AND deleted_at IS NULL
+          RETURNING id`;
+        if (artifact.accessSetting !== accessSettings.restricted) return update;
+        // The previous owner's open content stops serving at once.
+        return update.pipe(Effect.tap(() => Effect.forEach(
+          ["content_sessions", "content_bootstraps"] as const,
+          (table) => sql.unsafe(
+            `DELETE FROM ${table}
+             WHERE installation_id = $1 AND project_id = $2 AND artifact_id = $3
+               AND principal_id <> $4`,
+            [
+              installationId,
+              command.projectId,
+              command.artifactId,
+              command.ownerPrincipalId,
+            ],
+          ),
+          {discard: true},
+        )));
       },
     );
   }
@@ -3387,11 +3427,15 @@ export class PostgresArtifactRepository implements
   }
 
   #managementTransaction(
-    command: ChangeArtifactAccessSetting,
+    command: ChangeArtifactAccessSetting | TransferArtifactOwnership,
     operation: "change_access",
-    accessSetting: ArtifactRecord["accessSetting"],
+    /** The setting after the change, or null to keep the artifact's own. */
+    nextAccessSetting: ArtifactRecord["accessSetting"] | null,
     tagsJson: string | null,
-    mutate: (sql: SqlClient) => Effect.Effect<readonly object[], unknown>,
+    mutate: (
+      sql: SqlClient,
+      artifact: ArtifactRecord,
+    ) => Effect.Effect<readonly object[], unknown>,
   ): Promise<ArtifactState> {
     const installationId = this.#installationId;
     return this.#database.run(Effect.gen({self: this}, function*() {
@@ -3416,7 +3460,8 @@ export class PostgresArtifactRepository implements
           true,
         );
         yield* assertExpectedVersion(artifact, command.expectedCurrentVersionId);
-        const updated = yield* mutate(sql);
+        const accessSetting = nextAccessSetting ?? artifact.accessSetting;
+        const updated = yield* mutate(sql, artifact);
         if (updated.length !== 1) return yield* changedDuringManagement();
         yield* this.#insertAction(
           command,

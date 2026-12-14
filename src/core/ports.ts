@@ -159,6 +159,24 @@ export interface ChangeArtifactAccessSetting {
   readonly projectId: string;
 }
 
+/**
+ * Values used to atomically hand one artifact to a new owner. The change is
+ * recorded as a `change_access` action, because the owner decides who can see
+ * a restricted artifact.
+ */
+export interface TransferArtifactOwnership {
+  readonly artifactId: string;
+  readonly authorizedByPrincipalId: string | null;
+  readonly createdAt: string;
+  readonly expectedCurrentVersionId: string;
+  readonly idempotencyKey: string;
+  readonly inputDigest: string;
+  /** The new owner, an active member of the installation. */
+  readonly ownerPrincipalId: string;
+  readonly principalId: string;
+  readonly projectId: string;
+}
+
 /** Values used to atomically replace one artifact's complete tag set. */
 export interface ChangeArtifactTags {
   readonly artifactId: string;
@@ -676,6 +694,7 @@ export interface ArtifactRepository {
     artifactId: string,
   ): Promise<readonly VersionRecord[]>;
   restoreVersion(command: RestoreArtifactVersion): Promise<ArtifactState>;
+  transferOwnership(command: TransferArtifactOwnership): Promise<ArtifactState>;
 }
 
 /** Persistent capabilities required by private browser content sessions. */

@@ -86,6 +86,7 @@ import type {
   CancelAgentDispatch,
   ChangeArtifactAccessSetting,
   ChangeArtifactTags,
+  TransferArtifactOwnership,
   ClearCommentThreads,
   CommentRepository,
   CommitArtifactVersion,
@@ -2798,6 +2799,52 @@ export function createD1ArtifactRepository(
           command.expectedCurrentVersionId,
           false,
           command.accessSetting,
+        ));
+    },
+    transferOwnership: async (command: TransferArtifactOwnership) => {
+      const replay = await managementReplay(command, artifactActionKinds.changeAccess);
+      if (replay !== null) return replay;
+      const artifact = await readArtifact(command.projectId, command.artifactId);
+      assertCurrent(artifact, command.expectedCurrentVersionId);
+      const stored = storedAccessSetting(artifact.accessSetting);
+      // The previous owner's open content stops serving in the same batch.
+      const revocations = stored.restricted
+        ? ["content_sessions", "content_bootstraps"].map((table) => database.prepare(`
+          DELETE FROM ${table}
+          WHERE project_id = ? AND artifact_id = ? AND principal_id <> ?
+        `).bind(command.projectId, command.artifactId, command.ownerPrincipalId))
+        : [];
+      return applyManagementMutation(command, artifactActionKinds.changeAccess, [
+        database.prepare(`
+          UPDATE artifacts SET owner_principal_id = ?
+          WHERE project_id = ? AND id = ? AND current_version_id = ? AND deleted_at IS NULL
+        `).bind(
+          command.ownerPrincipalId,
+          command.projectId,
+          command.artifactId,
+          command.expectedCurrentVersionId,
+        ),
+        ...revocations,
+        actionStatement(command, command.expectedCurrentVersionId, artifactActionKinds.changeAccess),
+        idempotencyStatement(
+          command,
+          command.expectedCurrentVersionId,
+          artifactActionKinds.changeAccess,
+          artifact.accessSetting,
+        ),
+        ...managementGuardStatements(
+          command,
+          artifactActionKinds.changeAccess,
+          command.expectedCurrentVersionId,
+          "a.deleted_at IS NULL AND a.owner_principal_id = ?",
+          [command.ownerPrincipalId],
+        ),
+      ], () => artifactState(
+          command.projectId,
+          command.artifactId,
+          command.expectedCurrentVersionId,
+          false,
+          artifact.accessSetting,
         ));
     },
     changeTags: async (command: ChangeArtifactTags) => {

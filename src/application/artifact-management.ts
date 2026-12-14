@@ -17,6 +17,7 @@ import {
   ProjectManagementService,
 } from "./project-management.js";
 import {
+  type ArtifactViewerDirectory,
   ArtifactVisibilityService,
   type VisibleArtifact,
 } from "./artifact-visibility.js";
@@ -26,13 +27,18 @@ import {
   type ArtifactRepositoryFailure,
   AuthorizationDenied,
   type IdempotencyConflict,
+  IdentityNotFound,
   type InvalidArtifactTags,
   type InvalidIdempotencyKey,
   InvalidPagination,
   VersionNotFound,
 } from "../core/errors.js";
 import {mayChangeRestriction} from "../core/artifact-visibility.js";
-import type { Principal } from "../core/identity.js";
+import {
+  isHumanAdministrator,
+  type Principal,
+} from "../core/identity.js";
+import {memberStatuses} from "../core/installation-identity.js";
 import {
   accessSettings,
   type AccessSetting,
@@ -52,6 +58,7 @@ import type {
   ListArtifactActions,
   ListArtifacts,
   RestoreArtifactVersion,
+  TransferArtifactOwnership,
 } from "../core/ports.js";
 
 const maximumPageSize = 100;
@@ -91,6 +98,14 @@ export interface ChangeArtifactAccessCommand extends ReadArtifactCommand {
   readonly accessSetting: AccessSetting;
   readonly expectedCurrentVersionId: string;
   readonly idempotencyKey: string;
+}
+
+/** Input for handing one artifact to another active member. */
+export interface TransferArtifactOwnershipCommand extends ReadArtifactCommand {
+  readonly expectedCurrentVersionId: string;
+  readonly idempotencyKey: string;
+  /** The member who becomes the owner. */
+  readonly ownerPrincipalId: string;
 }
 
 /** Input for replacing one artifact's complete tag set. */
@@ -174,11 +189,22 @@ export interface ArtifactManagementRepository {
     | VersionNotFound
     | ArtifactRepositoryFailure
   >;
+  readonly transferOwnership: (
+    command: TransferArtifactOwnership,
+  ) => Effect.Effect<
+    ArtifactState,
+    | ArtifactMutationConflict
+    | ArtifactNotFound
+    | IdempotencyConflict
+    | ArtifactRepositoryFailure
+  >;
 }
 
 /** Dependencies used to construct artifact management operations. */
 export interface ArtifactManagementDependencies {
   readonly clock: ApplicationClock;
+  /** Who may receive an artifact: only an active member can own one. */
+  readonly members: ArtifactViewerDirectory;
   readonly repository: ArtifactManagementRepository;
 }
 
@@ -192,6 +218,7 @@ export type ArtifactManagementFailure =
   | InvalidArtifactTags
   | InvalidPagination
   | AuthorizationDenied
+  | IdentityNotFound
   | ArtifactRepositoryFailure
   | ProjectManagementFailure;
 
@@ -225,6 +252,9 @@ interface ArtifactManagementOperations {
   ) => Effect.Effect<ArtifactPage, ArtifactManagementFailure>;
   readonly restoreVersion: (
     command: RestoreArtifactVersionCommand,
+  ) => Effect.Effect<ArtifactState, ArtifactManagementFailure>;
+  readonly transferOwnership: (
+    command: TransferArtifactOwnershipCommand,
   ) => Effect.Effect<ArtifactState, ArtifactManagementFailure>;
 }
 
@@ -564,6 +594,55 @@ function makeArtifactManagementService(
     },
   );
 
+  const transferOwnership = Effect.fn(
+    "ArtifactManagementService.transferOwnership",
+  )(function*(command: TransferArtifactOwnershipCommand) {
+    const project = yield* resolveProjectForRead(
+      command.principal,
+      command.projectId,
+    );
+    const artifact = yield* visibility.requireArtifact(
+      command.principal,
+      project.id,
+      command.artifactId,
+    );
+    // Ownership decides who sees a restricted artifact, so only an
+    // administrator moves it, for example when the owner leaves.
+    if (!isHumanAdministrator(command.principal)) {
+      return yield* new AuthorizationDenied({
+        message: "Only an administrator can change who owns an artifact.",
+      });
+    }
+    const membership = yield* dependencies.members.findMembership(
+      command.ownerPrincipalId,
+    );
+    if (membership === null || membership.status !== memberStatuses.active) {
+      return yield* new IdentityNotFound({
+        message: "The new owner must be an active member of this installation.",
+      });
+    }
+    const idempotencyKey = yield* parseIdempotencyKey(command.idempotencyKey);
+    const createdAt = DateTime.formatIso(yield* dependencies.clock.now);
+    return yield* dependencies.repository.transferOwnership({
+      artifactId: artifact.id,
+      authorizedByPrincipalId: command.principal.authorizedByPrincipalId,
+      createdAt,
+      expectedCurrentVersionId: command.expectedCurrentVersionId,
+      idempotencyKey,
+      inputDigest: managementInputDigest({
+        artifactId: artifact.id,
+        expectedCurrentVersionId: command.expectedCurrentVersionId,
+        operation: "transfer_ownership",
+        principalId: command.principal.id,
+        projectId: project.id,
+        value: command.ownerPrincipalId,
+      }),
+      ownerPrincipalId: command.ownerPrincipalId,
+      principalId: command.principal.id,
+      projectId: project.id,
+    });
+  });
+
   return ArtifactManagementService.of({
     changeAccess,
     changeTags,
@@ -575,6 +654,7 @@ function makeArtifactManagementService(
     listArtifacts,
     listVersions,
     restoreVersion,
+    transferOwnership,
   });
 }
 
@@ -585,7 +665,8 @@ interface ManagementInputDigest {
     | "change_access"
     | "change_tags"
     | "delete"
-    | "restore";
+    | "restore"
+    | "transfer_ownership";
   readonly principalId: string;
   readonly projectId: string;
   readonly value: string;

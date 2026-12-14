@@ -251,6 +251,10 @@ const changeAccessSchema = z.object({
   accessSetting: accessSettingSchema,
   expectedCurrentVersionId: z.string().min(1).max(200),
 });
+const transferOwnershipSchema = z.object({
+  expectedCurrentVersionId: z.string().min(1).max(200),
+  ownerPrincipalId: z.string().trim().min(1).max(200),
+});
 const changeTagsSchema = z.object({
   expectedCurrentVersionId: z.string().min(1).max(200),
   tags: artifactTagsSchema,
@@ -2206,6 +2210,35 @@ export function createHttpApp(
           ? "New public requests are blocked. Copies already downloaded or cached outside Artifact Server cannot be recalled."
           : null,
       });
+    },
+  );
+
+  app.put(
+    "/api/v1/artifacts/:artifactId/owner",
+    boundedJsonBody,
+    async (context) => {
+      const body = transferOwnershipSchema.parse(await context.req.json());
+      const state = await runHttpApplicationEffect(
+        context,
+        dependencies,
+        ArtifactManagementService.use((management) =>
+          management.transferOwnership({
+            artifactId: context.req.param("artifactId"),
+            expectedCurrentVersionId: body.expectedCurrentVersionId,
+            idempotencyKey: requiredIdempotencyKey(
+              context.req.header("idempotency-key"),
+            ),
+            ownerPrincipalId: body.ownerPrincipalId,
+            principal: context.get("principal"),
+            projectId: requestedProjectId(context),
+          })
+        ),
+      );
+      return context.json(artifactStateResponse(
+        responseApplicationUrl(context, dependencies),
+        dependencies.contentDomain,
+        state,
+      ));
     },
   );
 

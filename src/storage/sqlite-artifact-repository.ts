@@ -83,6 +83,7 @@ import type {
   CancelAgentDispatch,
   ChangeArtifactAccessSetting,
   ChangeArtifactTags,
+  TransferArtifactOwnership,
   ClearCommentThreads,
   CommentRepository,
   CreateAgentDispatch,
@@ -1662,6 +1663,73 @@ export class SqliteArtifactRepository implements
           command.artifactId,
           command.expectedCurrentVersionId,
           command.accessSetting,
+          false,
+        );
+      }),
+    );
+  }
+
+  transferOwnership(command: TransferArtifactOwnership): Promise<ArtifactState> {
+    return Promise.resolve().then(() =>
+      this.#transaction(() => {
+        const replayed = this.#findIdempotentManagementResult(
+          command.projectId,
+          "change_access",
+          command.idempotencyKey,
+          command.inputDigest,
+        );
+        if (replayed !== null) return replayed;
+        const artifact = this.#readArtifact(command.projectId, command.artifactId);
+        this.#assertExpectedCurrentVersion(
+          artifact,
+          command.expectedCurrentVersionId,
+        );
+        const update = this.#database
+          .prepare(
+            `UPDATE artifacts SET owner_principal_id = ?
+             WHERE project_id = ? AND id = ? AND current_version_id = ? AND deleted_at IS NULL`,
+          )
+          .run(
+            command.ownerPrincipalId,
+            command.projectId,
+            command.artifactId,
+            command.expectedCurrentVersionId,
+          );
+        if (update.changes !== 1) {
+          throw changedDuringManagement();
+        }
+        if (artifact.accessSetting === accessSettings.restricted) {
+          // The previous owner's open content stops serving at once.
+          this.#revokeContentAccessExceptOwner({
+            ...artifact,
+            ownerPrincipalId: command.ownerPrincipalId,
+          });
+        }
+        this.#insertAction(
+          command.projectId,
+          command.artifactId,
+          command.expectedCurrentVersionId,
+          command.idempotencyKey,
+          command.createdAt,
+          "change_access",
+          command.principalId,
+          command.authorizedByPrincipalId,
+        );
+        this.#insertIdempotency(
+          command.projectId,
+          command.idempotencyKey,
+          command.inputDigest,
+          command.artifactId,
+          command.expectedCurrentVersionId,
+          command.createdAt,
+          "change_access",
+          artifact.accessSetting,
+        );
+        return this.#readArtifactState(
+          command.projectId,
+          command.artifactId,
+          command.expectedCurrentVersionId,
+          artifact.accessSetting,
           false,
         );
       }),
