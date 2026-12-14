@@ -37,7 +37,10 @@ export function ReviewReply({
   const updated = new Date(reply.updatedAt);
   const finishEdit = () => {
     setEditing(false);
-    window.requestAnimationFrame(() => trigger.current?.focus());
+    window.requestAnimationFrame(() => {
+      // A save can finish while the reviewer is already typing in another reply.
+      if (document.activeElement === document.body) trigger.current?.focus({preventScroll: true});
+    });
   };
   const remove = async (): Promise<void> => {
     if (deleting || !canDelete) return;

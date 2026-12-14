@@ -178,6 +178,8 @@ test("CMT-019-B CMT-019-F: keyboard edits stay on the chosen reply and a short w
       await expect(field).toHaveValue(previous);
       await field.fill(next);
       await field.press("Control+Enter");
+      // A pending textarea can already contain the new text. Wait for its saved row.
+      await expect(field).toHaveCount(0);
       await expect(thread.getByText(next, {exact: true})).toBeVisible();
     };
     await editReply("First count", "12 oystercatchers");
@@ -290,6 +292,53 @@ test("DRF-001-F CMT-016-B: repeated comment refresh failures show stale data and
     expect(attempts).toBe(3);
   } finally {
     retry.resolve();
+    await stopBrowserFixture(fixture);
+  }
+});
+
+test("CMT-019-F: an earlier reply finishing its save leaves a second edit and its focus intact", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page} = fixture;
+  const save = Promise.withResolvers<void>();
+  try {
+    const {url} = await publishDiscussion(fixture);
+    await page.goto(url);
+    const thread = page.getByRole("article").filter({hasText: "Check the tide"});
+    const add = async (message: string) => {
+      await thread.getByRole("button", {name: "Reply", exact: true}).click();
+      const field = thread.getByRole("textbox", {name: "Reply", exact: true});
+      await field.fill(message);
+      await field.press("Control+Enter");
+      await expect(field).toHaveCount(0);
+      await expect(thread.getByText(message, {exact: true})).toBeVisible();
+    };
+    await add("Morning notes");
+    await add("Evening notes");
+    const edit = async (text: string) => {
+      const item = thread.getByRole("listitem").filter({hasText: text});
+      await item.getByRole("button", {name: /Actions for reply/u}).press("Enter");
+      await page.getByRole("menuitem", {name: "Edit reply"}).press("Enter");
+      return thread.getByRole("textbox", {name: "Edit reply", disabled: false});
+    };
+    const earlier = await edit("Morning notes");
+    await earlier.fill("9 AM");
+    await page.route("**/replies/*?*", async (route) => {
+      await save.promise;
+      await route.continue();
+    }, {times: 1});
+    await earlier.press("Control+Enter");
+    await expect(thread.getByRole("textbox", {name: "Edit reply", disabled: true})).toHaveCount(1);
+    const later = await edit("Evening notes");
+    await expect(later).toBeFocused();
+    await later.fill("Sunset at ");
+    save.resolve();
+    await expect(thread.getByRole("textbox", {name: "Edit reply", disabled: true})).toHaveCount(0);
+    await expect(thread.getByText("9 AM", {exact: true})).toBeVisible();
+    await page.keyboard.type("6 PM");
+    await expect(later).toHaveValue("Sunset at 6 PM");
+    await expect(later).toBeFocused();
+  } finally {
+    save.resolve();
     await stopBrowserFixture(fixture);
   }
 });
