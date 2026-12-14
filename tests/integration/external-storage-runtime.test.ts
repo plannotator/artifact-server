@@ -369,7 +369,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
               'comment_create', 'comment_reply', 'comment_update', 'comment_resolve',
               'comment_reopen', 'comment_delete'
             ))`);
-          yield* sql.unsafe("DELETE FROM artifact_server_postgres_migrations WHERE migration_id = 12");
+          yield* sql.unsafe("DELETE FROM artifact_server_postgres_migrations WHERE migration_id = 13");
         }));
       }));
     } finally {await database.close();}
