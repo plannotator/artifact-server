@@ -2,7 +2,7 @@
 
 **Status:** Implemented with local behavior evidence; equivalent live deployment evidence pending.
 **Owner:** Artifact core and web application
-**Companion documents:** [Product specification](./artifact-server-product-spec.md), [Media previews](./media-preview-spec.md), [Conformance ledger](./conformance.yml)
+**Companion documents:** [Product specification](./artifact-server-product-spec.md), [Media previews](./media-preview-spec.md), [Conformance ledger](./conformance.yml), [Decision 0037](./decisions/0037-artifact-review-mode-default-and-link-override.md)
 
 ## Outcome
 
