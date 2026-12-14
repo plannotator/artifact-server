@@ -1,5 +1,7 @@
 import {expect, test} from "@playwright/test";
 
+import {ApiClient, issueApiKey, signInAdministrator} from "../support/agent-dispatch.js";
+import {publishNew} from "../support/publishing.js";
 import {startBrowserFixture, stopBrowserFixture} from "./browser-fixture.js";
 import {createThreadOverApi} from "./comment-api.js";
 import {htmlFile, publishFiles} from "./review-files-fixture.js";
@@ -177,6 +179,56 @@ test("ART-010-B ADM-007-F: cancel leaves Latest intact, and successful promotion
     await expect(page.getByRole("button", {name: "View history for v1, current"})).toBeVisible();
     await expect(page.getByText("Keep this discussion")).toBeVisible();
     expect(new URL(page.url()).searchParams.get("version")).toBe(first.version.id);
+  } finally {
+    await stopBrowserFixture(fixture);
+  }
+});
+
+test("ADM-007-B: the activity list separates same-name service accounts from the reviewer and local publisher", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page, server, installation} = fixture;
+  try {
+    const {body} = await publishNew(server, installation, {
+      accessSetting: "account_required", content: "<!doctype html><title>Activity</title><p>Wetlands</p>",
+      idempotencyKey: "review-activity-attribution",
+    });
+    const cookies = await signInAdministrator(server, installation);
+    const write = async (index: number) => {
+      const token = await issueApiKey(server, cookies, ["artifact:read", "comment:write"], "Survey editor");
+      await new ApiClient(server, token).openThread(body, `Observation ${index}`, `activity-writer-${index}`);
+    };
+    await write(1);
+    await write(2);
+    await page.goto(workspace(body.links.review));
+    const comment = page.getByRole("article").filter({hasText: "Observation 1"});
+    await comment.getByRole("button", {name: "Resolve", exact: true}).click();
+    await expect(comment).toHaveCount(0);
+    await page.getByRole("tab", {name: "History"}).click();
+    await page.getByRole("button", {name: "Activity"}).click();
+    const events = page.locator(".as-activity-list > li");
+    await expect(events).toHaveCount(4);
+    await expect(events.filter({hasText: "Resolved comment"}).locator("summary")).toContainText("You");
+    await expect(events.last().locator("summary")).toContainText("Local API token");
+    const created = events.filter({hasText: "Opened comment"});
+    await expect(created).toHaveCount(2);
+    const inspectWriter = async (index: number) => {
+      const row = created.nth(index);
+      const summary = row.locator("summary");
+      await expect(summary).toContainText("v1");
+      await summary.press("Enter");
+      const details = row.locator("dd");
+      await expect(details.first()).toBeVisible();
+      const id = await details.first().innerText();
+      await expect(summary).toContainText(`Survey editor · …${id.slice(-8)}`);
+      await expect(row.locator("dl")).toContainText(body.version.id);
+      await expect(summary.locator("time")).toHaveAttribute("datetime", await details.last().innerText());
+      await summary.press("Space");
+      await expect(details.first()).toBeHidden();
+      return id;
+    };
+    const first = await inspectWriter(0);
+    const second = await inspectWriter(1);
+    expect(first).not.toBe(second);
   } finally {
     await stopBrowserFixture(fixture);
   }
