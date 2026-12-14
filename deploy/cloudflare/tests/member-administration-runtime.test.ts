@@ -296,7 +296,66 @@ describe("Cloudflare D1 restricted artifacts", () => {
     });
     expect((await readArtifact(secondAdministrator, published.id)).status).toBe(200);
   }, 60_000);
+
+  it("VIS-002: a saved restricted access change still replays as restricted after the review-mode rebuild upgrades D1", async () => {
+    const published = await publishArtifact("cloudflare-restricted-replay-0001");
+    const idempotencyKey = "cloudflare-restricted-replay-access";
+    const restrict = () => artifactMutation(
+      firstAdministrator,
+      `/api/v1/artifacts/${published.id}/access`,
+      {accessSetting: "restricted", expectedCurrentVersionId: published.currentVersionId},
+      "PATCH",
+      idempotencyKey,
+    );
+    expect((await restrict()).status).toBe(200);
+    await worker.stop();
+
+    // A database that recorded the restricted flag before it gained review
+    // modes: the owner change first shipped as D1 revision 10, ahead of the
+    // review-mode revision, so the upgrade rebuilds idempotency_records over a
+    // table that already holds saved restricted flags.
+    const database = new DatabaseSync(d1File);
+    try {
+      database.exec(`
+        ALTER TABLE artifacts DROP COLUMN review_mode;
+        ALTER TABLE idempotency_records DROP COLUMN review_mode;
+        UPDATE artifact_server_schema SET version = 10 WHERE component = 'runtime';
+      `);
+      expect(savedRestriction(database, idempotencyKey)).toBe(1);
+    } finally {
+      database.close();
+    }
+
+    worker = await startWorker(persistPath);
+    const replay = await restrict();
+    expect(replay.status).toBe(200);
+    expect(z.object({
+      artifact: z.object({accessSetting: z.string()}).loose(),
+      replayed: z.boolean(),
+    }).loose().parse(await replay.json())).toMatchObject({
+      artifact: {accessSetting: "restricted"},
+      replayed: true,
+    });
+    const upgraded = new DatabaseSync(d1File, {readOnly: true});
+    try {
+      expect(savedRestriction(upgraded, idempotencyKey)).toBe(1);
+      const columns = z.array(z.object({name: z.string()})).parse(
+        upgraded.prepare("PRAGMA table_info(idempotency_records)").all(),
+      ).map(({name}) => name);
+      expect(columns.filter((name) => name === "restricted")).toHaveLength(1);
+      expect(columns).toContain("review_mode");
+    } finally {
+      upgraded.close();
+    }
+    expect((await readArtifact(plainMember, published.id)).status).toBe(404);
+  }, 90_000);
 });
+
+function savedRestriction(database: DatabaseSync, idempotencyKey: string): number {
+  return z.object({restricted: z.number()}).parse(database.prepare(
+    "SELECT restricted FROM idempotency_records WHERE idempotency_key = ?",
+  ).get(idempotencyKey)).restricted;
+}
 
 function readArtifact(member: SeededMember, artifactId: string) {
   return worker.fetch(`${origin}/api/v1/artifacts/${artifactId}`, {
@@ -309,13 +368,14 @@ function artifactMutation(
   path: string,
   body: Readonly<Record<string, string>>,
   method: "PATCH" | "PUT",
+  idempotencyKey: string = randomUUID(),
 ) {
   return worker.fetch(`${origin}${path}`, {
     body: JSON.stringify(body),
     headers: {
       "Content-Type": "application/json",
       Cookie: sessionCookie(member),
-      "Idempotency-Key": randomUUID(),
+      "Idempotency-Key": idempotencyKey,
       Origin: origin,
       "Sec-Fetch-Mode": "cors",
       "Sec-Fetch-Site": "same-origin",

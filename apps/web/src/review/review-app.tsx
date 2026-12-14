@@ -50,6 +50,7 @@ import {
   type ArtifactDetails,
   type ArtifactPage,
   type ArtifactVersion,
+  type Principal,
   type Project,
   type ReviewMode,
   type Session,
@@ -70,6 +71,7 @@ import {
   type ReviewCommentsInspectorHandle,
 } from "./review-comments.tsx";
 import { ReviewPreview } from "./review-preview.tsx";
+import {ArtifactOwner} from "./review-owner.tsx";
 import {ReviewProjectPicker} from "./review-project-picker.tsx";
 import {isSettingsPath} from "./review-routes.ts";
 import {ReviewSettings} from "./review-settings.tsx";
@@ -1106,6 +1108,45 @@ function ArtifactReview({
       return false;
     }
   };
+  const transferOwnership = async (ownerPrincipalId: string): Promise<void> => {
+    if (details === null) return;
+    try {
+      const changed = await api.transferOwnership(
+        details.artifact.projectId,
+        details.artifact.id,
+        details.artifact.currentVersionId,
+        ownerPrincipalId,
+        crypto.randomUUID(),
+      );
+      updateArtifact(changed.artifact);
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.code === "IDENTITY_NOT_FOUND") {
+        throw new Error(
+          "That person is no longer an active member, so they cannot own this artifact. Choose another member.",
+          {cause: caught},
+        );
+      }
+      if (caught instanceof ApiError && caught.status === 409) {
+        try {
+          // Refresh the record and the version list only: replacing the whole
+          // details would reload the selected version and close the dialog.
+          const [loadedDetails, loadedVersions] = await Promise.all([
+            api.artifact(details.artifact.projectId, details.artifact.id),
+            api.versions(details.artifact.projectId, details.artifact.id),
+          ]);
+          setVersions(loadedVersions);
+          updateArtifact(loadedDetails.artifact);
+        } catch {
+          // Keep the original conflict visible when refreshing the artifact fails.
+        }
+        throw new Error(
+          "This artifact changed while you were choosing. Nothing was changed; its latest state has been reloaded, so try again.",
+          {cause: caught},
+        );
+      }
+      throw caught;
+    }
+  };
   const compareVersions = async (fromVersionId: string, toVersionId: string): Promise<void> => {
     if (details === null || fromVersionId === toVersionId) return;
     setComparisonLoading(true);
@@ -1716,6 +1757,7 @@ function ArtifactReview({
                     selectedPath={selectedPath}
                     selectedVersion={selectedVersion}
                     triggerClassName="as-button as-focus-controls__button"
+                    viewer={session.principal}
                   />
                   <ReviewDownloadControl
                     className="as-button as-focus-controls__button"
@@ -1839,6 +1881,7 @@ function ArtifactReview({
                 selectedPath={selectedPath}
                 selectedVersion={selectedVersion}
                 triggerClassName="as-button as-button--secondary"
+                viewer={session.principal}
               />
               <ReviewDownloadControl
                 className="as-button as-button--secondary"
@@ -2048,7 +2091,9 @@ function ArtifactReview({
                 onOpenLive={openLinkedArtifact}
                 onTagsChange={changeTags}
                 onTombstone={tombstoneArtifact}
+                onTransferOwner={transferOwnership}
                 version={selectedVersion}
+                viewer={session.principal}
               />
             ) : inspectorTab === "comments" ? (
               <ReviewCommentsInspector
@@ -2163,7 +2208,9 @@ function DetailsInspector({
   onOpenLive,
   onTagsChange,
   onTombstone,
+  onTransferOwner,
   version,
+  viewer,
 }: {
   readonly canManage: boolean;
   readonly details: ArtifactDetails;
@@ -2172,18 +2219,31 @@ function DetailsInspector({
   readonly onOpenLive: () => Promise<void>;
   readonly onTagsChange: (tags: readonly string[]) => Promise<void>;
   readonly onTombstone: () => Promise<boolean>;
+  readonly onTransferOwner: (ownerPrincipalId: string) => Promise<void>;
   readonly version: ArtifactVersion;
+  readonly viewer: Principal;
 }) {
   const linkedDriftDescription = details.sourceBinding === undefined
     ? null
     : sourceDriftDescription(details.sourceBinding.status, "captured");
   return (
     <div className="as-inspector-stack">
-      <InspectorSection count={5} title="Artifact">
+      <InspectorSection count={6} title="Artifact">
         <InspectorRow label="name" title={details.artifact.name} value={details.artifact.name} />
         <InspectorRow
           label="access"
           value={<AccessPill access={details.artifact.accessSetting} />}
+        />
+        <InspectorRow
+          label="owner"
+          value={(
+            <ArtifactOwner
+              artifact={details.artifact}
+              key={details.artifact.id}
+              onTransfer={onTransferOwner}
+              viewer={viewer}
+            />
+          )}
         />
         <InspectorRow label="created" title={formatTimestamp(details.artifact.createdAt)} value={formatTimestamp(details.artifact.createdAt)} />
         <InspectorRow label="artifact id" mono title={details.artifact.id} value={details.artifact.id} />

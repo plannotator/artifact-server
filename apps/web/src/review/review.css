@@ -2407,6 +2407,35 @@ select:focus-visible {
   white-space: nowrap;
 }
 
+/* The owner row keeps the row's height and text line whether or not
+   "Change" is offered: the action sits on the text line, and a transparent
+   pseudo-element gives it a larger hit area without moving the row. */
+.as-owner {
+  align-items: baseline;
+  display: flex;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.as-owner__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.as-owner__action {
+  flex: none;
+  line-height: inherit;
+  min-height: 0;
+  position: relative;
+}
+
+.as-owner__action::after {
+  content: "";
+  inset: -0.3rem -0.35rem;
+  position: absolute;
+}
+
 .as-tag {
   background: var(--as-iris-soft);
   color: var(--as-iris);
@@ -3097,6 +3126,31 @@ select:focus-visible {
 .as-confirm-dialog label {
   display: block;
   margin-top: 1rem;
+}
+
+.as-confirm-dialog label > span {
+  color: var(--as-muted);
+  display: block;
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  margin-bottom: 0.25rem;
+  text-transform: uppercase;
+}
+
+.as-confirm-dialog select {
+  appearance: auto;
+  background: var(--as-canvas);
+  border: 1px solid var(--as-border);
+  border-radius: var(--as-radius);
+  color: var(--as-text);
+  font: 0.75rem/1.4 "Atkinson Hyperlegible Mono", monospace;
+  min-height: 2.25rem;
+  padding: 0.4rem 0.55rem;
+  width: 100%;
+}
+
+.as-confirm-dialog p.as-confirm-dialog__error {
+  color: var(--as-love);
 }
 
 .as-activity-list,
