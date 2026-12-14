@@ -41,29 +41,47 @@ Remote deployments use WorkOS or a generic OIDC provider. Network access and app
 
 ### Admit members through OIDC browser login
 
-By default, a successful identity-provider login still requires an active Artifact
-Server membership. For an issuer that already restricts who may sign in, such as
-Dex with a corporate-domain filter, set `ARTIFACT_SERVER_OIDC_AUTO_ADMIT=true` to
-admit new browser users as normal members after OIDC token validation succeeds.
-The switch accepts exactly `true` or `false` and defaults to `false`.
+By default, an administrator admits each person, and a successful
+identity-provider login without an active membership is refused. For an issuer
+that already controls who may sign in, such as Dex with a corporate connector or
+a Google Workspace domain, set `ARTIFACT_SERVER_OIDC_AUTO_ADMIT=true`. A person
+the issuer signs in is then admitted on their first browser login. The switch
+accepts exactly `true` or `false` and defaults to `false`.
 
-Leave `ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS` unset or empty to trust the
-configured issuer's access restrictions. To restrict new registrations further,
-set a comma-separated list such as `example.com,example.org`. Domains are trimmed
-and lowercased, then matched against the complete email domain: `example.com`
-does not accept `sub.example.com`, `otherexample.com`, or wildcard entries.
+Automatic admission follows these rules:
 
-The domain list applies only to new automatic registrations. Explicitly admitted
-members keep their roles and can sign in outside that list. A deactivated member
-cannot regain access by changing the email attached to the same issuer and subject.
-The first member still must be the configured bootstrap administrator; automatic
-admission does not replace that bootstrap step or grant administrator privileges.
-An explicitly unverified email remains denied. WorkOS, local-owner login, and MCP
-bearer authentication keep their existing admission rules.
+1. The ID token must carry `email_verified` as the JSON boolean `true`. An absent
+   claim or `false` gets the same refusal page as any unadmitted person. A string
+   such as `"true"` is a malformed token and fails the login.
+2. A new person always gets the member role. Automatic admission never grants
+   administrator. An administrator can change the role later.
+3. A deactivated member stays refused. Automatic admission never reactivates a
+   member, also when the issuer sends a changed email for the same subject.
+4. Existing members keep their role and sign in as before.
+5. The first sign-in on an empty installation is still the bootstrap
+   administrator (`ARTIFACT_SERVER_BOOTSTRAP_ADMIN_EMAIL`). Nobody is admitted
+   automatically before that person signs in.
+6. Only the configured OIDC browser login admits. WorkOS, local-owner login, and
+   MCP bearer tokens keep explicit admission. A person admitted through the
+   browser can then connect an MCP client.
 
-Both policy variables require a complete OIDC configuration, even when automatic
-admission is disabled. Invalid switch values or malformed domain lists fail startup.
-For Helm, use `identity.oidcAutoAdmit` and `identity.oidcAllowedEmailDomains`.
+Google Workspace, Okta, Keycloak, and Dex send `email_verified`. Microsoft Entra
+ID does not send it by default, so on Entra nobody is admitted automatically;
+admit people explicitly.
+
+`ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS` optionally limits new members to a
+comma-separated list such as `example.com,example.org`. Leave it unset or empty
+to admit every person the issuer signs in. Each entry is an exact domain without
+wildcards. The server compares it, case-insensitively, with the whole domain after
+the last `@` in the email: `example.com` does not match `sub.example.com`,
+`evil-example.com`, or `example.com.attacker.test`. The list applies only to new
+automatic admissions. A member an administrator admitted can sign in from any
+domain.
+
+Both variables belong to the OIDC configuration family. They require a complete
+OIDC configuration, also when automatic admission is off. An invalid switch value
+or a malformed domain list fails startup. For Helm, use `identity.oidcAutoAdmit`
+and `identity.oidcAllowedEmailDomains`.
 
 ### Use a generic OIDC issuer for MCP
 

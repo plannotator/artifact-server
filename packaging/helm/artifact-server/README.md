@@ -136,10 +136,11 @@ the chart mounts it as a file. `identity.oidcScopes` overrides the default
 OIDC client secret or scope list without an issuer and client.
 
 Browser login requires an active membership by default. To let the configured
-issuer admit new users as normal members after token validation, enable
-`identity.oidcAutoAdmit` (default `false`). Leave
-`identity.oidcAllowedEmailDomains` at its default empty list to trust the issuer's
-access restrictions, or provide exact email domains for new registrations:
+issuer admit new people as members on their first browser login, enable
+`identity.oidcAutoAdmit` (default `false`). Automatic admission needs an ID token
+whose `email_verified` claim is exactly `true`. Leave
+`identity.oidcAllowedEmailDomains` at its default empty list to admit every person
+the issuer signs in, or list exact email domains for new members:
 
 ```yaml
 identity:
@@ -157,11 +158,12 @@ automatic admission or a nonempty domain list without an OIDC issuer and client.
 The rendered variables are `ARTIFACT_SERVER_OIDC_AUTO_ADMIT` and
 `ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS`.
 
-Bootstrap the configured first administrator before other users sign in. Existing
-members keep their roles and may sign in outside the registration domain list;
-deactivated identities stay denied even when their provider email changes.
-Automatic admission applies only to OIDC browser login and grants no administrator
-role. MCP bearer authentication and WorkOS admission keep their existing rules.
+The bootstrap administrator must sign in first. Automatic admission grants only
+the member role and never reactivates a deactivated member. Existing members keep
+their roles and may sign in from outside the domain list. Only OIDC browser login
+admits automatically; MCP bearer tokens and WorkOS keep explicit admission.
+Microsoft Entra ID does not send `email_verified` by default, so on Entra nobody
+is admitted automatically. See `docs/deployment.md` for the full rule.
 
 The same issuer also protects the MCP endpoint: agents may present an end-user
 access token instead of an API key, and the server binds each call to the person
