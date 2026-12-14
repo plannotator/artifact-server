@@ -3,7 +3,7 @@ title: Members, roles, and API keys
 description: Change a member's role, and issue, rotate, or revoke the API keys that scripts and agents use.
 ---
 
-An installation administrator manages people and keys in **Settings**. Open Settings from the Review header. The **Members** and **API keys** pages are under **Administration**. Members also see an **API keys** page that lists only their own keys.
+Open **Settings** at the bottom of the artifact catalog in Review. On a small screen, open the catalog first. Administrators can manage **Members** and **API keys**. Other members see only their own keys.
 
 ## Roles
 
@@ -41,8 +41,9 @@ Automatic admission cannot be combined with [identity provider groups](/docs/ide
 ## Change a member's role
 
 1. Open **Settings → Members**.
-2. Find the person's row.
+2. Find the person by name or email.
 3. In the **Role** menu, select **Member** or **Administrator**.
+4. Check the email address and the access the person will have, then select **Change role**.
 
 The change takes effect immediately, also in browser sessions that are already open.
 
@@ -58,10 +59,13 @@ An API key lets a script, the CLI, or an MCP client act without a browser sign-i
 
 1. Open **Settings → API keys** and select **Issue API key**.
 2. Enter a name. Use a name that tells you where the key is used, for example `CI publisher`.
-3. Set an expiration date. Every key must expire.
-4. Select only the capabilities that the key needs.
-5. In **Owner**, select the member the key acts for, or **Service principal** for a key that belongs to no person.
-6. Copy the secret and store it in a secret manager. Artifact Server shows the secret one time only.
+3. Set an expiration date and time. Review shows the time zone it uses.
+4. In **Owner**, select the member the key acts for, or **Service principal** for a key that belongs to no person.
+5. Select only the permissions the key needs. Select **Review key**.
+6. Check the owner, expiration time and permissions. Select **Edit** to make changes or **Issue API key** to create the key.
+7. Select **Copy API key** and store the secret in a secret manager. If copying fails, copy the selected text manually. Select **I stored it** when finished.
+
+The secret appears once. **Discard secret** hides it permanently and leaves the key active. If you lose the secret, rotate the key or ask an administrator to revoke it.
 
 The capabilities are:
 
@@ -83,9 +87,10 @@ Rotate a key when it is old, when it may be exposed, or when a person who had it
 An administrator can rotate any key. A member can rotate the keys that they own. A member sees only their own keys on the **API keys** page, and cannot issue or revoke keys. A member must rotate from a browser sign-in: an API key cannot rotate itself, so a leaked key cannot lock its owner out.
 
 1. Open **Settings → API keys**.
-2. Find the key's card and select **Rotate**.
-3. Copy the new secret. Artifact Server shows it one time only.
-4. Replace the old secret everywhere that uses the key.
+2. Find the key and select **Rotate**.
+3. Check the key name and owner. Select **Rotate API key** when you are ready to replace the old secret.
+4. Copy the new secret and store it securely. Select **I stored it**.
+5. Replace the old secret everywhere that uses the key.
 
 <Aside type="caution" title="The old secret stops at once">
 Rotation revokes the old secret immediately. There is no overlap period. Anything that still uses the old secret fails until you give it the new one. Prepare the change before you rotate.
@@ -114,7 +119,8 @@ Replace the key in the client's secret input or secret store. Do not put the key
 Revoke a key when nothing uses it, or when it is exposed and you do not need a replacement.
 
 1. Open **Settings → API keys**.
-2. Find the key's card and select **Revoke**.
+2. Find the key and select **Revoke**.
+3. Check the key name and owner, then select **Revoke API key**.
 
 The key stops working immediately. You cannot restore a revoked key.
 

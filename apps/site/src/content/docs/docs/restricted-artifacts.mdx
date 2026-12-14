@@ -17,15 +17,25 @@ The owner is the person who published the first version of the artifact. Artifac
 
 Use one of these methods:
 
-- In Review, select **Share**, then **Manage access**, then **Only me**.
+- In Review, select **Share**, then **Manage access**, then **Only me**. Check the version shown and save the change.
 - With MCP, call `artifact_set_visibility` with `accessSetting: "restricted"`.
 - With the HTTP API, send `PATCH /api/v1/artifacts/<id>/access` with `{"accessSetting": "restricted", "expectedCurrentVersionId": "<version>"}`.
+
+For an HTTP change based on a previous read, include the optional `expectedAccessSetting` field with the access setting you saw, such as `"account_required"`. If either the current version or that access setting has changed, the server rejects the update. Read the artifact again before choosing a new setting. Review checks both values when you save.
 
 To publish a new artifact as restricted, set `accessSetting` to `restricted` when you commit the upload.
 
 Only the owner or an administrator can change an artifact to or from restricted. A member who can manage other artifacts cannot do it for an artifact that they do not own. Review shows the option only to the owner and to administrators. For an administrator who is not the owner, the option is **Only the owner**.
 
 In Review, the **Details** tab shows the owner of the artifact.
+
+## Make public links private
+
+An administrator can open **Settings** → **Public links** to stop public access. **Review** opens the listed version with its discussion. **Open raw** follows the public address to the current release. Check the project and version, especially when two artifacts have the same name.
+
+Select up to 100 releases across pages and choose **Make private**. Check the list before confirming. Signed-in members keep access. Downloaded copies cannot be recalled.
+
+If a release changed, select **Retry failed** to review the updates. The retry skips successful changes. It also leaves a release alone if someone already made it private or restricted.
 
 ## Who sees a restricted artifact
 
@@ -75,7 +85,7 @@ Administrators still see the artifact. An administrator can change its access se
 To give the artifact to another member in Review:
 
 1. Open the artifact and select the **Details** tab.
-2. In the **owner** row, select **Change**.
+2. In the **Owner** row, select **Change**.
 3. Select the new owner, then select **Change owner**.
 
 The list shows only active members. If the member is deactivated, or the artifact gets a new current version before you confirm, Review shows why and changes nothing. Try again after Review reloads the artifact.

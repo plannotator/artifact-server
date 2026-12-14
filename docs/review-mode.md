@@ -4,6 +4,30 @@ HTML artifacts have two Review modes. **Annotate** captures clicks for comments.
 
 Every artifact has a default `reviewMode`: `annotate` or `interact`. Existing artifacts and new artifacts without an explicit choice default to `annotate`. The default belongs to the artifact and remains through publication and restore of immutable versions.
 
+## Review a file
+
+Open a Review link to work on the version and file the sender selected. In full screen, open **Comments** to see the discussion. On a phone, **More** also gives you access to files and downloads. Use **Exit full screen** to return to the workspace.
+
+- In **Annotate**, select text or a page element. Check the excerpt, add another target if needed and select **Post comment**. A numbered marker opens its thread. Use **Add a comment** in **Comments** for a note about the version as a whole.
+- Use **Cancel** on an unfinished reply to keep a local draft. Select **Resume reply** on that thread to continue. **Discard** removes the draft.
+- In **Files**, choose the file you want to preview. You can download that file or download the version as a ZIP when it contains several files.
+- In **History**, select **Versions** to compare two versions or **Activity** to see what happened. Opening an older version leaves the current release alone. **Make current** requires confirmation.
+- Drag a panel divider to change its width. Shift-click it to restore the default. With the divider focused, use the left and right arrows to resize it or **Shift+Enter** to reset it. A plain click or **Enter** closes the panel.
+
+Open **Keyboard shortcuts** in the catalog footer to see the available keys or turn off single-key shortcuts. When those shortcuts are enabled, **?** opens the same list.
+
+## Share a review
+
+Open **Share** and check the version and file under **Review version**. For an interactive example, choose **Interact** under **Open in**. Select **Copy Review link** to include that choice in the link. It has no effect on the saved default.
+
+| Destination | What the recipient opens |
+| --- | --- |
+| Review version | The selected version, file and discussion, subject to the recipient's access. |
+| Latest release | The current release without Review. This address follows later releases and works while the release is public. |
+| Raw version | The selected version's entry file without Review. For a private version, first open the raw artifact from Review to authorize the browser. |
+
+**Manage access** changes who can open the artifact. Even while viewing an older version, the public link serves the current release. Check its version before saving. If the version or the audience changed, review the refreshed details and choose again.
+
 ## Choose a default when publishing
 
 With the CLI:
