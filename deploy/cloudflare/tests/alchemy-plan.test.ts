@@ -285,6 +285,8 @@ describe("Alchemy foundation plan", () => {
   it("binds generic OIDC settings without WorkOS", async () => {
     const oidcInput = {
       ...validDeploymentInput,
+      oidcAllowedEmailDomains: ["example.com", "example.org"],
+      oidcAutoAdmit: true,
       oidcClientId: "artifact-server-cloudflare",
       oidcClientSecretRef:
         "cloudflare-secrets-store://artifact-server-oidc-client-secret",
@@ -317,6 +319,8 @@ describe("Alchemy foundation plan", () => {
     const environment = worker?.resource.Props.env;
 
     expect(environment).toMatchObject({
+      ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS: "example.com,example.org",
+      ARTIFACT_SERVER_OIDC_AUTO_ADMIT: "true",
       ARTIFACT_SERVER_OIDC_CLIENT_ID: oidcInput.oidcClientId,
       ARTIFACT_SERVER_OIDC_ISSUER: oidcInput.oidcIssuer,
       ARTIFACT_SERVER_OIDC_SCOPES: oidcInput.oidcScopes,
