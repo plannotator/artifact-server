@@ -134,6 +134,13 @@ artifacts, comments, actions, and attribution remain after deactivation.
 
 Role editing and member deletion are out of scope.
 
+When a generic OIDC installation configures issuer group roles, the identity
+provider's groups decide admission, role, and reactivation
+([0034](decisions/0034-oidc-group-roles-and-directory-sync.md)). The member
+list then reports `membershipSource: "issuer-groups"`, the page says so, and
+admission, role changes, and reactivation are refused and hidden. Renaming and
+deactivation stay available.
+
 ### API keys
 
 An administrator can:

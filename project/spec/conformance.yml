@@ -1837,6 +1837,76 @@ requirements:
         run: project/evidence/local-foundation.json
         recorded_at: "2026-12-13T15:34:05.644Z"
 
+  - id: AUTH-040
+    kind: security
+    behavior: With generic OIDC issuer group roles configured, each browser sign-in and each OIDC MCP access token admits, restores, promotes, or demotes the person to the role their reported groups grant, an administrator group outranking a member group; a reported groups claim with no configured group refuses admission and deactivates an active member.
+    owner: authorization
+    source: {file: oidc-interactive-login-spec.md, anchor: issuer-group-roles}
+    acceptance:
+      behavior: {id: AUTH-040-B, description: "Through a real stub OIDC provider, groups admit an administrator and a member, a later sign-in promotes one and demotes the other while an open session follows its member's role, and a person who leaves every group and rejoins returns as the same member."}
+      failure: {id: AUTH-040-F, description: "A person whose reported groups name no configured group is refused with IDENTITY_ADMISSION_DENIED, deactivated, and signed out with no cookie issued; the bootstrap email admits no one outside the groups; a groups claim that is not a list of strings fails as IDENTITY_PROVIDER_FAILURE without creating a member."}
+    deployments: [single_server, kubernetes]
+    status: implementing
+    proof_gap: Node conformance tests prove browser sign-in against a real stub OIDC provider and MCP tokens against a real stub issuer on compact storage; the full-gate Keycloak run proves a real Group Membership mapper names groups as configured. No Postgres-backed sign-in with group roles and no deployment evidence run is recorded yet.
+    depends_on: [AUTH-019, AUTH-028]
+    evidence: []
+
+  - id: AUTH-041
+    kind: security
+    behavior: Under issuer group roles, a browser sign-in or MCP access token that carries no groups claim reports no group information; an active member keeps their role and status, and no one is admitted or restored on it.
+    owner: authorization
+    source: {file: oidc-interactive-login-spec.md, anchor: issuer-group-roles}
+    acceptance:
+      behavior: {id: AUTH-041-B, description: "An active administrator and an active member each sign in without the groups claim and keep their role, status, and member records unchanged."}
+      failure: {id: AUTH-041-F, description: "Without the groups claim, the bootstrap email on an empty installation, an unknown person, and a member deactivated by their groups are each refused, and no member is created or restored."}
+    deployments: [single_server, kubernetes]
+    status: implementing
+    proof_gap: Node conformance tests prove the browser path and the MCP path on compact storage. No deployment evidence run is recorded yet.
+    depends_on: [AUTH-040]
+    evidence: []
+
+  - id: AUTH-042
+    kind: security
+    behavior: Issuer group mapping, at sign-in and in directory sync, never demotes or deactivates the last active administrator and never changes the local-owner administrator; those members keep their role and status, and the last administrator can still sign in.
+    owner: authorization
+    source: {file: oidc-interactive-login-spec.md, anchor: issuer-group-roles}
+    acceptance:
+      behavior: {id: AUTH-042-B, description: "The only administrator signs in with groups that would demote and then remove them and stays an active administrator with a working session; once another person's groups make them an administrator, the first person's next sign-in applies their groups."}
+      failure: {id: AUTH-042-F, description: "A directory pass that names no eligible administrator retains the last active administrator and reports it as retained, lets them leave only after the directory names another administrator, and never deactivates the local-owner administrator of a local-owner installation."}
+    deployments: [single_server, kubernetes]
+    status: implementing
+    proof_gap: Node conformance tests prove both paths on compact storage through the same guarded repository operations AUTH-032 proves on Postgres; no Postgres-backed group-mapping race test and no deployment evidence run is recorded yet.
+    depends_on: [AUTH-032, AUTH-040]
+    evidence: []
+
+  - id: AUTH-043
+    kind: behavior
+    behavior: While issuer group roles are configured, the identity provider's groups are the only source of admission, role, and reactivation; the members API reports membershipSource issuer-groups, Settings says so and hides admission, role, and reactivation controls, and renaming and deactivation stay available.
+    owner: authorization
+    source: {file: oidc-interactive-login-spec.md, anchor: issuer-group-roles}
+    acceptance:
+      behavior: {id: AUTH-043-B, description: "The members API reports issuer-groups; an administrator renames a member and deactivates them, which ends their session at once, and the member's next group-admitted sign-in restores the same member."}
+      failure: {id: AUTH-043-F, description: "Manual admission, a role change, and reactivation each answer 409 IDENTITY_CONFLICT naming the identity provider's groups, and no member record changes."}
+    deployments: [single_server, kubernetes]
+    status: implementing
+    proof_gap: A Node conformance test proves the API contract and a Playwright test proves the Settings presentation on compact storage. No deployment evidence run is recorded yet.
+    depends_on: [AUTH-031, AUTH-032, AUTH-040]
+    evidence: []
+
+  - id: AUTH-044
+    kind: security
+    behavior: The Keycloak directory sync reads every configured group completely with a least-privilege client-credentials service account before writing, then admits, restores, re-roles, and deactivates members to match under the AUTH-042 rules; a missing or empty group, a failed, timed-out, or redirected request, repeating pages, or no eligible user changes nothing.
+    owner: authorization
+    source: {file: oidc-interactive-login-spec.md, anchor: directory-sync}
+    acceptance:
+      behavior: {id: AUTH-044-B, description: "Against a stub Keycloak over real HTTP, more members than one admin page are admitted with administrators winning, the read continues until an empty page, a second pass is unchanged, and the outcome is one summary report."}
+      failure: {id: AUTH-044-F, description: "A missing group, a token failure, a failed page, an empty configured group, no eligible user, a wrong secret, and repeating pages each change nothing; a server that caps pages below the requested size is read to the end; a redirected token request fails without the secret reaching the redirect target."}
+    deployments: [single_server, kubernetes]
+    status: implementing
+    proof_gap: Node conformance tests prove the sync against a stub Keycloak on compact storage; the external-storage integration test drives the compiled CLI against Postgres, and the full-gate Keycloak run syncs a real realm with a service account holding only view-users and query-groups. The Helm CronJob is proved only by static rendering, and no deployment evidence run is recorded yet.
+    depends_on: [AUTH-040, AUTH-042]
+    evidence: []
+
   - id: SEC-001
     kind: security
     behavior: Published websites are treated as untrusted arbitrary browser JavaScript.
