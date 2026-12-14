@@ -129,6 +129,7 @@ import type {
   StagedUploadRepository,
   StagingStore,
 } from "../core/ports.js";
+import type {GroupRolePolicy} from "../core/group-role-policy.js";
 import type {IdentityRepository} from "../core/identity-ports.js";
 import type {ExternalIdentityAdmissionPolicy} from "../core/installation-identity.js";
 import type { ManifestEntry } from "../core/model.js";
@@ -157,6 +158,8 @@ export interface ApplicationAdapters {
   readonly externalApiBearerVerifier: BearerCredentialVerifier | null;
   readonly externalMcpBearerVerifier: BearerCredentialVerifier | null;
   readonly externalMcpOAuthVerifier: ExternalMcpBearerVerifier | null;
+  /** Issuer groups that admit people and set their role; absent keeps admission manual. */
+  readonly groupRolePolicy?: GroupRolePolicy | null;
   /**
    * Agent-dispatch persistence. Every backend implements the dispatch tables,
    * so omitting the slot is a compile error rather than a runtime failure.
@@ -791,6 +794,7 @@ export function createApplicationLayer(
   const identityDependencies: InstallationAccessDependencies = {
     bootstrapAdministratorEmail: adapters.bootstrapAdministratorEmail,
     clock: adapters.clock,
+    groupRolePolicy: adapters.groupRolePolicy ?? null,
     ids: {
       apiKeyId: () => `key_${randomUUID()}`,
       memberId: () => `member_${randomUUID()}`,
@@ -1015,6 +1019,8 @@ export function createApplicationLayer(
           }));
         }
         const verified = yield* verifier.verify(credential);
+        // Under an issuer group policy this answers null, so every token's
+        // groups are evaluated again and a removed group takes effect at once.
         let principal = yield* installationAccess.authenticateExternalSubject(
           verified.provider,
           verified.subject,

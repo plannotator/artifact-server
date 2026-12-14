@@ -18,10 +18,13 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { formatTimestamp } from "@/lib/presentation";
 
 type MemberRole = "administrator" | "member";
+type MembershipSource = "administrators" | "issuer-groups";
 
 /** Administrator-only installation member lifecycle surface. */
 export function MembersScreen({viewerId}: {viewerId: string}) {
   const [members, setMembers] = useState<readonly InstallationMember[]>([]);
+  const [membershipSource, setMembershipSource] =
+    useState<MembershipSource>("administrators");
   const [error, setError] = useState<Error | null>(null);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
@@ -35,7 +38,9 @@ export function MembersScreen({viewerId}: {viewerId: string}) {
     setLoading(true);
     setError(null);
     try {
-      setMembers(await api.members());
+      const listed = await api.members();
+      setMembers(listed.members);
+      setMembershipSource(listed.membershipSource);
     } catch (caught) {
       setError(caught instanceof Error ? caught : new Error("Member list failed."));
     } finally {
@@ -116,6 +121,9 @@ export function MembersScreen({viewerId}: {viewerId: string}) {
     }
   };
 
+  // With issuer group roles, the identity provider's groups decide who is a
+  // member and with which role; the server refuses manual changes.
+  const groupsDecide = membershipSource === "issuer-groups";
   const activeAdministrators = members.filter(
     (member) => member.status === "active" && member.role === "administrator",
   ).length;
@@ -123,7 +131,7 @@ export function MembersScreen({viewerId}: {viewerId: string}) {
   return (
     <div className="flex flex-col gap-8">
       <PageHeader
-        actions={(
+        actions={groupsDecide ? null : (
           <Dialog>
             <DialogTrigger render={<Button type="button" />}>Admit member</DialogTrigger>
             <DialogContent>
@@ -185,7 +193,9 @@ export function MembersScreen({viewerId}: {viewerId: string}) {
             </DialogContent>
           </Dialog>
         )}
-        description="One installation has one closed member group. There is no public sign-up or project-specific membership."
+        description={groupsDecide
+          ? "Your identity provider's groups decide who is a member and each member's role. Change group membership there; it applies at each person's next sign-in."
+          : "One installation has one closed member group. There is no public sign-up or project-specific membership."}
         eyebrow="Administration"
         title="Members"
       />
@@ -268,7 +278,7 @@ export function MembersScreen({viewerId}: {viewerId: string}) {
                         <p className="mt-1 text-xs text-muted-foreground">{member.email}</p>
                       </td>
                       <td className="px-4 py-4">
-                        {member.status === "active" && !isSelf
+                        {member.status === "active" && !isSelf && !groupsDecide
                           ? (
                             <NativeSelect
                               className="w-40"
@@ -288,7 +298,7 @@ export function MembersScreen({viewerId}: {viewerId: string}) {
                             </NativeSelect>
                           )
                           : <span className="capitalize">{member.role}</span>}
-                        {isSelf
+                        {isSelf && !groupsDecide
                           ? (
                             <p className="mt-1 text-xs text-muted-foreground">
                               Your own role cannot change here.
@@ -312,7 +322,13 @@ export function MembersScreen({viewerId}: {viewerId: string}) {
                         {formatTimestamp(member.createdAt)}
                       </td>
                       <td className="px-4 py-4 text-right">
-                        {member.status === "inactive"
+                        {member.status === "inactive" && groupsDecide
+                          ? (
+                            <span className="text-xs text-muted-foreground">
+                              Returns at sign-in if their groups admit them
+                            </span>
+                          )
+                          : member.status === "inactive"
                           ? (
                             <Button
                               disabled={pending}
@@ -336,6 +352,9 @@ export function MembersScreen({viewerId}: {viewerId: string}) {
                                   <DialogDescription>
                                     {member.displayName} will lose new browser sessions and API access.
                                     Existing artifact records and attribution remain unchanged.
+                                    {groupsDecide
+                                      ? " If their identity provider groups still admit them, their next sign-in restores access; remove them from those groups to keep them out."
+                                      : null}
                                   </DialogDescription>
                                 </DialogHeader>
                                 <DialogFooter>

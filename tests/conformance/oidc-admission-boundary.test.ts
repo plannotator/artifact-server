@@ -22,6 +22,7 @@ const memberIdentity: ExternalIdentity = {
   email: "member@example.test",
   emailVerified: true,
   emailVerifiedAsserted: true,
+  groups: null,
   provider: oidcProvider,
   subject: "new-member",
 };
