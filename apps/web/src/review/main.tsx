@@ -11,9 +11,12 @@ import "./review.css";
 // logout purge must not depend on which screen is mounted.
 installDraftGuard();
 
-const initialTheme = window.localStorage.getItem("artifact-review-theme") === "dawn"
-  ? "dawn"
-  : "moon";
+let initialTheme: "dawn" | "moon" = "moon";
+try {
+  if (window.localStorage.getItem("artifact-review-theme") === "dawn") initialTheme = "dawn";
+} catch {
+  // The default theme works without browser storage.
+}
 document.documentElement.dataset["reviewTheme"] = initialTheme;
 document.documentElement.classList.toggle("dark", initialTheme === "moon");
 

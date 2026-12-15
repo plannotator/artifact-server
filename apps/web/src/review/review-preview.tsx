@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 
 import {
-  api,
+  api, ApiError,
   type ArtifactVersion,
 } from "@/api/client";
 
@@ -31,7 +31,9 @@ export function ReviewPreview({
   onOpenRawArtifact,
   onSelectAnnotation,
   onSelectPath,
-  onSubmitAnnotation,
+  onViewFiles,
+  onSelectionChange,
+  selectionRequest,
   onUnanchoredChange,
   opening,
   projectId,
@@ -46,6 +48,7 @@ export function ReviewPreview({
   readonly onMarkdownSourceViewChange: (sourceView: boolean) => void;
   readonly onOpenRawArtifact: () => void;
   readonly onSelectPath: (path: string) => void;
+  readonly onViewFiles: () => void;
   readonly opening: boolean;
   readonly projectId: string;
   readonly selectedPath: string | null;
@@ -67,14 +70,16 @@ export function ReviewPreview({
     downloadUrl: entry === undefined
       ? null
       : api.versionFileUrl(projectId, artifactId, version.version.id, entry.path),
+    entryPath: version.manifest.entryPath,
     onOpenRawArtifact,
+    onViewFiles,
     opening,
   };
   if (entry === undefined) {
     return (
       <TerminalPreviewState
         actions={commonActions}
-        description="This path is not part of the selected immutable version."
+        description={`This path isn’t in v${version.version.number}. Choose another file in this version.`}
         mediaType="unknown"
         path={path}
         size={null}
@@ -90,7 +95,8 @@ export function ReviewPreview({
     isLight,
     onAnnotateModeChange,
     onSelectAnnotation,
-    onSubmitAnnotation,
+    onSelectionChange,
+    selectionRequest,
     onUnanchoredChange,
     readOnly,
     selectedThreadId,
@@ -124,37 +130,14 @@ export function ReviewPreview({
       />
     );
   }
-  if (mediaType.startsWith("image/")) {
+  if (mediaType.startsWith("image/") || mediaType.startsWith("video/")) {
     return (
       <NativeMediaPreview
         actions={commonActions}
         artifactName={artifactName}
         entry={entry}
         key={identity}
-        kind="image"
-        onProbe={() => api.probeVersionMedia(
-          projectId,
-          artifactId,
-          version.version.id,
-          entry.path,
-        )}
-        source={api.versionMediaUrl(
-          projectId,
-          artifactId,
-          version.version.id,
-          entry.path,
-        )}
-      />
-    );
-  }
-  if (mediaType.startsWith("video/")) {
-    return (
-      <NativeMediaPreview
-        actions={commonActions}
-        artifactName={artifactName}
-        entry={entry}
-        key={identity}
-        kind="video"
+        kind={mediaType.startsWith("image/") ? "image" : "video"}
         onProbe={() => api.probeVersionMedia(
           projectId,
           artifactId,
@@ -173,7 +156,7 @@ export function ReviewPreview({
   return (
     <TerminalPreviewState
       actions={commonActions}
-      description="Artifact Server does not preview this declared media type."
+      description="This type of file has no preview. Download it to open it in a suitable app."
       mediaType={entry.mediaType}
       path={entry.path}
       size={entry.size}
@@ -200,6 +183,7 @@ function HtmlPreview({
   const [previewDocument, setPreviewDocument] = useState<PreviewDocument | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let current = true;
@@ -233,7 +217,7 @@ function HtmlPreview({
     return () => {
       current = false;
     };
-  }, [artifactId, entry.path, projectId, version.version.id]);
+  }, [artifactId, attempt, entry.path, projectId, version.version.id]);
 
   if (loading) {
     return (
@@ -247,7 +231,12 @@ function HtmlPreview({
     return (
       <TerminalPreviewState
         actions={actions}
-        description={error?.message ?? "Artifact preview failed."}
+        description={error?.message ?? "The HTML document could not be loaded."}
+        onRetry={canRetryPreview(error) ? () => {
+          setError(null);
+          setLoading(true);
+          setAttempt((value) => value + 1);
+        } : undefined}
         mediaType={entry.mediaType}
         path={entry.path}
         size={entry.size}
@@ -272,6 +261,10 @@ function documentBaseUrl(versionBaseUrl: string, entryPath: string): string {
   return new URL(".", entryUrl).toString();
 }
 
+function canRetryPreview(error: Error | null): boolean {
+  return !(error instanceof ApiError) || error.status >= 500 || error.status === 408 || error.status === 429;
+}
+
 function NativeMediaPreview({
   actions,
   artifactName,
@@ -289,6 +282,8 @@ function NativeMediaPreview({
 }) {
   const [status, setStatus] = useState<"error" | "loading" | "ready">("loading");
   const [retry, setRetry] = useState(0);
+  const [actualSize, setActualSize] = useState(false);
+  const [failure, setFailure] = useState<Error | null>(null);
   const mountedRef = useRef(true);
   const probeInFlightRef = useRef(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -309,9 +304,10 @@ function NativeMediaPreview({
     void (async () => {
       try {
         await onProbe();
-      } catch {
-        // The API boundary separately broadcasts an expired session. Every
-        // other probe failure uses the same honest terminal media fallback.
+      } catch (caught) {
+        if (mountedRef.current) {
+          setFailure(caught instanceof Error ? caught : new Error("The file could not be loaded."));
+        }
       } finally {
         if (mountedRef.current) setStatus("error");
         probeInFlightRef.current = false;
@@ -323,12 +319,15 @@ function NativeMediaPreview({
     return (
       <TerminalPreviewState
         actions={actions}
-        description={`This browser could not decode or deliver the declared ${entry.mediaType} file.`}
+        description={failure === null
+          ? `The browser couldn’t display this ${kind}. Try again or download the original file.`
+          : `The server couldn’t deliver this ${kind}. ${failure.message}`}
         mediaType={entry.mediaType}
-        onRetry={() => {
+        onRetry={canRetryPreview(failure) ? () => {
           setRetry((current) => current + 1);
+          setFailure(null);
           setStatus("loading");
-        }}
+        } : undefined}
         path={entry.path}
         size={entry.size}
         title={`${kind === "image" ? "Image" : "Video"} preview unavailable`}
@@ -339,13 +338,29 @@ function NativeMediaPreview({
   return (
     <div className="as-media-preview" data-kind={kind} data-status={status}>
       {kind === "image" ? (
-        <img
-          alt={accessibleName}
-          key={retry}
-          onError={handleMediaError}
-          onLoad={() => setStatus("ready")}
-          src={mediaSource}
-        />
+        <>
+          <div
+            aria-label="Image preview"
+            className="as-image-viewport"
+            data-actual={actualSize}
+            role="region"
+            tabIndex={actualSize ? 0 : -1}
+          >
+            <img
+              alt={accessibleName}
+              key={retry}
+              onError={handleMediaError}
+              onLoad={() => setStatus("ready")}
+              src={mediaSource}
+            />
+          </div>
+          {status === "ready" ? (
+            <div aria-label="Image size" className="as-image-sizing" role="group">
+              <button aria-pressed={!actualSize} onClick={() => setActualSize(false)} type="button">Fit</button>
+              <button aria-pressed={actualSize} onClick={() => setActualSize(true)} type="button">Actual size</button>
+            </div>
+          ) : null}
+        </>
       ) : (
         <video
           aria-label={accessibleName}

@@ -53,6 +53,10 @@ import {
   startStubOidcProvider,
   type RunningStubOidcProvider,
 } from "../support/stub-oidc-provider.js";
+import {
+  keycloakUser,
+  startStubKeycloak,
+} from "../support/stub-keycloak-directory.js";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../..");
 const externalStorageCli = path.join(repositoryRoot, "dist/cli/main.js");
@@ -356,6 +360,10 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
       await database.run(Effect.gen(function*() {
         const sql = yield* SqlClient;
         yield* sql.withTransaction(Effect.gen(function*() {
+          // Migration 14 (artifact owners) follows review mode, so roll it back first.
+          yield* sql.unsafe("DROP INDEX artifacts_project_owner_active_created");
+          yield* sql.unsafe("ALTER TABLE artifacts DROP COLUMN owner_principal_id, DROP COLUMN restricted");
+          yield* sql.unsafe("ALTER TABLE idempotency_records DROP COLUMN restricted");
           yield* sql.unsafe("ALTER TABLE artifacts DROP COLUMN review_mode");
           yield* sql.unsafe("ALTER TABLE idempotency_records DROP COLUMN review_mode");
           yield* sql.unsafe(`ALTER TABLE idempotency_records
@@ -370,7 +378,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
               'comment_create', 'comment_reply', 'comment_update', 'comment_resolve',
               'comment_reopen', 'comment_delete'
             ))`);
-          yield* sql.unsafe("DELETE FROM artifact_server_postgres_migrations WHERE migration_id = 13");
+          yield* sql.unsafe("DELETE FROM artifact_server_postgres_migrations WHERE migration_id >= 13");
         }));
       }));
     } finally {await database.close();}
@@ -616,6 +624,9 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
           "ALTER TABLE idempotency_records DROP COLUMN project_id CASCADE",
           "ALTER TABLE idempotency_records DROP COLUMN review_mode",
           "ALTER TABLE versions DROP COLUMN project_id CASCADE",
+         "ALTER TABLE idempotency_records DROP COLUMN restricted",
+          "ALTER TABLE artifacts DROP COLUMN restricted",
+          "ALTER TABLE artifacts DROP COLUMN owner_principal_id",
           "ALTER TABLE staged_uploads DROP COLUMN grant_digest",
           "ALTER TABLE artifacts DROP COLUMN search_name",
           "ALTER TABLE artifacts DROP COLUMN review_mode",
@@ -1124,6 +1135,110 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
         member.role === "administrator" && member.status === "active"
       )).toHaveLength(1);
     } finally {
+      await database.close();
+    }
+  });
+
+  test("external-storage foundation: the compiled directory sync CLI reconciles Postgres members from Keycloak groups", async () => {
+    const database = await PostgresDatabase.open({
+      maxConnections: 2,
+      url: Redacted.make(environment.databaseUrl),
+    }, "validate");
+    const keycloak = await startStubKeycloak();
+    const syncInstallation = `directory-sync-${randomUUID()}`;
+    try {
+      // The sync runs through the compiled CLI against a fresh installation.
+      const syncEnvironment = {
+        ARTIFACT_SERVER_API_TOKEN: managedTestKey(syncInstallation),
+        ARTIFACT_SERVER_BOOTSTRAP_ADMIN_EMAIL: oidcAdministratorEmail,
+        ARTIFACT_SERVER_CONTENT_DOMAIN: "content.example.net",
+        ARTIFACT_SERVER_DATABASE_URL: environment.databaseUrl,
+        ARTIFACT_SERVER_INSTALLATION_ID: syncInstallation,
+        ARTIFACT_SERVER_OIDC_ADMINISTRATOR_GROUPS: "artifact-admins",
+        ARTIFACT_SERVER_OIDC_CLIENT_ID: "external-storage-integration",
+        ARTIFACT_SERVER_OIDC_DIRECTORY_CLIENT_ID: keycloak.clientId,
+        ARTIFACT_SERVER_OIDC_DIRECTORY_CLIENT_SECRET: keycloak.clientSecret,
+        ARTIFACT_SERVER_OIDC_DIRECTORY_PROVIDER: "keycloak",
+        ARTIFACT_SERVER_OIDC_ISSUER: keycloak.issuer,
+        ARTIFACT_SERVER_OIDC_MEMBER_GROUPS: "artifact-users",
+        ARTIFACT_SERVER_ORIGIN: "https://artifacts.example.com",
+        ARTIFACT_SERVER_S3_ACCESS_KEY_ID: environment.accessKey,
+        ARTIFACT_SERVER_S3_BUCKET: bucket,
+        ARTIFACT_SERVER_S3_ENDPOINT: environment.endpoint,
+        ARTIFACT_SERVER_S3_FORCE_PATH_STYLE: "true",
+        ARTIFACT_SERVER_S3_REGION: region,
+        ARTIFACT_SERVER_S3_SECRET_ACCESS_KEY: environment.secretKey,
+      };
+      const sync = async () => {
+        const result = await runExternalCli([
+          "maintenance",
+          "sync-directory",
+          "--once",
+          "--mode",
+          "external-storage",
+        ], syncEnvironment);
+        if (result.exitCode !== 0) {
+          return {failure: result.output};
+        }
+        return {report: z.record(z.string(), z.number())
+          .parse(JSON.parse(result.output.split("\n").at(-1) ?? ""))};
+      };
+      const synced = new PostgresIdentityRepository(database, syncInstallation);
+      const members = async () =>
+        (await synced.listMembers(syncInstallation))
+          .map(({email, role, status}) => ({email, role, status}))
+          .toSorted((left, right) => left.email.localeCompare(right.email));
+
+      keycloak.groups.set("artifact-admins", [keycloakUser("ada")]);
+      keycloak.groups.set("artifact-users", [
+        keycloakUser("bob"),
+        keycloakUser("carol", {emailVerified: false}),
+      ]);
+      expect(await sync()).toEqual({report: {
+        groups: 2,
+        directoryUsers: 3,
+        admitted: 2,
+        reactivated: 0,
+        roleChanged: 0,
+        deactivated: 0,
+        retained: 0,
+        unchanged: 0,
+        skipped: 1,
+      }});
+
+      keycloak.groups.set("artifact-admins", [keycloakUser("bob")]);
+      keycloak.groups.set("artifact-users", [keycloakUser("ada")]);
+      expect(await sync()).toMatchObject({report: {roleChanged: 2}});
+      expect(await members()).toEqual([
+        {email: "ada@example.test", role: "member", status: "active"},
+        {email: "bob@example.test", role: "administrator", status: "active"},
+      ]);
+
+      // A directory that names no eligible administrator keeps the last one.
+      keycloak.groups.set("artifact-admins", [
+        keycloakUser("erin", {enabled: false}),
+      ]);
+      expect(await sync()).toMatchObject({report: {deactivated: 0, retained: 1}});
+      expect(await members()).toEqual([
+        {email: "ada@example.test", role: "member", status: "active"},
+        {email: "bob@example.test", role: "administrator", status: "active"},
+      ]);
+
+      // An empty configured group reads as a failed read and changes nothing.
+      keycloak.groups.set("artifact-admins", []);
+      expect(await sync()).toEqual({failure: expect.stringContaining(
+        "no members in the configured group artifact-admins",
+      )});
+      keycloak.groups.set("artifact-admins", [keycloakUser("bob")]);
+
+      keycloak.groups.delete("artifact-users");
+      const refused = await sync();
+      expect(refused).toEqual({failure: expect.stringContaining(
+        "The Keycloak group artifact-users does not exist.",
+      )});
+      expect(await members()).toHaveLength(2);
+    } finally {
+      await keycloak.stop();
       await database.close();
     }
   });
@@ -2243,6 +2358,130 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
     }
   });
 
+  test("external-storage foundation: Postgres records owners and keeps restricted artifacts out of other readers' listings", async () => {
+    expect.hasAssertions();
+    const ownerIdentity = {
+      apiToken: managedTestKey("postgres-owner"),
+      installationId: `postgres-owner-${randomUUID()}`,
+    };
+    const server = await startInProcessExternalStorageServer(
+      environment,
+      ownerIdentity,
+    );
+    const [kept, shared] = await Promise.all([
+      publishNew(server.baseUrl, ownerIdentity.apiToken, {
+        content: "<p>kept</p>",
+        idempotencyKey: `owner-kept-${randomUUID()}`,
+        name: "Kept page",
+      }),
+      publishNew(server.baseUrl, ownerIdentity.apiToken, {
+        content: "<p>shared</p>",
+        idempotencyKey: `owner-shared-${randomUUID()}`,
+        name: "Shared page",
+      }),
+    ]);
+    const owner = managedTestPrincipal(ownerIdentity.apiToken).principalId;
+    const projectId = kept.body.artifact.projectId;
+    const database = await PostgresDatabase.open({
+      maxConnections: 2,
+      url: Redacted.make(environment.databaseUrl),
+    }, "validate");
+    try {
+      const repository = await PostgresArtifactRepository.open(
+        database,
+        ownerIdentity.installationId,
+      );
+      expect((await repository.findArtifact(projectId, kept.body.artifact.id))
+        ?.ownerPrincipalId).toBe(owner);
+
+      const restrict = {
+        accessSetting: "restricted",
+        expectedAccessSetting: "public_link",
+        artifactId: kept.body.artifact.id,
+        authorizedByPrincipalId: null,
+        createdAt: new Date().toISOString(),
+        expectedCurrentVersionId: kept.body.version.id,
+        idempotencyKey: `owner-restrict-${randomUUID()}`,
+        inputDigest: "owner-restrict",
+        principalId: owner,
+        projectId,
+      } as const;
+      expect((await repository.changeAccessSetting(restrict)).artifact.accessSetting)
+        .toBe("restricted");
+      const replayed = await repository.changeAccessSetting(restrict);
+      expect(replayed).toMatchObject({
+        artifact: {accessSetting: "restricted"},
+        replayed: true,
+      });
+
+      await expect(repository.changeAccessSetting({
+        ...restrict,
+        accessSetting: "account_required",
+        idempotencyKey: `stale-access-${randomUUID()}`,
+        inputDigest: "stale-access",
+      })).rejects.toMatchObject({_tag: "ArtifactMutationConflict"});
+      expect((await repository.findArtifact(projectId, kept.body.artifact.id))
+        ?.accessSetting).toBe("restricted");
+
+      const listedFor = async (
+        restrictedScope: Parameters<typeof repository.listArtifacts>[0]["restrictedScope"],
+      ): Promise<readonly string[]> =>
+        (await repository.listArtifacts({
+          comments: "all",
+          cursor: null,
+          limit: 10,
+          projectId,
+          restrictedScope,
+          sort: "newest",
+          tags: [],
+        })).items.map(({name}) => name).toSorted();
+      expect(await listedFor({kind: "none"})).toEqual(["Shared page"]);
+      expect(await listedFor({kind: "owned", principalId: "member_someone_else"}))
+        .toEqual(["Shared page"]);
+      expect(await listedFor({kind: "owned", principalId: owner}))
+        .toEqual(["Kept page", "Shared page"]);
+      expect(await listedFor({kind: "all"})).toEqual(["Kept page", "Shared page"]);
+      expect((await repository.findArtifact(projectId, shared.body.artifact.id))
+        ?.accessSetting).toBe("public_link");
+
+      // An administrator hands the restricted page to another member.
+      const transferred = await repository.transferOwnership({
+        artifactId: kept.body.artifact.id,
+        authorizedByPrincipalId: null,
+        createdAt: new Date().toISOString(),
+        expectedCurrentVersionId: kept.body.version.id,
+        idempotencyKey: `owner-transfer-${randomUUID()}`,
+        inputDigest: "owner-transfer",
+        ownerPrincipalId: "member_new_owner",
+        principalId: "member_administrator",
+        projectId,
+      });
+      expect(transferred.artifact).toMatchObject({
+        accessSetting: "restricted",
+        ownerPrincipalId: "member_new_owner",
+      });
+      expect(await listedFor({kind: "owned", principalId: "member_new_owner"}))
+        .toEqual(["Kept page", "Shared page"]);
+      expect(await listedFor({kind: "owned", principalId: owner}))
+        .toEqual(["Shared page"]);
+
+      // A restricted artifact is left out of the Git history estimate, and
+      // the claim step's sweep for restricted mirror jobs runs cleanly.
+      expect((await repository.estimateProjectGitHistory(projectId, {
+        fileCopyBytes: 1_000_000,
+        versionCopyBytes: 1_000_000,
+      })).repositories).toBe(1);
+      const now = new Date();
+      expect(await repository.claimGitHistoryJob(
+        now.toISOString(),
+        new Date(now.getTime() + 45_000).toISOString(),
+      )).toBeNull();
+    } finally {
+      await database.close();
+      await server.stop();
+    }
+  });
+
   test("external-storage foundation: Postgres serves the dispatch mailbox, lease reclaim, and consumptive comment listings", async () => {
     expect.hasAssertions();
     const dispatchIdentity = {
@@ -2350,6 +2589,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
         installationId: dispatchIdentity.installationId,
         note: "Fix both before the review.",
         projectId: defaultProjectId,
+        restrictedScope: {kind: "all"},
         sender,
         threadIds: [firstThreadId, secondThreadId],
       });
@@ -2368,6 +2608,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
         installationId: dispatchIdentity.installationId,
         note: "Fix both before the review.",
         projectId: defaultProjectId,
+        restrictedScope: {kind: "all"},
         sender,
         threadIds: [firstThreadId, secondThreadId],
       });
@@ -2403,6 +2644,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
         installationId: dispatchIdentity.installationId,
         note: null,
         projectId: defaultProjectId,
+        restrictedScope: {kind: "all"},
         sender,
         threadIds: [secondThreadId, thirdThreadId],
       })).rejects.toMatchObject({_tag: "InvalidDispatch"});
@@ -2466,6 +2708,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
         installationId: dispatchIdentity.installationId,
         note: null,
         projectId: defaultProjectId,
+        restrictedScope: {kind: "all"},
         sender,
         threadIds: [thirdThreadId],
       });
@@ -2626,6 +2869,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
         installationId: identity.installationId,
         note: null,
         projectId: defaultProjectId,
+        restrictedScope: {kind: "all"},
         sender,
         threadIds: [threadId],
       });

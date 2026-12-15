@@ -1318,7 +1318,7 @@ requirements:
 
   - id: AUTH-002
     kind: behavior
-    behavior: Account required is the default read setting and permits every admitted standalone installation member to read the artifact.
+    behavior: Account required is the default read setting and permits every admitted standalone installation member to read the artifact; an artifact its owner or an administrator made restricted (VIS-002) is readable only by its owner and administrators.
     owner: authorization
     source: {file: artifact-server-product-spec.html, anchor: sharing}
     acceptance:
@@ -1420,7 +1420,7 @@ requirements:
 
   - id: AUTH-008
     kind: security
-    behavior: Every admitted human member can manage artifacts in the installation's projects; service principals act only within explicit capabilities.
+    behavior: Every admitted human member can manage artifacts in the installation's projects, except restricted artifacts, which only their owner and administrators manage (VIS-002); service principals act only within explicit capabilities.
     owner: authorization
     source: {file: artifact-server-product-spec.html, anchor: sharing}
     acceptance:
@@ -1590,7 +1590,7 @@ requirements:
     source: {file: artifact-server-product-spec.html, anchor: sharing}
     acceptance:
       behavior: {id: AUTH-018-B, description: "Page across projects, inspect project, artifact, current-version and public-URL context, make one or up to 100 selected links private, retry stale items, and observe one normal visibility action per successful item plus denial of new public origin bytes."}
-      failure: {id: AUTH-018-F, description: "Deny non-administrators and oversized or duplicate bulk requests, preserve per-item stale-version protection, report partial failures without rolling back successful items, and never promise recall of downloaded or external cached copies."}
+      failure: {id: AUTH-018-F, description: "Deny non-administrators and oversized or duplicate bulk requests, reject a stale version or changed access without widening a restriction on the same version, report partial failures without rolling back successful items, and never promise recall of downloaded or external cached copies."}
     deployments: *all
     status: behavior_verified
     depends_on: [AUTH-007, AUTH-008, AUD-001]
@@ -1889,6 +1889,159 @@ requirements:
         result: pass
         run: project/evidence/local-foundation.json
         recorded_at: "2026-12-14T01:04:59.392Z"
+  - id: AUTH-040
+    kind: security
+    behavior: With generic OIDC issuer group roles configured, each browser sign-in and each OIDC MCP access token admits, restores, promotes, or demotes the person to the role their reported groups grant, an administrator group outranking a member group; a reported groups claim with no configured group refuses admission and deactivates an active member.
+    owner: authorization
+    source: {file: oidc-interactive-login-spec.md, anchor: issuer-group-roles}
+    acceptance:
+      behavior: {id: AUTH-040-B, description: "Through a real stub OIDC provider, groups admit an administrator and a member, a later sign-in promotes one and demotes the other while an open session follows its member's role, and a person who leaves every group and rejoins returns as the same member."}
+      failure: {id: AUTH-040-F, description: "A person whose ID token does not assert email_verified true is not admitted through groups; a person whose reported groups name no configured group is refused with IDENTITY_ADMISSION_DENIED, deactivated, and signed out with no cookie issued; the bootstrap email admits no one outside the groups; a groups claim that is not a list of strings fails as IDENTITY_PROVIDER_FAILURE without creating a member."}
+    deployments: [single_server, kubernetes]
+    status: implementing
+    proof_gap: Node conformance tests prove browser sign-in against a real stub OIDC provider and MCP tokens against a real stub issuer on compact storage; the full-gate Keycloak run proves a real Group Membership mapper names groups as configured. No Postgres-backed sign-in with group roles and no deployment evidence run is recorded yet.
+    depends_on: [AUTH-019, AUTH-028]
+    evidence: []
+
+  - id: AUTH-041
+    kind: security
+    behavior: Under issuer group roles, a browser sign-in or MCP access token that carries no groups claim reports no group information; an active member keeps their role and status, and no one is admitted or restored on it.
+    owner: authorization
+    source: {file: oidc-interactive-login-spec.md, anchor: issuer-group-roles}
+    acceptance:
+      behavior: {id: AUTH-041-B, description: "An active administrator and an active member each sign in without the groups claim and keep their role, status, and member records unchanged."}
+      failure: {id: AUTH-041-F, description: "Without the groups claim, the bootstrap email on an empty installation, an unknown person, and a member deactivated by their groups are each refused, and no member is created or restored."}
+    deployments: [single_server, kubernetes]
+    status: implementing
+    proof_gap: Node conformance tests prove the browser path and the MCP path on compact storage. No deployment evidence run is recorded yet.
+    depends_on: [AUTH-040]
+    evidence: []
+
+  - id: AUTH-042
+    kind: security
+    behavior: Issuer group mapping, at sign-in and in directory sync, never demotes or deactivates the last active administrator and never changes the local-owner administrator; those members keep their role and status, and the last administrator can still sign in.
+    owner: authorization
+    source: {file: oidc-interactive-login-spec.md, anchor: issuer-group-roles}
+    acceptance:
+      behavior: {id: AUTH-042-B, description: "The only administrator signs in with groups that would demote and then remove them and stays an active administrator with a working session; once another person's groups make them an administrator, the first person's next sign-in applies their groups."}
+      failure: {id: AUTH-042-F, description: "A directory pass that names no eligible administrator retains the last active administrator and reports it as retained, lets them leave only after the directory names another administrator, and never deactivates the local-owner administrator of a local-owner installation."}
+    deployments: [single_server, kubernetes]
+    status: implementing
+    proof_gap: Node conformance tests prove both paths on compact storage through the same guarded repository operations AUTH-032 proves on Postgres; no Postgres-backed group-mapping race test and no deployment evidence run is recorded yet.
+    depends_on: [AUTH-032, AUTH-040]
+    evidence: []
+
+  - id: AUTH-043
+    kind: behavior
+    behavior: While issuer group roles are configured, the identity provider's groups are the only source of admission, role, and reactivation; the members API reports membershipSource issuer-groups, Settings says so and hides admission, role, and reactivation controls, and renaming and deactivation stay available.
+    owner: authorization
+    source: {file: oidc-interactive-login-spec.md, anchor: issuer-group-roles}
+    acceptance:
+      behavior: {id: AUTH-043-B, description: "The members API reports issuer-groups; an administrator renames a member and deactivates them, which ends their session at once, and the member's next group-admitted sign-in restores the same member."}
+      failure: {id: AUTH-043-F, description: "Manual admission, a role change, and reactivation each answer 409 IDENTITY_CONFLICT naming the identity provider's groups, and no member record changes; configuration combining group roles with automatic admission or an email domain list is refused at startup."}
+    deployments: [single_server, kubernetes]
+    status: implementing
+    proof_gap: A Node conformance test proves the API contract and a Playwright test proves the Settings presentation on compact storage. No deployment evidence run is recorded yet.
+    depends_on: [AUTH-031, AUTH-032, AUTH-037, AUTH-040]
+    evidence: []
+
+  - id: AUTH-044
+    kind: security
+    behavior: The Keycloak directory sync reads every configured group completely with a least-privilege client-credentials service account before writing, then admits, restores, re-roles, and deactivates members to match under the AUTH-042 rules; a missing or empty group, a failed, timed-out, or redirected request, repeating pages, or no eligible user changes nothing.
+    owner: authorization
+    source: {file: oidc-interactive-login-spec.md, anchor: directory-sync}
+    acceptance:
+      behavior: {id: AUTH-044-B, description: "Against a stub Keycloak over real HTTP, more members than one admin page are admitted with administrators winning, the read continues until an empty page, a second pass is unchanged, and the outcome is one summary report."}
+      failure: {id: AUTH-044-F, description: "A missing group, a token failure, a failed page, an empty configured group, no eligible user, a wrong secret, and repeating pages each change nothing; a server that caps pages below the requested size is read to the end; a redirected token request fails without the secret reaching the redirect target."}
+    deployments: [single_server, kubernetes]
+    status: implementing
+    proof_gap: Node conformance tests prove the sync against a stub Keycloak on compact storage; the external-storage integration test drives the compiled CLI against Postgres, and the full-gate Keycloak run syncs a real realm with a service account holding only view-users and query-groups. The Helm CronJob is proved only by static rendering, and no deployment evidence run is recorded yet.
+    depends_on: [AUTH-040, AUTH-042]
+    evidence: []
+
+  - id: VIS-001
+    kind: behavior
+    behavior: Every artifact records its owner, the principal that committed its first version; artifacts that existed before the owner was recorded take the publisher of their version 1.
+    owner: authorization
+    source: {file: decisions/0035-artifact-owner-and-restricted-access.md, anchor: decision}
+    acceptance:
+      behavior: {id: VIS-001-B, description: "Publish through a member-bound API key and a service key and observe each creator recorded as owner; upgrade a database without the owner column and observe every artifact backfilled from its version 1 publisher."}
+      failure: {id: VIS-001-F, description: "Republishing, restoring, and changing tags or access through another member never change the recorded owner, and running the owner migration again never overwrites an owner that is already recorded."}
+    deployments: *all
+    status: implementing
+    proof_gap: VIS-001-B and VIS-001-F run against the local SQLite server. The D1 runtime test proves the upgrade backfill from the previous revision, and the Postgres runtime test proves recorded owners in CI; neither is recorded as deployment evidence. Publishing through a browser session or MCP OAuth is covered only through the shared application service.
+    depends_on: [AUTH-001, AUTH-008]
+    evidence: []
+
+  - id: VIS-002
+    kind: security
+    behavior: An opt-in restricted access setting limits one artifact to its owner and installation administrators. Every artifact read passes one application-layer gate, so on every read path any other caller, including service principals with artifact:read or artifact:manage:any, gets exactly the answer an unknown artifact gets; restricted and public_link are exclusive, and sharing a restricted artifact is an explicit switch by its owner or an administrator.
+    owner: authorization
+    source: {file: decisions/0035-artifact-owner-and-restricted-access.md, anchor: one-gate-in-the-application-layer-default-deny}
+    acceptance:
+      behavior: {id: VIS-002-B, description: "The owner and an administrator reach a restricted artifact on every HTTP read route (metadata, versions, version file, media, archive, comparison, actions, comments, content sessions, preview leases), in listings, search, and sort-by-comments, through MCP, and through dispatch; switching it to account_required shows it to members and to public_link serves the public link; an administrator can restrict anyone's artifact."}
+      failure: {id: VIS-002-F, description: "Another member and a service key with every capability never see the restricted artifact in listings, search, tag filters, or sort-by-comments; every HTTP read route, every mutation including the owner handover, and every MCP read tool answers byte for byte as for an unknown artifact; an idempotent replay and a dispatch of its thread answer like unknown ones; an anonymous request answers like an account_required artifact; only the owner or an administrator can restrict; a service key cannot publish one restricted."}
+    deployments: *all
+    status: implementing
+    proof_gap: VIS-002-B and VIS-002-F run against the local SQLite server. The D1 runtime test proves a restricted artifact answers not found to a member and is listed for its owner, and the Postgres runtime test proves the listing filter in CI; neither is recorded as deployment evidence. The Review share dialog is proved by VIS-006.
+    depends_on: [AUTH-002, VIS-001, AUTH-008, SCP-008]
+    evidence: []
+
+  - id: VIS-003
+    kind: security
+    behavior: A content session, Review preview lease, or live session that serves a restricted artifact is re-checked against its holder on every read, so it serves only the owner while an active member and active administrators; another artifact that embeds a restricted artifact's content URL and every linked-source operation reach it only through the same rule.
+    owner: content-delivery
+    source: {file: decisions/0035-artifact-owner-and-restricted-access.md, anchor: issued-sessions-are-re-checked-on-every-read}
+    acceptance:
+      behavior: {id: VIS-003-B, description: "The owner and an administrator open a restricted artifact through a content session, a Review preview lease, and a linked-source live session, and each keeps serving the bytes."}
+      failure: {id: VIS-003-F, description: "Another member's content session, preview lease, and live session issued while the artifact was shared stop serving once it is restricted, even when their rows are put back after the switch; live-session, capture, and relink requests answer like an unknown artifact; a shared page that embeds the restricted page's content URL gives the member no session that loads it."}
+    deployments: *all
+    status: implementing
+    proof_gap: VIS-003-B and VIS-003-F run against the local SQLite server. Postgres and D1 use the same application gate but have no dedicated session re-check test, and no deployment evidence is recorded.
+    depends_on: [VIS-002, AUTH-014, AUTH-015]
+    evidence: []
+
+  - id: VIS-004
+    kind: security
+    behavior: The Git history mirror never receives a restricted artifact. It is not mirrored, backfilled, or counted in the estimate; restricting a mirrored artifact deletes its provider repository; and a repository deleted this way is not recreated if the artifact is shared again.
+    owner: git-history
+    source: {file: decisions/0035-artifact-owner-and-restricted-access.md, anchor: the-git-history-mirror-never-receives-a-restricted-artifact}
+    acceptance:
+      behavior: {id: VIS-004-B, description: "With history enabled, a shared artifact is mirrored and issues clone credentials, while a restricted artifact and its later version are never pushed, are left out of the estimate, and get no clone credentials even for the owner."}
+      failure: {id: VIS-004-F, description: "Restricting a mirrored artifact deletes its provider repository; a later version is not pushed, sharing it again recreates nothing, and while it is restricted a member's clone request answers exactly like an unknown artifact."}
+    deployments: *all
+    status: implementing
+    proof_gap: VIS-004-B and VIS-004-F run against the local SQLite server with a recording provider. The Postgres runtime test proves the estimate and the claim-step sweep in CI. The D1 restriction path runs its withdrawal statements in the runtime test, but no D1 test drives the mirror worker, and no real provider run or deployment evidence is recorded. Clones made before the switch cannot be recalled.
+    depends_on: [VIS-002, GIT-001]
+    evidence: []
+
+  - id: VIS-005
+    kind: security
+    behavior: Deactivating an owner exposes nothing, since the artifact stays restricted, administrators still see it, and the deactivated owner's sessions stop serving; only an administrator hands an artifact to another active member, and the handover is recorded as a change_access action.
+    owner: authorization
+    source: {file: decisions/0035-artifact-owner-and-restricted-access.md, anchor: owners-who-leave}
+    acceptance:
+      behavior: {id: VIS-005-B, description: "After the owner is deactivated an administrator still lists and reads the restricted artifact, hands it to another member, who then sees and manages it, and the action history records the handover."}
+      failure: {id: VIS-005-F, description: "The owner and other members cannot hand an artifact over; an administrator cannot hand it to a service principal, an inactive member, or an unknown id; after deactivation members still cannot see it and the owner's content session stops serving; a former owner reactivated after the handover sees nothing."}
+    deployments: *all
+    status: implementing
+    proof_gap: VIS-005-B and VIS-005-F run against the local SQLite server. The D1 runtime test proves the handover and its refusals on D1, and the Postgres runtime test proves the repository handover in CI; neither is recorded as deployment evidence. The Review handover control is proved by VIS-006.
+    depends_on: [VIS-002, AUTH-028, AUTH-030]
+    evidence: []
+
+  - id: VIS-006
+    kind: behavior
+    behavior: Review offers the restricted setting only to the principals the server lets restrict an artifact, its owner and administrators acting directly, and shows every viewer the artifact's owner; administrators hand an artifact to another active member from its Details panel and see the server's answer, including a refusal, in plain words.
+    owner: authorization
+    source: {file: decisions/0035-artifact-owner-and-restricted-access.md, anchor: owners-who-leave}
+    acceptance:
+      behavior: {id: VIS-006-B, description: "The owner sees Only me in Share and their own ownership in Details; an administrator sees the restricted option for another member's artifact, restricts it, and hands it to another active member from Details, after which Details shows the new owner the server returned and the new owner reaches the artifact."}
+      failure: {id: VIS-006-F, description: "A member who does not own an artifact is offered no restricted option, with no gap where it would be, and no handover control; when the chosen member is deactivated or the artifact moves to another version before the administrator confirms, the dialog states the refusal plainly, nothing changes, and a retry after the reload succeeds."}
+    deployments: *all
+    status: implementing
+    proof_gap: VIS-006-B and VIS-006-F run in Chromium against the local SQLite server. Review is the same bundle on every deployment, but no deployment evidence is recorded.
+    depends_on: [VIS-002, VIS-005, CMT-015]
+    evidence: []
 
   - id: SEC-001
     kind: security
@@ -4466,7 +4619,7 @@ requirements:
     source: {file: artifact-server-product-spec.html, anchor: scope}
     acceptance:
       behavior: {id: SCP-008-B, description: "Confirm that admitted human members can read and manage artifacts in every project while service mutations require explicit capabilities."}
-      failure: {id: SCP-008-F, description: "A project or artifact cannot create an undocumented reader ACL or inherit Plannotator workspace membership."}
+      failure: {id: SCP-008-F, description: "A project or artifact cannot create an undocumented reader ACL or inherit Plannotator workspace membership; the only documented artifact reader rule is the opt-in restricted setting of VIS-002 (owner and administrators)."}
     deployments: *all
     status: specified
     depends_on: [PRJ-003, AUTH-001, AUTH-006, PLN-004]

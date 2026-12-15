@@ -173,6 +173,7 @@ test.describe("Linked artifacts", () => {
       await expect(
         fixture.page.getByRole("heading", {name: "Quarterly report"}),
       ).toBeVisible();
+      await fixture.page.getByRole("tab", {name: "Details"}).click();
       await expect(fixture.page.getByRole("heading", {name: "Linked source"})).toBeVisible();
       await expect(fixture.page.getByText(sourcePath, {exact: true})).toBeVisible();
       await expect(fixture.page.getByText("In sync", {exact: true})).toBeVisible();
@@ -198,14 +199,15 @@ test.describe("Linked artifacts", () => {
       await expect(
         fixture.page.getByText("In sync", {exact: true}),
       ).toBeVisible({timeout: 30_000});
-      await expect(fixture.page.getByRole("tab", {name: "Versions 2"})).toBeVisible();
+      await expect(fixture.page.getByRole("tab", {name: "History 2"})).toBeVisible();
 
       await expect(async () => {
         expect(await versionCount(fixture, linked.artifact.id)).toBe(2);
       }).toPass();
 
       // The capture is in the artifact's own attributed history.
-      await fixture.page.getByRole("tab", {name: "Activity"}).click();
+      await fixture.page.getByRole("tab", {name: "History"}).click();
+      await fixture.page.getByRole("button", {name: "Activity"}).click();
       await expect(
         fixture.page.getByText("Captured linked file", {exact: true}),
       ).toBeVisible();
@@ -222,6 +224,7 @@ test.describe("Linked artifacts", () => {
       await expect(
         fixture.page.getByRole("heading", {name: "Quarterly report"}),
       ).toBeVisible();
+      await fixture.page.getByRole("tab", {name: "Details"}).click();
       const liveButton = fixture.page.getByRole("button", {name: "Open live file"});
       await expect(liveButton).toBeVisible();
 

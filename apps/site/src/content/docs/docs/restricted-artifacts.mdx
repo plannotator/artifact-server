@@ -1,0 +1,109 @@
+---
+title: Restricted artifacts
+description: Keep an artifact to yourself and the administrators, and know what that does and does not protect.
+---
+
+Each artifact has one access setting. The setting controls who can find and open the artifact.
+
+| Setting | Label in **Share** | Who can find and open the artifact |
+| --- | --- | --- |
+| `restricted` | **Only me** | The owner and the installation administrators. |
+| `account_required` | **Signed-in members** | Every member of the installation. This is the default. |
+| `public_link` | **Public link** | Every member. Also anyone who can reach the server and has the link, for the current version only. |
+
+The owner is the person who published the first version of the artifact. Artifacts that existed before owners were recorded have the publisher of their version 1 as owner.
+
+## Restrict an artifact
+
+Use one of these methods:
+
+- In Review, select **Share**, then **Manage access**, then **Only me**. Check the version shown and save the change.
+- With MCP, call `artifact_set_visibility` with `accessSetting: "restricted"`.
+- With the HTTP API, send `PATCH /api/v1/artifacts/<id>/access` with `{"accessSetting": "restricted", "expectedCurrentVersionId": "<version>"}`.
+
+For an HTTP change based on a previous read, include the optional `expectedAccessSetting` field with the access setting you saw, such as `"account_required"`. If either the current version or that access setting has changed, the server rejects the update. Read the artifact again before choosing a new setting. Review checks both values when you save.
+
+To publish a new artifact as restricted, set `accessSetting` to `restricted` when you commit the upload.
+
+Only the owner or an administrator can change an artifact to or from restricted. A member who can manage other artifacts cannot do it for an artifact that they do not own. Review shows the option only to the owner and to administrators. For an administrator who is not the owner, the option is **Only the owner**.
+
+In Review, the **Details** tab shows the owner of the artifact.
+
+## Make public links private
+
+An administrator can open **Settings** → **Public links** to stop public access. **Review** opens the listed version with its discussion. **Open raw** follows the public address to the current release. Check the project and version, especially when two artifacts have the same name.
+
+Select up to 100 releases across pages and choose **Make private**. Check the list before confirming. Signed-in members keep access. Downloaded copies cannot be recalled.
+
+If a release changed, select **Retry failed** to review the updates. The retry skips successful changes. It also leaves a release alone if someone already made it private or restricted.
+
+## Who sees a restricted artifact
+
+| Caller | Result |
+| --- | --- |
+| The owner, through the browser, MCP, or their own API key | Sees and manages the artifact. |
+| An administrator, through the browser or MCP sign-in | Sees and manages the artifact. |
+| An administrator's API key | Does not see it. An API key is a delegated credential. |
+| Other members | Do not see it. |
+| Service API keys, also with `artifact:read` or `artifact:manage:any` | Do not see it. |
+| A person who is not signed in | Gets the sign-in answer, the same as for an `account_required` artifact. |
+
+For a caller that cannot see it, the artifact does not exist. It is not in lists, search results, tag filters, or comment counts. Every request for it, by the API, MCP, or the CLI, gets the same answer as an artifact ID that does not exist. This applies to versions, files, downloads, comparisons, history, comments, and agent dispatches.
+
+Comments on a restricted artifact are restricted too. Only the owner or an administrator can send its comment threads to an agent. The agent reads the threads with its own credentials, so an agent that uses a service key cannot read them.
+
+Service keys cannot publish a new restricted artifact, because the service would own an artifact that it cannot see. In local-owner mode there is one person, so MCP does not offer the setting.
+
+## Open tabs and content sessions
+
+When an artifact becomes restricted, other people's open content sessions and Review previews stop at once. The server also checks who holds the session each time it serves a file. A session serves a restricted artifact only to the owner, while the owner is an active member, and to active administrators.
+
+Another artifact can contain a link or an iframe that points at a restricted artifact. That does not give access. The content host serves the files only with a session for that exact version, and a member who cannot see the artifact cannot get that session.
+
+## Public links
+
+A restricted artifact never has a working public link. To share it outside the installation, change it to **Public link**. That also makes it visible to every member.
+
+When you change a public artifact to restricted, new public requests stop at once. Copies that people already downloaded, or that a cache outside Artifact Server keeps, cannot be recalled.
+
+## Git history
+
+If an administrator enabled Git history for the project, Artifact Server copies each artifact to a Git repository at the provider. A restricted artifact is never copied.
+
+When you restrict an artifact that was already copied, Artifact Server deletes its Git repository at the provider. Do not use Git history as the record for a restricted artifact:
+
+- Clones that people made before the change cannot be recalled.
+- A clone credential that was issued before the change stays valid until it expires, at most one hour, but the repository is gone.
+- If you share the artifact again later, its Git repository is not created again. The saved versions in Artifact Server stay complete.
+
+## When the owner leaves
+
+When an administrator deactivates the owner, the artifact stays restricted. Members still cannot see it. The former owner's API keys and open content sessions stop working.
+
+Administrators still see the artifact. An administrator can change its access setting, delete it, or give it to another active member.
+
+To give the artifact to another member in Review:
+
+1. Open the artifact and select the **Details** tab.
+2. In the **Owner** row, select **Change**.
+3. Select the new owner, then select **Change owner**.
+
+The list shows only active members. If the member is deactivated, or the artifact gets a new current version before you confirm, Review shows why and changes nothing. Try again after Review reloads the artifact.
+
+With the HTTP API:
+
+```http
+PUT /api/v1/artifacts/<id>/owner
+Idempotency-Key: <unique key>
+Content-Type: application/json
+
+{"ownerPrincipalId": "<member id>", "expectedCurrentVersionId": "<version>"}
+```
+
+Only an administrator can do this. The new owner must be an active member. A service key, an inactive member, or an unknown ID is refused. The action history records the change as an access change. On a restricted artifact, the previous owner's content sessions end at once. If the previous owner is activated again later, they do not see the artifact unless they own it.
+
+## What restricted does not do
+
+- It does not encrypt the artifact. Server operators can still read the files, and backups contain them.
+- It does not recall copies that people downloaded or cloned before the change.
+- It does not give access to named people or groups. An artifact is visible to its owner and the administrators, or to every member.

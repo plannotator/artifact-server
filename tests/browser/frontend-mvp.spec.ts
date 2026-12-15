@@ -122,19 +122,25 @@ test.describe("Artifact Server frontend MVP", () => {
         "↑",
         "J",
         "↓",
+        "/",
         "[",
         "]",
+        "C",
         "F",
+        "?",
         "Esc",
-        "⌘ / Ctrl",
+        "Shift",
+        "Enter",
+        await fixture.page.evaluate(() => /Mac|iPhone|iPad/u.test(navigator.platform) ? "⌘" : "Ctrl"),
         "\\",
       ]);
       await fixture.page.keyboard.press("Escape");
       await expect(shortcutMap).toBeHidden();
+      await fixture.page.getByRole("tab", {name: "Details"}).click();
       const accessRow = fixture.page.locator(".as-inspector-row").filter({
         hasText: "access",
       });
-      await expect(accessRow.getByText("private", {exact: true})).toBeVisible();
+      await expect(accessRow.getByText("members", {exact: true})).toBeVisible();
       await expect(accessRow.getByText("Account required", {exact: true})).toHaveCount(0);
       const reviewFrame = fixture.page.frameLocator(".as-artifact-frame");
       const preview = reviewFrame.frameLocator("iframe");
@@ -142,20 +148,21 @@ test.describe("Artifact Server frontend MVP", () => {
         .toBeVisible();
 
       const annotateMode = fixture.page.getByRole("button", {
-        name: /^Annotate mode:/u,
+        name: /^Annotate mode$/u,
       });
       await expect(annotateMode).toHaveAttribute("aria-pressed", "true");
       await preview.locator("#review-native-action").focus();
       await fixture.page.keyboard.press("Escape");
       const interactMode = fixture.page.getByRole("button", {
-        name: /^Interact mode:/u,
+        name: /^Interact mode$/u,
       });
-      await expect(interactMode).toHaveAttribute("aria-pressed", "false");
+      await expect(interactMode).toHaveAttribute("aria-pressed", "true");
+      await expect(annotateMode).toHaveAttribute("aria-pressed", "false");
       await preview.locator("#review-native-action").click();
       await expect(preview.locator("#review-native-action"))
         .toHaveAttribute("data-clicked", "true");
-      await expect(reviewFrame.getByPlaceholder("Add a comment...")).toHaveCount(0);
-      await interactMode.click();
+      await expect(fixture.page.getByRole("textbox", {name: "Comment on selection"})).toHaveCount(0);
+      await annotateMode.click();
       await expect(annotateMode).toHaveAttribute("aria-pressed", "true");
 
       const catalog = fixture.page.getByRole("complementary", {
@@ -166,7 +173,7 @@ test.describe("Artifact Server frontend MVP", () => {
       );
       await expect(fixture.page.getByRole("separator", {
         name: "Artifact catalog width",
-      })).toHaveAttribute("aria-valuenow", "336");
+      })).toHaveAttribute("aria-valuenow", "248");
       const catalogBeforeResize = await catalog.boundingBox();
       const catalogHitBeforeResize = await catalogResizeHit.boundingBox();
       expect(catalogBeforeResize).not.toBeNull();
@@ -202,7 +209,7 @@ test.describe("Artifact Server frontend MVP", () => {
       );
       await expect(fixture.page.getByRole("separator", {
         name: "Artifact inspector width",
-      })).toHaveAttribute("aria-valuenow", "352");
+      })).toHaveAttribute("aria-valuenow", "340");
       const inspectorBeforeResize = await inspector.boundingBox();
       const inspectorHitBeforeResize = await inspectorResizeHit.boundingBox();
       expect(inspectorBeforeResize).not.toBeNull();
@@ -273,12 +280,14 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect(catalog).toBeVisible();
 
       await fixture.page.setViewportSize({height: 720, width: 1024});
+      await fixture.page.getByRole("button", {name: "Open inspector"}).click();
       await expect(fixture.page.locator('.as-panel-assembly[data-side="right"]'))
         .toHaveCSS("position", "absolute");
       await expect.poll(async () =>
         (await fixture.page.locator(".as-preview-panel").boundingBox())?.width ?? 0
       ).toBeGreaterThan(600);
       await fixture.page.setViewportSize({height: 720, width: 680});
+      await fixture.page.getByRole("button", {name: "Open artifact catalog"}).click();
       await expect(fixture.page.locator('.as-panel-assembly[data-side="left"]'))
         .toHaveCSS("position", "absolute");
       await fixture.page.setViewportSize({height: 720, width: 1280});
@@ -287,10 +296,10 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect(preview.locator("[data-plannotator-pinpoint-box]"))
         .toBeVisible();
       await preview.locator("#review-target").click();
-      const composer = reviewFrame.getByPlaceholder("Add a comment...");
+      const composer = fixture.page.getByRole("textbox", {name: "Comment on selection"});
       await expect(composer).toBeVisible();
       await composer.fill("Make the release status easier to scan.");
-      await reviewFrame.getByRole("button", {name: "Save"}).click();
+      await fixture.page.getByRole("button", {name: "Post comment"}).click();
 
       await expect(fixture.page.getByRole("tab", {name: /Comments.*1/u}))
         .toHaveAttribute("aria-selected", "true");
@@ -464,15 +473,16 @@ test.describe("Artifact Server frontend MVP", () => {
         name: "Interact mode",
         exact: true,
       });
+      await expect(focusInteractMode).toHaveAttribute("aria-pressed", "true");
+      await fixture.page.getByRole("button", {name: "Annotate mode", exact: true}).click();
       await expect(focusInteractMode).toHaveAttribute("aria-pressed", "false");
-      await focusInteractMode.click();
       const focusComments = fixture.page.getByRole("complementary", {name: "Comments"});
       await expect(focusComments).toBeHidden();
       await preview.locator("#review-native-action").click();
-      const focusComposer = reviewFrame.getByPlaceholder("Add a comment...");
+      const focusComposer = fixture.page.getByRole("textbox", {name: "Comment on selection"});
       await expect(focusComposer).toBeVisible();
       await focusComposer.fill("Keep the full-screen canvas uninterrupted.");
-      await reviewFrame.getByRole("button", {name: "Save"}).click();
+      await fixture.page.getByRole("button", {name: "Post comment"}).click();
       await expect(focusComments).toBeHidden();
       await fixture.page.locator(".as-preview-panel").focus();
       await fixture.page.keyboard.press("]");
@@ -498,9 +508,10 @@ test.describe("Artifact Server frontend MVP", () => {
       });
       await viewerControls.hover();
       await fixture.page.getByRole("button", {name: "Hide viewer controls"}).click();
-      await expect(restoreViewerControls).toHaveCSS("opacity", "0");
-      await expect(restoreViewerControls).toHaveCSS("pointer-events", "none");
-      await expect(viewerControlsDock).toHaveCSS("width", "12px");
+      await expect(restoreViewerControls).toBeInViewport({ratio: 1});
+      await expect(restoreViewerControls).toHaveCSS("pointer-events", "auto");
+      await expect(viewerControlsDock).toHaveAttribute("data-collapsed", "true");
+      await expect(fixture.page.getByRole("button", {name: "Exit full screen"})).toBeInViewport({ratio: 1});
       await expect(viewerControlsElement).toHaveCSS("pointer-events", "none");
       await expect(viewerControlsElement).toHaveCSS("visibility", "hidden");
       await fixture.page.keyboard.press("Escape");
@@ -524,7 +535,7 @@ test.describe("Artifact Server frontend MVP", () => {
       await viewerControls.hover();
       await fixture.page.getByRole("button", {name: "Hide viewer controls"}).click();
       await fixture.page.mouse.move(100, 100);
-      await expect(restoreViewerControls).toHaveCSS("opacity", "0");
+      await expect(restoreViewerControls).toBeInViewport({ratio: 1});
       await fixture.page.keyboard.press("Control+Backslash");
       await expect(viewerControlsDock).toHaveAttribute("data-collapsed", "false");
       await expect(viewerControls).toBeVisible();
@@ -550,8 +561,11 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect(fixture.page.getByRole("button", {name: "Full screen"})).toBeVisible();
 
       await fixture.page.getByRole("tab", {name: /Files/u}).click();
-      await expect(fixture.page.getByText("index.html", {exact: true})).toBeVisible();
-      await fixture.page.getByRole("tab", {name: /Versions/u}).click();
+      await expect(fixture.page.getByRole("region", {name: "Selected file"})
+        .getByText("index.html", {exact: true})).toBeVisible();
+      await expect(fixture.page.getByRole("list", {name: "Version files"})
+        .getByRole("button", {name: /index\.html/u})).toHaveAttribute("aria-current", "true");
+      await fixture.page.getByRole("tab", {name: /History/u}).click();
       await expect(fixture.page.getByRole("button", {name: /Version 2/u}))
         .toHaveAttribute("aria-current", "true");
       await expect(fixture.page.locator('a[href^="/projects"], a[href^="/workbench"]'))
@@ -605,15 +619,11 @@ test.describe("Artifact Server frontend MVP", () => {
         .analyze();
       expect(accessibility.violations).toEqual([]);
 
-      await expect(fixture.page.getByRole("button", {name: /^Annotate mode:/u}))
+      await expect(fixture.page.getByRole("button", {name: /^Annotate mode$/u}))
         .toHaveAttribute("aria-pressed", "true");
       await preview.locator("#review-theme-target").click();
-      const themedCommentPopover = reviewFrame.locator('[data-comment-popover="true"]');
-      await expect(themedCommentPopover).toBeVisible();
-      const themedCommentSurface = reviewFrame.locator([
-        '[data-comment-popover="true"] [role="dialog"]',
-        '[data-comment-popover="true"].bg-popover',
-      ].join(", "));
+      const themedCommentSurface = fixture.page.locator(".as-selection");
+      await expect(reviewFrame.locator('[data-comment-popover="true"]')).toHaveCount(0);
       await expect(themedCommentSurface).toBeVisible();
       const darkPopoverBackground = await themedCommentSurface.evaluate(
         (node) => getComputedStyle(node).backgroundColor,
@@ -621,7 +631,7 @@ test.describe("Artifact Server frontend MVP", () => {
       await fixture.page.getByRole("button", {name: "Use light theme"}).click();
       await expect(fixture.page.locator("html")).toHaveAttribute("data-review-theme", "dawn");
       await expect(reviewFrame.locator("html")).toHaveClass(/\blight\b/u);
-      await expect(themedCommentPopover).toBeVisible();
+      await expect(themedCommentSurface).toBeVisible();
       await expect.poll(() => themedCommentSurface.evaluate(
         (node) => getComputedStyle(node).backgroundColor,
       )).not.toBe(darkPopoverBackground);
@@ -631,8 +641,8 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect.poll(() => reviewFrame.locator("html").evaluate(
         (node) => getComputedStyle(node).getPropertyValue("--popover").trim(),
       )).toBe(shellPopoverColor);
-      await reviewFrame.getByPlaceholder("Add a comment...").press("Escape");
-      await expect(themedCommentPopover).toBeHidden();
+      await fixture.page.getByRole("textbox", {name: "Comment on selection"}).press("Escape");
+      await expect(themedCommentSurface).toBeHidden();
       const lightAccessibility = await new AxeBuilder({page: fixture.page})
         .exclude(".as-artifact-frame")
         .withTags(["wcag2a", "wcag2aa"])
@@ -818,12 +828,14 @@ test.describe("Artifact Server frontend MVP", () => {
       });
       await focusViewerControls.hover();
       await fixture.page.getByRole("button", {name: "Hide viewer controls"}).click();
-      await expect(focusViewerDock).toHaveAttribute("data-hover-armed", "false");
-      await expect(restoreFocusViewer).toHaveCSS("opacity", "0");
+      await expect(focusViewerDock).toHaveAttribute("data-collapsed", "true");
+      await expect(focusViewerControls).toBeHidden();
+      await expect(restoreFocusViewer).toBeInViewport({ratio: 1});
+      await expect(fixture.page.getByRole("button", {name: "Exit full screen"})).toBeInViewport({ratio: 1});
       await expect.poll(() => fixture.page.locator(".as-preview-panel")
         .evaluate((node) => node.scrollLeft)).toBe(0);
       await fixture.page.mouse.move(100, 160);
-      await expect(focusViewerDock).toHaveAttribute("data-hover-armed", "true");
+      await expect(focusViewerDock).toHaveAttribute("data-collapsed", "true");
       const reviewViewport = fixture.page.viewportSize();
       expect(reviewViewport).not.toBeNull();
       await fixture.page.mouse.move((reviewViewport?.width ?? 0) - 160, 48);
@@ -861,7 +873,7 @@ test.describe("Artifact Server frontend MVP", () => {
 
       const standardDownload = fixture.page.getByRole("link", {
         exact: true,
-        name: "Download",
+        name: "Download version",
       });
       await expect(standardDownload).toBeVisible();
       await expect(standardDownload).toHaveAttribute(
@@ -890,7 +902,7 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect(focusComments).toBeHidden();
       const focusDownload = focusControls.getByRole("link", {
         exact: true,
-        name: "Download",
+        name: "Download version",
       });
       await expect(focusDownload).toHaveAttribute(
         "title",
@@ -1098,6 +1110,7 @@ test.describe("Artifact Server frontend MVP", () => {
         })}`,
       );
 
+      await fixture.page.getByRole("tab", {name: "Details"}).click();
       const headerActions = fixture.page.locator(".as-preview-header__actions");
       const headerShare = headerActions.getByRole("button", {exact: true, name: "Share"});
       const fullScreen = headerActions.getByRole("button", {name: "Full screen"});
@@ -1116,15 +1129,15 @@ test.describe("Artifact Server frontend MVP", () => {
       await headerShare.click();
       const share = fixture.page.locator(".as-share-popover[data-open]");
       await expect(share.getByRole("heading", {name: "Share fixture"})).toBeVisible();
-      await expect(share.getByText("Exact version · Version 1", {exact: true})).toBeVisible();
-      await expect(share.getByText(exactReviewLink.toString(), {exact: true})).toBeVisible();
-      await expect(share.getByText(published.body.links.artifact, {exact: true})).toBeVisible();
+      await expect(share.getByRole("heading", {name: "Review version 1"})).toBeVisible();
+      await expect(share.getByRole("textbox", {name: "Review link"})).toHaveValue(exactReviewLink.toString());
+      await expect(share.getByRole("textbox", {name: "latest link"})).toHaveValue(published.body.links.artifact);
       await expect(share.getByText(
-        "People with access to this Artifact Server can review this exact version.",
+        "Opens the discussion for people with server access.",
         {exact: true},
       )).toBeVisible();
-      await expect(share.getByText(published.body.links.version, {exact: true})).toBeVisible();
-      await expect(share.getByText("Moves when a new version is published", {exact: true}))
+      await expect(share.getByRole("textbox", {name: "raw link"})).toHaveValue(published.body.links.version);
+      await expect(share.getByText("Follows the current release, now v2 · index.html", {exact: true}))
         .toBeVisible();
       const shareAccessibility = await new AxeBuilder({page: fixture.page})
         .exclude(".as-artifact-frame")
@@ -1150,6 +1163,7 @@ test.describe("Artifact Server frontend MVP", () => {
         );
       }
 
+      await share.getByRole("button", {name: "Review with an agent"}).click();
       await expect(share.getByRole("img", {
         name: "Claude, Codex, Cursor, GitHub Copilot, Pi, and OpenCode",
       })).toBeVisible();
@@ -1169,8 +1183,7 @@ test.describe("Artifact Server frontend MVP", () => {
         expect(agentPrompt).toContain("artifactserver connect");
       }
 
-      await share.getByRole("button", {name: "Connect MCP"}).click();
-      await expect(share.getByRole("heading", {name: "Connect MCP"})).toBeVisible();
+      await expect(share.getByRole("heading", {name: "Review with an agent"})).toBeVisible();
       await expect(share.getByText("On this computer", {exact: true})).toBeVisible();
       await expect(share.getByText("Team or remote server", {exact: true})).toBeVisible();
       await expect(share.getByText("Without MCP", {exact: true})).toBeVisible();
@@ -1185,9 +1198,9 @@ test.describe("Artifact Server frontend MVP", () => {
       await share.getByRole("button", {name: "Manage access"}).click();
       await expect(share.getByRole("heading", {name: "Artifact access"})).toBeVisible();
       await share.getByRole("radio", {name: /Public link/u}).check();
-      await share.getByRole("button", {name: "Save"}).click();
+      await share.getByRole("button", {name: "Save access for v2"}).click();
       await expect(share.getByText(
-        /The latest raw artifact is public/u,
+        /Anyone with the link can open the current release/u,
       )).toBeVisible();
       const accessRow = fixture.page.locator(".as-inspector-row").filter({hasText: "access"});
       await expect(accessRow.getByText("public", {exact: true})).toBeVisible();
@@ -1204,8 +1217,9 @@ test.describe("Artifact Server frontend MVP", () => {
       );
       await focusShare.click();
       await expect(share.getByRole("heading", {name: "Share fixture"})).toBeVisible();
-      await expect(share.getByText(exactReviewLink.toString(), {exact: true})).toBeVisible();
-      await expect(share.getByText(latest.body.links.version, {exact: true})).toHaveCount(0);
+      await expect(share.getByRole("textbox", {name: "Review link"})).toHaveValue(exactReviewLink.toString());
+      await expect(share.getByRole("textbox", {name: "raw link"})).toHaveValue(published.body.links.version);
+      await expect(share.getByRole("textbox", {name: "raw link"})).not.toHaveValue(latest.body.links.version);
       await share.getByRole("button", {name: "Close Share"}).click();
       await exitFullScreen.click();
     } finally {
@@ -1294,7 +1308,7 @@ test.describe("Artifact Server frontend MVP", () => {
         .toBeVisible();
       await expect(brokenFallback.getByText("image/png", {exact: true})).toBeVisible();
       await expect(fixture.page.getByRole("button", {name: "Retry preview"})).toBeVisible();
-      await expect(fixture.page.getByRole("link", {name: "Download file"})).toBeVisible();
+      await expect(brokenFallback.getByRole("link", {name: "Download file"})).toBeVisible();
 
       await fixture.page.locator(".as-file-list button")
         .filter({hasText: "bundle/archive.zip"}).click();
@@ -1314,7 +1328,7 @@ test.describe("Artifact Server frontend MVP", () => {
       );
       await expect(fixture.page.getByRole("heading", {name: "File not found"}))
         .toBeVisible();
-      await expect(fixture.page.getByText("missing/not-in-manifest.png", {exact: true}))
+      await expect(fixture.page.locator(".as-preview-panel__body").getByText("missing/not-in-manifest.png", {exact: true}))
         .toBeVisible();
       await expect(fixture.page.getByText("Loading preview", {exact: true}))
         .toHaveCount(0);
@@ -1412,6 +1426,7 @@ test.describe("Artifact Server frontend MVP", () => {
 
       await localLogin(fixture);
       await expect(fixture.page.getByRole("heading", {name: "Workflow fixture"})).toBeVisible();
+      await fixture.page.getByRole("tab", {name: "Details"}).click();
 
       await fixture.page.getByRole("button", {name: "Edit tags"}).click();
       await fixture.page
@@ -1420,24 +1435,33 @@ test.describe("Artifact Server frontend MVP", () => {
       await fixture.page.getByRole("button", {name: "Save tags"}).click();
       await expect(fixture.page.getByText("approved", {exact: true})).toBeVisible();
 
-      await fixture.page.getByRole("tab", {name: "Versions"}).click();
+      await fixture.page.getByRole("tab", {name: "History"}).click();
       await fixture.page.getByRole("button", {name: "Compare"}).click();
       await expect(fixture.page.getByRole("heading", {name: "Changed files"})).toBeVisible();
       await expect(
-        fixture.page.getByRole("tabpanel", {name: "Compare"}).getByText("payload.txt", {exact: true}),
+        fixture.page.getByRole("tabpanel", {name: "History"}).getByText("payload.txt", {exact: true}),
       ).toBeVisible();
 
-      await fixture.page.getByRole("tab", {name: "Versions"}).click();
+      await fixture.page.getByRole("tab", {name: "History"}).click();
       await fixture.page.getByRole("button", {name: "Make current"}).click();
       await fixture.page.getByRole("button", {name: "Make current", exact: true}).last().click();
       await expect(fixture.page.getByText("current", {exact: true})).toBeVisible();
 
-      await fixture.page.getByRole("tab", {name: "Activity"}).click();
+      await fixture.page.getByRole("tab", {name: "History"}).click();
+      await fixture.page.getByRole("button", {name: "Activity"}).click();
       await expect(fixture.page.getByText("Restored version")).toBeVisible();
       await expect(fixture.page.getByText("Replaced tags").first()).toBeVisible();
       await expect(fixture.page.getByRole("button", {name: "Load more"})).toBeVisible();
       await expect(fixture.page.locator(".as-activity-list > li")).toHaveCount(50);
+      await fixture.page.route("**/actions?*", (route) => route.fulfill({
+        json: {error: {code: "temporarily_unavailable", message: "Activity unavailable"}},
+        status: 503,
+      }), {times: 1});
       await fixture.page.getByRole("button", {name: "Load more"}).click();
+      await expect(fixture.page.getByRole("tabpanel", {name: "History"})
+        .getByRole("alert")).toContainText("Activity unavailable");
+      await expect(fixture.page.locator(".as-activity-list > li")).toHaveCount(50);
+      await fixture.page.getByRole("button", {name: "Retry activity"}).click();
       await expect(fixture.page.locator(".as-activity-list > li")).toHaveCount(56);
 
       await fixture.page.goto(`${fixture.server.baseUrl}/review/settings/members`);
@@ -1445,12 +1469,12 @@ test.describe("Artifact Server frontend MVP", () => {
       await fixture.page.getByLabel("Display name").fill("Frontend member");
       await fixture.page.getByLabel("Email").fill("frontend-member@example.test");
       await fixture.page.getByRole("button", {name: "Admit member", exact: true}).last().click();
-      await closeTopDialog(fixture.page);
+      await expect(fixture.page.getByRole("dialog")).toBeHidden();
       const memberRow = fixture.page.getByRole("row").filter({hasText: "Frontend member"});
       await expect(memberRow).toBeVisible();
       await memberRow.getByRole("button", {name: "Deactivate"}).click();
       await fixture.page.getByRole("button", {name: "Deactivate member"}).click();
-      await closeTopDialog(fixture.page);
+      await expect(fixture.page.getByRole("dialog")).toBeHidden();
       await expect(memberRow.getByText("inactive", {exact: true})).toBeVisible();
 
       await fixture.page.getByRole("link", {name: "API keys"}).click();
@@ -1467,13 +1491,17 @@ test.describe("Artifact Server frontend MVP", () => {
       await fixture.page
         .getByRole("checkbox", {name: /Manage comments/u})
         .click();
-      await fixture.page.getByRole("button", {name: "Issue API key", exact: true}).last().click();
+      const form = fixture.page.getByRole("dialog");
+      await form.getByRole("button", {name: "Review key"}).click();
+      await expect(form).toContainText("Permissions (2)");
+      await form.getByRole("button", {name: "Issue API key", exact: true}).click();
       const secret = fixture.page.locator("code").filter({hasText: "as_key_"});
       await expect(secret).toBeVisible();
       const secretValue = await secret.textContent();
-      expect(secretValue).toMatch(/^as_key_/u);
+      expect(secretValue?.startsWith("as_key_")).toBe(true);
       await fixture.page.getByRole("button", {name: "I stored it"}).click();
-      await expect(fixture.page.getByText(secretValue ?? "missing-secret")).toHaveCount(0);
+      await expect(secret).toHaveCount(0);
+      expect((await fixture.page.locator("body").innerText()).includes(secretValue ?? "")).toBe(false);
       expect(await browserStorage(fixture.page)).toEqual({
         indexedDatabaseNames: [],
         localStorageKeys: ["artifact-review-theme"],
@@ -1483,6 +1511,7 @@ test.describe("Artifact Server frontend MVP", () => {
       const keyCard = fixture.page.getByRole("article").filter({hasText: "Browser workflow key"});
       await expect(keyCard.getByText("comment:write", {exact: true})).toBeVisible();
       await keyCard.getByRole("button", {name: "Rotate"}).click();
+      await form.getByRole("button", {name: "Rotate API key"}).click();
       await expect(fixture.page.locator("code").filter({hasText: "as_key_"})).toBeVisible();
       await fixture.page.getByRole("button", {name: "I stored it"}).click();
       await expect(keyCard.getByText("Revoked", {exact: true})).toBeVisible();
@@ -1490,6 +1519,7 @@ test.describe("Artifact Server frontend MVP", () => {
       await fixture.page.goto(
         `${fixture.server.baseUrl}/review?project=prj_default&artifact=${first.body.artifact.id}`,
       );
+      await fixture.page.getByRole("tab", {name: "Details"}).click();
       await fixture.page.getByRole("button", {name: "Delete artifact"}).click();
       await fixture.page.getByRole("textbox", {name: "Artifact name"}).fill("Workflow fixture");
       await fixture.page.getByRole("button", {name: "Delete artifact", exact: true}).last().click();
@@ -1589,8 +1619,29 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect(fixture.page.getByText(/1 public link is now private/u)).toBeVisible();
       await expect(fixture.page.getByText("First public link")).toHaveCount(0);
       await expect(fixture.page.getByRole("link", {name: "Stale public link"})).toBeVisible();
-      await fixture.page.getByRole("button", {name: "Retry failed"}).click();
+      const retry = fixture.page.getByRole("button", {name: "Retry failed"});
+      const confirmRetry = fixture.page.getByRole("dialog", {name: "Make 1 public link private?"});
+      await retry.click();
+      await expect(confirmRetry).toContainText("Version 1 → Version 2");
+      await expect(confirmRetry).toContainText("Stale public link");
+      await expect(confirmRetry).not.toContainText("First public link");
+      await confirmRetry.getByRole("button", {name: "Cancel"}).click();
+      await expect(retry).toBeFocused();
+      expect((await fetchVersion(fixture.server, staleUpdate.body.links.version)).status).toBe(200);
+      await retry.click();
+      await expect(confirmRetry).toContainText("Version 1 → Version 2");
+      const [resubmission] = await Promise.all([
+        fixture.page.waitForRequest((request) => request.url().endsWith("/public-links/make-private")),
+        confirmRetry.getByRole("button", {name: "Make private"}).click(),
+      ]);
+      expect(z.object({
+        items: z.array(z.object({artifactId: z.string(), expectedCurrentVersionId: z.string()})),
+      }).parse(resubmission.postDataJSON()).items).toEqual([{
+        artifactId: stale.body.artifact.id,
+        expectedCurrentVersionId: staleUpdate.body.version.id,
+      }]);
       await expect(fixture.page.getByRole("heading", {name: "No public links"})).toBeVisible();
+      await expect(fixture.page.getByRole("button", {name: "Reload"})).toBeEnabled();
 
       expect((await fetch(first.body.links.artifact, {redirect: "manual"})).status).toBe(401);
       expect((await fetch(other.body.links.artifact, {redirect: "manual"})).status).toBe(401);

@@ -135,7 +135,7 @@ test.describe("WMC-001 WebMCP review tools", () => {
       expect(resolved.thread.state).toBe("resolved");
       expect(resolved.counts).toEqual({open: 1, resolved: 1});
       await expect(firstCard).toHaveCount(0);
-      await page.getByRole("button", {name: "Resolved", exact: true}).click();
+      await page.getByRole("combobox", {name: "Comment filter"}).selectOption("resolved");
       await expect(firstCard.locator("[data-state=\"resolved\"]")).toBeVisible();
       await expect(firstCard.getByRole("button", {name: "Reopen"})).toBeVisible();
       const stored = await listThreadsOverApi(fixture, artifactId);
@@ -154,7 +154,7 @@ test.describe("WMC-001 WebMCP review tools", () => {
       expect(reopened.thread.state).toBe("open");
       expect(reopened.counts).toEqual({open: 2, resolved: 0});
       await expect(firstCard).toHaveCount(0);
-      await page.getByRole("button", {name: "Open", exact: true}).click();
+      await page.getByRole("combobox", {name: "Comment filter"}).selectOption("open");
       await expect(firstCard.locator("[data-state=\"open\"]")).toBeVisible();
 
       // A new comment through the tool lands in the UI list like any other.
@@ -214,6 +214,9 @@ test.describe("WMC-001 WebMCP review tools", () => {
       await expect(fixture.page.getByText("No open comments on this version.")).toBeVisible();
       expect(await fixture.page.evaluate(() => "modelContext" in document)).toBe(false);
       expect(consoleMessages).toEqual([]);
+      await fixture.page.goto(`${fixture.server.baseUrl}/review/settings/webmcp`);
+      await expect(fixture.page.getByRole("status")).toContainText("WebMCP is unavailable in this browser");
+      await expect(fixture.page.getByText(/Only you can send comments to a coding agent/u)).toBeVisible();
 
       // With a model context the tools register by default; switching the
       // preference off unregisters them live (the abort-signal path), the
@@ -253,7 +256,9 @@ test.describe("WMC-001 WebMCP review tools", () => {
         expect(accessibility.violations).toEqual([]);
         const toggle = page.getByRole("checkbox", {name: /Browser agent tools/});
         await expect(toggle).not.toBeChecked();
+        await expect(page.getByText(/Tools are off for this browser profile/u)).toBeVisible();
         await toggle.check();
+        await expect(page.getByText(/Tools are enabled when you open Review/u)).toBeVisible();
         await page.goto(reviewUrl);
         await expect(page.getByRole("tab", {name: "Comments"})).toBeVisible();
         await expect.poll(() => registeredToolNames(page)).toEqual([...expectedToolNames]);

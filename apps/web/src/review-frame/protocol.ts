@@ -61,8 +61,36 @@ const themeTokensSchema = z.record(
   z.string().max(256),
 );
 
+const targetKeySchema = z.string().min(1).max(64);
+
+/** A page can suggest targets. The trusted shell alone supplies the file,
+ * version, author and body and decides when to submit a comment. */
+const selectionSchema = z.object({
+  anchor: reviewAnchorSchema,
+  // Only a hint for the private draft digest. A position is never an anchor.
+  draftPositions: z.array(z.string().min(1).max(1_024).nullable()).max(17).optional(),
+  keys: z.array(targetKeySchema).max(17),
+  label: z.string().max(64).optional(),
+  serial: z.number().int().positive(),
+}).strict().refine(({anchor, draftPositions, keys}) => {
+  const extra = anchor.htmlAdditionalTargets?.length ?? 0;
+  return (keys.length === extra + 1 || (keys.length === 0 && extra === 0))
+    && (draftPositions === undefined || draftPositions.length === keys.length)
+    && new Set(keys).size === keys.length
+    && (anchor.htmlAnchor !== null || anchor.originalText.trim() !== "");
+});
+
+export type ReviewSelection = z.infer<typeof selectionSchema>;
+
 /** Every message the host is allowed to send into the review frame. */
 export const hostMessageSchema = z.discriminatedUnion("type", [
+  z.object({
+    action: z.enum(["clear", "flash", "remove", "pick", "stop"]),
+    key: targetKeySchema.optional(),
+    serial: z.number().int().positive(),
+    type: z.literal("as-review-edit-selection"),
+    v: versionSchema,
+  }).strict(),
   z.object({
     annotateModeActive: z.boolean().optional(),
     annotations: z.array(reviewAnnotationSchema),
@@ -140,12 +168,10 @@ export const frameMessageSchema = z.discriminatedUnion("type", [
     v: versionSchema,
   }),
   z.object({
-    anchor: optionalAnchorSchema,
-    body: z.string(),
-    originalText: z.string(),
-    type: z.literal("as-review-submit"),
+    selection: selectionSchema.nullable(),
+    type: z.literal("as-review-selection"),
     v: versionSchema,
-  }),
+  }).strict(),
   z.object({
     threadId: z.string().nullable(),
     type: z.literal("as-review-select"),

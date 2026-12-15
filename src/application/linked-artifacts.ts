@@ -59,6 +59,10 @@ import {
   type StagedUploadFailure,
   StagedUploadService,
 } from "./staged-upload.js";
+import {
+  ArtifactVisibilityService,
+  type VisibleArtifact,
+} from "./artifact-visibility.js";
 
 const liveBootstrapLifetimeMilliseconds = 2 * 60 * 1_000;
 const liveTokenPrefix = "live-";
@@ -132,9 +136,9 @@ export interface LinkedBindingRepository {
     PublishedVersion,
     IdempotencyConflict | ProjectArchived | ArtifactRepositoryFailure
   >;
+  /** Bindings are read only for an artifact that passed the visibility gate. */
   readonly findSourceBinding: (
-    projectId: string,
-    artifactId: string,
+    artifact: VisibleArtifact,
   ) => Effect.Effect<SourceBindingRecord | null, ArtifactRepositoryFailure>;
   readonly recordSourceFreshness: (
     command: RecordSourceFreshness,
@@ -157,22 +161,23 @@ export interface LiveSessionRepository {
     contentToken: string,
     requestTime: string,
   ) => Effect.Effect<
-    {readonly artifactId: string; readonly projectId: string} | null,
+    {
+      readonly artifactId: string;
+      readonly principalId: string;
+      readonly projectId: string;
+    } | null,
     ArtifactRepositoryFailure
   >;
 }
 
-/** Publication reads reused unchanged from the publish pipeline. */
+/**
+ * Publication checks reused unchanged from the publish pipeline. Artifact,
+ * version, and replay reads come from {@link ArtifactVisibilityService}.
+ */
 export type LinkedPublicationRepository = Pick<
   PublishArtifactRepository,
-  "assertPublicationSourceReady" | "findIdempotentPublication" | "findCurrentVersion"
-> & {
-  readonly findVersionRecord: (
-    projectId: string,
-    artifactId: string,
-    versionId: string,
-  ) => Effect.Effect<ArtifactVersion | null, ArtifactRepositoryFailure>;
-};
+  "assertPublicationSourceReady"
+>;
 
 /** Locations and roots fixed by the local deployment's configuration. */
 export interface LinkedArtifactConfiguration {
@@ -247,10 +252,10 @@ export interface RelinkArtifactCommand extends LinkedArtifactReadCommand {
 
 /** Input for the comment-time implicit capture decision. */
 export interface CaptureForCommentCommand {
-  readonly artifactId: string;
+  /** The commented artifact, already admitted by the visibility gate. */
+  readonly artifact: VisibleArtifact;
   readonly idempotencyKey: string;
   readonly principal: Principal;
-  readonly projectId: string;
 }
 
 /** One linked artifact together with its persisted binding state. */
@@ -343,7 +348,10 @@ export class LinkedArtifactService extends Context.Service<
   ): Layer.Layer<
     LinkedArtifactService,
     never,
-    AuthorizationService | ProjectManagementService | StagedUploadService
+    | ArtifactVisibilityService
+    | AuthorizationService
+    | ProjectManagementService
+    | StagedUploadService
   > =>
     Layer.effect(
       LinkedArtifactService,
@@ -351,11 +359,13 @@ export class LinkedArtifactService extends Context.Service<
         const authorization = yield* AuthorizationService;
         const projects = yield* ProjectManagementService;
         const staged = yield* StagedUploadService;
+        const visibility = yield* ArtifactVisibilityService;
         return makeLinkedArtifactService(
           dependencies,
           authorization,
           projects,
           staged,
+          visibility,
         );
       }),
     );
@@ -407,6 +417,7 @@ function makeLinkedArtifactService(
   authorization: AuthorizationOperations,
   projects: ProjectManagementService["Service"],
   staged: StagedUploadService["Service"],
+  visibility: ArtifactVisibilityService["Service"],
 ): LinkedArtifactOperations {
   const runEngine = <A>(
     run: () => Promise<A>,
@@ -425,14 +436,11 @@ function makeLinkedArtifactService(
   );
 
   const requireBinding = Effect.fn("LinkedArtifactService.requireBinding")(
-    function*(projectId: string, artifactId: string): Effect.fn.Return<
+    function*(artifact: VisibleArtifact): Effect.fn.Return<
       SourceBindingRecord,
       InvalidLinkPath | ArtifactRepositoryFailure
     > {
-      const binding = yield* dependencies.bindings.findSourceBinding(
-        projectId,
-        artifactId,
-      );
+      const binding = yield* dependencies.bindings.findSourceBinding(artifact);
       if (binding !== null) return binding;
       return yield* new InvalidLinkPath({
         message: "The artifact has no linked source.",
@@ -527,13 +535,14 @@ function makeLinkedArtifactService(
         projectId: project.id,
         value: name,
       });
-      const replayed = yield* dependencies.publication.findIdempotentPublication(
+      const replayed = yield* visibility.findReplayedPublication(
+        command.principal,
         project.id,
         idempotencyKey,
         inputDigest,
       );
       if (replayed !== null) {
-        const binding = yield* requireBinding(project.id, replayed.artifact.id);
+        const binding = yield* requireBinding(replayed.artifact);
         return {binding, published: replayed};
       }
 
@@ -543,11 +552,17 @@ function makeLinkedArtifactService(
           dependencies.configuration.spoolDirectory,
         )
       );
-      const published = yield* commitLink().pipe(
+      const linked = yield* commitLink().pipe(
         Effect.ensuring(discardCapture(capture)),
       );
-      const binding = yield* requireBinding(project.id, published.artifact.id);
-      return {binding, published};
+      // Read the new artifact back through the gate like every other read.
+      const current = yield* visibility.requireCurrentVersion(
+        command.principal,
+        project.id,
+        linked.artifact.id,
+      );
+      const binding = yield* requireBinding(current.artifact);
+      return {binding, published: linked};
 
       function commitLink() {
         return Effect.gen(function*() {
@@ -604,34 +619,35 @@ function makeLinkedArtifactService(
   const capturePublication = Effect.fn(
     "LinkedArtifactService.capturePublication",
   )(function*(input: {
-    readonly artifactId: string;
+    readonly artifact: VisibleArtifact;
     readonly binding: SourceBindingRecord;
     readonly expectedCurrentVersionId: string;
     readonly idempotencyKey: string;
     readonly principal: Principal;
-    readonly projectId: string;
   }): Effect.fn.Return<LinkedPublication, LinkedArtifactFailure> {
+    const artifactId = input.artifact.id;
+    const projectId = input.artifact.projectId;
     const idempotencyKey = yield* parseIdempotencyKey(input.idempotencyKey);
     const inputDigest = linkInputDigest({
       operation: "capture",
       path: input.binding.path,
       principalId: input.principal.id,
-      projectId: input.projectId,
-      value: `${input.artifactId}:${input.expectedCurrentVersionId}`,
+      projectId,
+      value: `${artifactId}:${input.expectedCurrentVersionId}`,
     });
-    const replayed = yield* dependencies.publication.findIdempotentPublication(
-      input.projectId,
+    const replayed = yield* visibility.findReplayedPublication(
+      input.principal,
+      projectId,
       idempotencyKey,
       inputDigest,
     );
     if (replayed !== null) {
-      const binding = yield* requireBinding(input.projectId, input.artifactId);
+      const binding = yield* requireBinding(input.artifact);
       return {binding, published: replayed};
     }
 
-    const current = yield* dependencies.publication.findVersionRecord(
-      input.projectId,
-      input.artifactId,
+    const current = yield* visibility.findVersionOf(
+      input.artifact,
       input.expectedCurrentVersionId,
     );
     const entryPath = current === null
@@ -646,7 +662,7 @@ function makeLinkedArtifactService(
     const published = yield* commitCapture().pipe(
       Effect.ensuring(discardCapture(capture)),
     );
-    const binding = yield* requireBinding(input.projectId, input.artifactId);
+    const binding = yield* requireBinding(input.artifact);
     return {binding, published};
 
     function commitCapture() {
@@ -656,14 +672,14 @@ function makeLinkedArtifactService(
           entryPath,
           mediaType: dependencies.engine.mediaTypeForPath(input.binding.path),
           principal: input.principal,
-          projectId: input.projectId,
+          projectId: projectId,
         });
         const commitTime = DateTime.formatIso(yield* dependencies.clock.now);
         yield* dependencies.publication.assertPublicationSourceReady(
           {
             kind: "staged_upload",
             principalId: input.principal.id,
-            projectId: input.projectId,
+            projectId: projectId,
             uploadId: upload.id,
           },
           upload.manifest.digest,
@@ -671,7 +687,7 @@ function makeLinkedArtifactService(
         );
         yield* storeCaptureBlob(capture);
         return yield* dependencies.bindings.commitCapturedVersion({
-          artifactId: input.artifactId,
+          artifactId: artifactId,
           authorizedByPrincipalId: input.principal.authorizedByPrincipalId,
           binding: {
             fingerprint: capture.fingerprint,
@@ -685,11 +701,11 @@ function makeLinkedArtifactService(
           inputDigest,
           manifest: upload.manifest,
           principalId: input.principal.id,
-          projectId: input.projectId,
+          projectId: projectId,
           source: {
             kind: "staged_upload",
             principalId: input.principal.id,
-            projectId: input.projectId,
+            projectId: projectId,
             uploadId: upload.id,
           },
           versionId: dependencies.ids.versionId(),
@@ -705,33 +721,28 @@ function makeLinkedArtifactService(
         command.principal,
         command.projectId,
       );
-      const binding = yield* requireBinding(project.id, command.artifactId);
+      const current = yield* visibility.requireCurrentVersion(
+        command.principal,
+        project.id,
+        command.artifactId,
+      );
+      const binding = yield* requireBinding(current.artifact);
       const observation = yield* runEngine(() =>
         dependencies.engine.refreshFreshness(binding.path, binding.fingerprint)
       );
       if (observation.freshness === "in-sync") {
         const refreshed = yield* recordObservation(binding, observation);
-        const current = yield* dependencies.publication.findCurrentVersion(
-          project.id,
-          command.artifactId,
-        );
-        if (current === null) {
-          return yield* new ArtifactNotFound({
-            message: "The artifact does not exist.",
-          });
-        }
         return {
           binding: refreshed,
           published: {...current, replayed: true},
         };
       }
       return yield* capturePublication({
-        artifactId: command.artifactId,
+        artifact: current.artifact,
         binding,
         expectedCurrentVersionId: command.expectedCurrentVersionId,
         idempotencyKey: command.idempotencyKey,
         principal: command.principal,
-        projectId: project.id,
       });
     },
   );
@@ -742,10 +753,7 @@ function makeLinkedArtifactService(
     {readonly versionId: string} | null,
     LinkedCommentCaptureFailure
   > {
-    const binding = yield* dependencies.bindings.findSourceBinding(
-      command.projectId,
-      command.artifactId,
-    );
+    const binding = yield* dependencies.bindings.findSourceBinding(command.artifact);
     if (binding === null) return null;
     const observation = yield* runEngine(() =>
       dependencies.engine.refreshFreshness(binding.path, binding.fingerprint)
@@ -754,18 +762,12 @@ function makeLinkedArtifactService(
       yield* recordObservation(binding, observation);
       return null;
     }
-    const current = yield* dependencies.publication.findCurrentVersion(
-      command.projectId,
-      command.artifactId,
-    );
-    if (current === null) return null;
     const publication = yield* capturePublication({
-      artifactId: command.artifactId,
+      artifact: command.artifact,
       binding,
-      expectedCurrentVersionId: current.version.id,
+      expectedCurrentVersionId: command.artifact.currentVersionId,
       idempotencyKey: commentCaptureKey(command.idempotencyKey),
       principal: command.principal,
-      projectId: command.projectId,
     });
     return {versionId: publication.published.version.id};
   });
@@ -777,7 +779,12 @@ function makeLinkedArtifactService(
         command.principal,
         command.projectId,
       );
-      yield* requireBinding(project.id, command.artifactId);
+      const artifact = yield* visibility.requireArtifact(
+        command.principal,
+        project.id,
+        command.artifactId,
+      );
+      yield* requireBinding(artifact);
       const idempotencyKey = yield* parseIdempotencyKey(command.idempotencyKey);
       const canonical = yield* runLadder(command.path);
       const capture = yield* runEngine(() =>
@@ -840,10 +847,14 @@ function makeLinkedArtifactService(
         command.principal,
         command.projectId,
       );
-      const binding = yield* dependencies.bindings.findSourceBinding(
+      // A hidden artifact answers like an unknown one: no binding to report.
+      const artifact = yield* visibility.requireArtifact(
+        command.principal,
         project.id,
         command.artifactId,
-      );
+      ).pipe(Effect.catchTag("ArtifactNotFound", () => Effect.succeed(null)));
+      if (artifact === null) return null;
+      const binding = yield* dependencies.bindings.findSourceBinding(artifact);
       if (binding === null) return null;
       const observation = yield* runEngine(() =>
         dependencies.engine.refreshFreshness(binding.path, binding.fingerprint)
@@ -869,20 +880,16 @@ function makeLinkedArtifactService(
       command.principal,
       command.projectId,
     );
-    const current = yield* dependencies.publication.findCurrentVersion(
+    const current = yield* visibility.requireCurrentVersion(
+      command.principal,
       project.id,
       command.artifactId,
     );
-    if (current === null) {
-      return yield* new ArtifactNotFound({
-        message: "The artifact does not exist.",
-      });
-    }
     yield* authorization.requireContentSession(
       command.principal,
       current.artifact,
     );
-    yield* requireBinding(project.id, command.artifactId);
+    yield* requireBinding(current.artifact);
     const contentToken = liveContentToken(command.artifactId);
     if (contentToken === null) {
       return yield* Effect.die(
@@ -925,27 +932,20 @@ function makeLinkedArtifactService(
     if (session === null) {
       return yield* liveSessionRequired();
     }
-    const binding = yield* dependencies.bindings.findSourceBinding(
+    // A live session outlives the request that issued it; re-check its holder.
+    const current = yield* visibility.requireCurrentVersionForHolder(
+      session.principalId,
       session.projectId,
       session.artifactId,
-    );
+    ).pipe(Effect.catchTag("ContentSessionRequired", liveSessionRequired));
+    const binding = yield* dependencies.bindings.findSourceBinding(current.artifact);
     if (binding === null) {
       return yield* new ArtifactNotFound({
         message: "The artifact does not exist.",
       });
     }
-    const current = yield* dependencies.publication.findCurrentVersion(
-      session.projectId,
-      session.artifactId,
-    );
-    if (current === null) {
-      return yield* new ArtifactNotFound({
-        message: "The artifact does not exist.",
-      });
-    }
-    const saved = yield* dependencies.publication.findVersionRecord(
-      session.projectId,
-      session.artifactId,
+    const saved = yield* visibility.findVersionOf(
+      current.artifact,
       current.version.id,
     );
     if (saved === null) {

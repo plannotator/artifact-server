@@ -17,28 +17,40 @@ import {
   ProjectManagementService,
 } from "./project-management.js";
 import {
-  ArtifactNotFound,
+  type ArtifactViewerDirectory,
+  ArtifactVisibilityService,
+  type VisibleArtifact,
+} from "./artifact-visibility.js";
+import {
+  type ArtifactNotFound,
   type ArtifactMutationConflict,
   type ArtifactRepositoryFailure,
-  type AuthorizationDenied,
+  AuthorizationDenied,
   type IdempotencyConflict,
+  IdentityNotFound,
   type InvalidArtifactTags,
   type InvalidIdempotencyKey,
   InvalidPagination,
   VersionNotFound,
 } from "../core/errors.js";
-import type { Principal } from "../core/identity.js";
-import type {
-  AccessSetting,
-  ArtifactActionPage,
-  ArtifactDeletion,
-  ArtifactPage,
-  ArtifactRecord,
-  ArtifactState,
-  ArtifactVersion,
-  PageCursor,
-  ReviewMode,
-  VersionRecord,
+import {mayChangeRestriction} from "../core/artifact-visibility.js";
+import {
+  isHumanAdministrator,
+  type Principal,
+} from "../core/identity.js";
+import {memberStatuses} from "../core/installation-identity.js";
+import {
+  accessSettings,
+  type AccessSetting,
+  type ArtifactActionPage,
+  type ArtifactDeletion,
+  type ArtifactPage,
+  type ArtifactRecord,
+  type ArtifactState,
+  type ArtifactVersion,
+  type PageCursor,
+  type ReviewMode,
+  type VersionRecord,
 } from "../core/model.js";
 import type {
   ChangeArtifactAccessSetting,
@@ -48,6 +60,7 @@ import type {
   ListArtifactActions,
   ListArtifacts,
   RestoreArtifactVersion,
+  TransferArtifactOwnership,
 } from "../core/ports.js";
 
 const maximumPageSize = 100;
@@ -85,8 +98,18 @@ export interface RestoreArtifactVersionCommand extends ReadArtifactVersionComman
 /** Input for changing one artifact's read setting. */
 export interface ChangeArtifactAccessCommand extends ReadArtifactCommand {
   readonly accessSetting: AccessSetting;
+  /** The audience the caller saw when choosing an access change. */
+  readonly expectedAccessSetting?: AccessSetting | undefined;
   readonly expectedCurrentVersionId: string;
   readonly idempotencyKey: string;
+}
+
+/** Input for handing one artifact to another active member. */
+export interface TransferArtifactOwnershipCommand extends ReadArtifactCommand {
+  readonly expectedCurrentVersionId: string;
+  readonly idempotencyKey: string;
+  /** The member who becomes the owner. */
+  readonly ownerPrincipalId: string;
 }
 
 /** Input for changing the artifact's initial HTML review mode. */
@@ -127,7 +150,10 @@ export interface DeleteArtifactCommand extends ReadArtifactCommand {
   readonly idempotencyKey: string;
 }
 
-/** Repository capabilities required by artifact management. */
+/**
+ * Repository capabilities required by artifact management. Artifact reads are
+ * not here: they come from {@link ArtifactVisibilityService}.
+ */
 export interface ArtifactManagementRepository {
   readonly changeReviewMode: (
     command: ChangeArtifactReviewMode,
@@ -165,25 +191,10 @@ export interface ArtifactManagementRepository {
     | IdempotencyConflict
     | ArtifactRepositoryFailure
   >;
-  readonly findArtifact: (
-    projectId: string,
-    artifactId: string,
-  ) => Effect.Effect<ArtifactRecord | null, ArtifactRepositoryFailure>;
-  readonly findArtifactForAdministration: (
-    projectId: string,
-    artifactId: string,
-  ) => Effect.Effect<ArtifactRecord | null, ArtifactRepositoryFailure>;
-  readonly findVersionRecord: (
-    projectId: string,
-    artifactId: string,
-    versionId: string,
-  ) => Effect.Effect<ArtifactVersion | null, ArtifactRepositoryFailure>;
-  readonly listArtifactVersions: (
-    projectId: string,
-    artifactId: string,
-  ) => Effect.Effect<readonly VersionRecord[], ArtifactRepositoryFailure>;
+  /** History is read only for an artifact that passed the visibility gate. */
   readonly listArtifactActions: (
-    command: ListArtifactActions,
+    artifact: VisibleArtifact,
+    command: Omit<ListArtifactActions, "artifactId" | "projectId">,
   ) => Effect.Effect<ArtifactActionPage, ArtifactRepositoryFailure>;
   readonly listArtifacts: (
     command: ListArtifacts,
@@ -198,11 +209,22 @@ export interface ArtifactManagementRepository {
     | VersionNotFound
     | ArtifactRepositoryFailure
   >;
+  readonly transferOwnership: (
+    command: TransferArtifactOwnership,
+  ) => Effect.Effect<
+    ArtifactState,
+    | ArtifactMutationConflict
+    | ArtifactNotFound
+    | IdempotencyConflict
+    | ArtifactRepositoryFailure
+  >;
 }
 
 /** Dependencies used to construct artifact management operations. */
 export interface ArtifactManagementDependencies {
   readonly clock: ApplicationClock;
+  /** Who may receive an artifact: only an active member can own one. */
+  readonly members: ArtifactViewerDirectory;
   readonly repository: ArtifactManagementRepository;
 }
 
@@ -216,6 +238,7 @@ export type ArtifactManagementFailure =
   | InvalidArtifactTags
   | InvalidPagination
   | AuthorizationDenied
+  | IdentityNotFound
   | ArtifactRepositoryFailure
   | ProjectManagementFailure;
 
@@ -225,6 +248,9 @@ interface ArtifactManagementOperations {
   ) => Effect.Effect<ArtifactState, ArtifactManagementFailure>;
   readonly changeAccess: (
     command: ChangeArtifactAccessCommand,
+  ) => Effect.Effect<ArtifactState, ArtifactManagementFailure>;
+  readonly makePublicLinkPrivate: (
+    command: Omit<ChangeArtifactAccessCommand, "accessSetting" | "expectedAccessSetting">,
   ) => Effect.Effect<ArtifactState, ArtifactManagementFailure>;
   readonly changeTags: (
     command: ChangeArtifactTagsCommand,
@@ -253,6 +279,9 @@ interface ArtifactManagementOperations {
   readonly restoreVersion: (
     command: RestoreArtifactVersionCommand,
   ) => Effect.Effect<ArtifactState, ArtifactManagementFailure>;
+  readonly transferOwnership: (
+    command: TransferArtifactOwnershipCommand,
+  ) => Effect.Effect<ArtifactState, ArtifactManagementFailure>;
 }
 
 /** Reads and mutates artifact metadata without changing committed versions. */
@@ -266,17 +295,19 @@ export class ArtifactManagementService extends Context.Service<
   ): Layer.Layer<
     ArtifactManagementService,
     never,
-    AuthorizationService | ProjectManagementService
+    ArtifactVisibilityService | AuthorizationService | ProjectManagementService
   > =>
     Layer.effect(
       ArtifactManagementService,
       Effect.gen(function*() {
         const authorization = yield* AuthorizationService;
         const projects = yield* ProjectManagementService;
+        const visibility = yield* ArtifactVisibilityService;
         return makeArtifactManagementService(
           dependencies,
           authorization,
           projects,
+          visibility,
         );
       }),
     );
@@ -292,6 +323,7 @@ function makeArtifactManagementService(
   dependencies: ArtifactManagementDependencies,
   authorization: AuthorizationOperations,
   projects: ProjectManagementService["Service"],
+  visibility: ArtifactVisibilityService["Service"],
 ): ArtifactManagementOperations {
   const resolveProjectForRead = Effect.fn(
     "ArtifactManagementService.resolveProjectForRead",
@@ -299,32 +331,6 @@ function makeArtifactManagementService(
     return projectId === null
       ? yield* projects.resolveActiveProject({principal, projectId})
       : yield* projects.getProject({principal, projectId});
-  });
-
-  const requireArtifact = Effect.fn("ArtifactManagementService.requireArtifact")(
-    function*(projectId: string, artifactId: string): Effect.fn.Return<
-      ArtifactRecord,
-      ArtifactNotFound | ArtifactRepositoryFailure
-    > {
-      const artifact = yield* dependencies.repository.findArtifact(
-        projectId,
-        artifactId,
-      );
-      if (artifact !== null) return artifact;
-      return yield* new ArtifactNotFound({message: "The artifact does not exist."});
-    },
-  );
-
-  const requireArtifactForAdministration = Effect.fn(
-    "ArtifactManagementService.requireArtifactForAdministration",
-  )(function*(projectId: string, artifactId: string): Effect.fn.Return<
-    ArtifactRecord,
-    ArtifactNotFound | ArtifactRepositoryFailure
-  > {
-    const artifact = yield* dependencies.repository
-      .findArtifactForAdministration(projectId, artifactId);
-    if (artifact !== null) return artifact;
-    return yield* new ArtifactNotFound({message: "The artifact does not exist."});
   });
 
   const requirePageSize = Effect.fn("ArtifactManagementService.requirePageSize")(
@@ -340,15 +346,10 @@ function makeArtifactManagementService(
 
   const requireVersion = Effect.fn("ArtifactManagementService.requireVersion")(
     function*(
-      projectId: string,
-      artifactId: string,
+      artifact: VisibleArtifact,
       versionId: string,
     ): Effect.fn.Return<ArtifactVersion, VersionNotFound | ArtifactRepositoryFailure> {
-      const version = yield* dependencies.repository.findVersionRecord(
-        projectId,
-        artifactId,
-        versionId,
-      );
+      const version = yield* visibility.findVersionOf(artifact, versionId);
       if (version !== null) return version;
       return yield* new VersionNotFound({
         message: "The saved version does not exist on this artifact.",
@@ -362,13 +363,13 @@ function makeArtifactManagementService(
         command.principal,
         command.projectId,
       );
-      const artifact = yield* requireArtifact(project.id, command.artifactId);
-      yield* authorization.requireArtifactRead(command.principal);
-      const current = yield* requireVersion(
+      const artifact = yield* visibility.requireArtifact(
+        command.principal,
         project.id,
-        artifact.id,
-        artifact.currentVersionId,
+        command.artifactId,
       );
+      yield* authorization.requireArtifactRead(command.principal);
+      const current = yield* requireVersion(artifact, artifact.currentVersionId);
       return {artifact, current};
     },
   );
@@ -379,20 +380,12 @@ function makeArtifactManagementService(
         command.principal,
         command.projectId,
       );
-      // The artifact and version reads are independent, so they run in one
-      // round of concurrent queries; existence and authorization checks keep
-      // their original order below.
-      const [artifact, version] = yield* Effect.all([
-        dependencies.repository.findArtifact(project.id, command.artifactId),
-        dependencies.repository.findVersionRecord(
-          project.id,
-          command.artifactId,
-          command.versionId,
-        ),
-      ], {concurrency: 2});
-      if (artifact === null) {
-        return yield* new ArtifactNotFound({message: "The artifact does not exist."});
-      }
+      const {artifact, saved: version} = yield* visibility.findVersion(
+        command.principal,
+        project.id,
+        command.artifactId,
+        command.versionId,
+      );
       yield* authorization.requireArtifactRead(command.principal);
       if (version === null) {
         return yield* new VersionNotFound({
@@ -416,19 +409,11 @@ function makeArtifactManagementService(
         command.principal,
         command.projectId,
       );
-      // The artifact read and the version listing are independent, so they
-      // run concurrently; existence and authorization checks keep their
-      // original order below.
-      const [artifact, versions] = yield* Effect.all([
-        dependencies.repository.findArtifact(project.id, command.artifactId),
-        dependencies.repository.listArtifactVersions(
-          project.id,
-          command.artifactId,
-        ),
-      ], {concurrency: 2});
-      if (artifact === null) {
-        return yield* new ArtifactNotFound({message: "The artifact does not exist."});
-      }
+      const {versions} = yield* visibility.listVersions(
+        command.principal,
+        project.id,
+        command.artifactId,
+      );
       yield* authorization.requireArtifactRead(command.principal);
       return versions;
     },
@@ -456,6 +441,7 @@ function makeArtifactManagementService(
         cursor: command.cursor,
         limit,
         projectId: project.id,
+        restrictedScope: visibility.listingScope(command.principal),
         search,
         sort,
         tags,
@@ -471,16 +457,15 @@ function makeArtifactManagementService(
       command.principal,
       command.projectId,
     );
-    const artifact = yield* requireArtifactForAdministration(
+    const artifact = yield* visibility.requireArtifactIncludingDeleted(
+      command.principal,
       project.id,
       command.artifactId,
     );
     yield* authorization.requireArtifactManagement(command.principal);
-    return yield* dependencies.repository.listArtifactActions({
-      artifactId: artifact.id,
+    return yield* dependencies.repository.listArtifactActions(artifact, {
       cursor: command.cursor,
       limit,
-      projectId: project.id,
     });
   });
 
@@ -490,9 +475,13 @@ function makeArtifactManagementService(
         command.principal,
         command.projectId,
       );
-      const artifact = yield* requireArtifact(project.id, command.artifactId);
+      const artifact = yield* visibility.requireArtifact(
+        command.principal,
+        project.id,
+        command.artifactId,
+      );
       yield* authorization.requireArtifactManagement(command.principal);
-      yield* requireVersion(project.id, artifact.id, command.versionId);
+      yield* requireVersion(artifact, command.versionId);
       const idempotencyKey = yield* parseIdempotencyKey(command.idempotencyKey);
       const createdAt = DateTime.formatIso(yield* dependencies.clock.now);
       return yield* dependencies.repository.restoreVersion({
@@ -517,17 +506,36 @@ function makeArtifactManagementService(
   );
 
   const changeAccess = Effect.fn("ArtifactManagementService.changeAccess")(
-    function*(command: ChangeArtifactAccessCommand) {
+    function*(
+      command: ChangeArtifactAccessCommand,
+      requiredAccessSetting = command.expectedAccessSetting,
+    ) {
       const project = yield* resolveProjectForRead(
         command.principal,
         command.projectId,
       );
-      const artifact = yield* requireArtifact(project.id, command.artifactId);
+      const artifact = yield* visibility.requireArtifact(
+        command.principal,
+        project.id,
+        command.artifactId,
+      );
       yield* authorization.requireArtifactManagement(command.principal);
+      // Only the owner or an administrator moves an artifact to or from restricted.
+      if (
+        (artifact.accessSetting === accessSettings.restricted ||
+          command.expectedAccessSetting === accessSettings.restricted ||
+          command.accessSetting === accessSettings.restricted) &&
+        !mayChangeRestriction(command.principal, artifact)
+      ) {
+        return yield* new AuthorizationDenied({
+          message: "Only the owner or an administrator can change who sees this artifact.",
+        });
+      }
       const idempotencyKey = yield* parseIdempotencyKey(command.idempotencyKey);
       const createdAt = DateTime.formatIso(yield* dependencies.clock.now);
       return yield* dependencies.repository.changeAccessSetting({
         accessSetting: command.accessSetting,
+        expectedAccessSetting: requiredAccessSetting ?? artifact.accessSetting,
         artifactId: artifact.id,
         authorizedByPrincipalId: command.principal.authorizedByPrincipalId,
         createdAt,
@@ -537,6 +545,7 @@ function makeArtifactManagementService(
           artifactId: artifact.id,
           expectedCurrentVersionId: command.expectedCurrentVersionId,
           operation: "change_access",
+          expectedAccessSetting: command.expectedAccessSetting,
           principalId: command.principal.id,
           projectId: project.id,
           value: command.accessSetting,
@@ -550,7 +559,11 @@ function makeArtifactManagementService(
   const changeReviewMode = Effect.fn("ArtifactManagementService.changeReviewMode")(
     function*(command: ChangeArtifactReviewModeCommand) {
       const project = yield* resolveProjectForRead(command.principal, command.projectId);
-      const artifact = yield* requireArtifact(project.id, command.artifactId);
+      const artifact = yield* visibility.requireArtifact(
+        command.principal,
+        project.id,
+        command.artifactId,
+      );
       yield* authorization.requireArtifactManagement(command.principal);
       const idempotencyKey = yield* parseIdempotencyKey(command.idempotencyKey);
       const createdAt = DateTime.formatIso(yield* dependencies.clock.now);
@@ -581,7 +594,11 @@ function makeArtifactManagementService(
         command.principal,
         command.projectId,
       );
-      const artifact = yield* requireArtifact(project.id, command.artifactId);
+      const artifact = yield* visibility.requireArtifact(
+        command.principal,
+        project.id,
+        command.artifactId,
+      );
       yield* authorization.requireArtifactManagement(command.principal);
       const idempotencyKey = yield* parseIdempotencyKey(command.idempotencyKey);
       const tags = yield* parseArtifactTags(command.tags);
@@ -613,7 +630,8 @@ function makeArtifactManagementService(
         command.principal,
         command.projectId,
       );
-      const artifact = yield* requireArtifactForAdministration(
+      const artifact = yield* visibility.requireArtifactIncludingDeleted(
+        command.principal,
         project.id,
         command.artifactId,
       );
@@ -640,6 +658,55 @@ function makeArtifactManagementService(
     },
   );
 
+  const transferOwnership = Effect.fn(
+    "ArtifactManagementService.transferOwnership",
+  )(function*(command: TransferArtifactOwnershipCommand) {
+    const project = yield* resolveProjectForRead(
+      command.principal,
+      command.projectId,
+    );
+    const artifact = yield* visibility.requireArtifact(
+      command.principal,
+      project.id,
+      command.artifactId,
+    );
+    // Ownership decides who sees a restricted artifact, so only an
+    // administrator moves it, for example when the owner leaves.
+    if (!isHumanAdministrator(command.principal)) {
+      return yield* new AuthorizationDenied({
+        message: "Only an administrator can change who owns an artifact.",
+      });
+    }
+    const membership = yield* dependencies.members.findMembership(
+      command.ownerPrincipalId,
+    );
+    if (membership === null || membership.status !== memberStatuses.active) {
+      return yield* new IdentityNotFound({
+        message: "The new owner must be an active member of this installation.",
+      });
+    }
+    const idempotencyKey = yield* parseIdempotencyKey(command.idempotencyKey);
+    const createdAt = DateTime.formatIso(yield* dependencies.clock.now);
+    return yield* dependencies.repository.transferOwnership({
+      artifactId: artifact.id,
+      authorizedByPrincipalId: command.principal.authorizedByPrincipalId,
+      createdAt,
+      expectedCurrentVersionId: command.expectedCurrentVersionId,
+      idempotencyKey,
+      inputDigest: managementInputDigest({
+        artifactId: artifact.id,
+        expectedCurrentVersionId: command.expectedCurrentVersionId,
+        operation: "transfer_ownership",
+        principalId: command.principal.id,
+        projectId: project.id,
+        value: command.ownerPrincipalId,
+      }),
+      ownerPrincipalId: command.ownerPrincipalId,
+      principalId: command.principal.id,
+      projectId: project.id,
+    });
+  });
+
   return ArtifactManagementService.of({
     changeAccess,
     changeReviewMode,
@@ -651,19 +718,28 @@ function makeArtifactManagementService(
     listArtifactActions,
     listArtifacts,
     listVersions,
+    // Require a public link at write time. Keep that policy separate from the
+    // caller’s input so a retry still matches its recorded digest after an upgrade.
+    makePublicLinkPrivate: (command) => changeAccess(
+      {...command, accessSetting: accessSettings.accountRequired},
+      accessSettings.publicLink,
+    ),
     restoreVersion,
+    transferOwnership,
   });
 }
 
 interface ManagementInputDigest {
   readonly artifactId: string;
+  readonly expectedAccessSetting?: AccessSetting | undefined;
   readonly expectedCurrentVersionId: string;
   readonly operation:
     | "change_access"
     | "change_review_mode"
     | "change_tags"
     | "delete"
-    | "restore";
+    | "restore"
+    | "transfer_ownership";
   readonly principalId: string;
   readonly projectId: string;
   readonly value: string;

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const accessSettingSchema = z.enum(["account_required", "public_link"]);
+const accessSettingSchema = z.enum(["account_required", "public_link", "restricted"]);
 const reviewModeSchema = z.enum(["annotate", "interact"]);
 const membershipRoleSchema = z.enum(["administrator", "member"]);
 const principalKindSchema = z.enum(["human", "service"]);
@@ -131,6 +131,7 @@ const projectGitHistoryEstimateSchema = z.object({
 const artifactSchema = z.object({
   accessSetting: accessSettingSchema,
   createdAt: z.string(),
+  ownerPrincipalId: z.string().nullable(),
   currentVersionId: z.string(),
   deletedAt: z.string().nullable(),
   id: z.string(),
@@ -1030,15 +1031,32 @@ export const api = {
     projectId: string,
     artifactId: string,
     expectedCurrentVersionId: string,
+    expectedAccessSetting: AccessSetting,
     accessSetting: AccessSetting,
     idempotencyKey: string,
   ) => request(
     artifactStateSchema.extend({ warning: z.string().nullable() }),
     `/api/v1/artifacts/${encodeURIComponent(artifactId)}/access?${projectQuery(projectId)}`,
     {
-      body: JSON.stringify({ accessSetting, expectedCurrentVersionId }),
+      body: JSON.stringify({ accessSetting, expectedAccessSetting, expectedCurrentVersionId }),
       headers: mutationHeaders(idempotencyKey),
       method: "PATCH",
+    },
+  ),
+  /** Hand one artifact to another active member. Administrators only. */
+  transferOwnership: (
+    projectId: string,
+    artifactId: string,
+    expectedCurrentVersionId: string,
+    ownerPrincipalId: string,
+    idempotencyKey: string,
+  ) => request(
+    artifactStateSchema,
+    `/api/v1/artifacts/${encodeURIComponent(artifactId)}/owner?${projectQuery(projectId)}`,
+    {
+      body: JSON.stringify({ expectedCurrentVersionId, ownerPrincipalId }),
+      headers: mutationHeaders(idempotencyKey),
+      method: "PUT",
     },
   ),
   changeTags: (
@@ -1311,9 +1329,12 @@ export const api = {
     { headers: mutationHeaders(), method: "POST" },
   ).then(({ dispatch }) => dispatch),
   members: () => request(
-    z.object({ members: z.array(memberSchema) }),
+    z.object({
+      members: z.array(memberSchema),
+      membershipSource: z.enum(["administrators", "issuer-groups"]),
+    }),
     "/api/v1/members",
-  ).then(({ members }) => members),
+  ),
   admitMember: (
     displayName: string,
     email: string,

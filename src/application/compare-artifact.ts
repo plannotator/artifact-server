@@ -9,7 +9,11 @@ import {
   ProjectManagementService,
 } from "./project-management.js";
 import {
-  ArtifactNotFound,
+  ArtifactVisibilityService,
+  type VisibleArtifact,
+} from "./artifact-visibility.js";
+import {
+  type ArtifactNotFound,
   type ArtifactRepositoryFailure,
   type AuthorizationDenied,
   type BlobStorageFailure,
@@ -18,7 +22,6 @@ import {
 import type { Principal } from "../core/identity.js";
 import type {
   ArtifactRecord,
-  ArtifactVersion,
   ManifestEntry,
   VersionRecord,
 } from "../core/model.js";
@@ -77,19 +80,6 @@ export interface ArtifactComparison {
   readonly unchangedCount: number;
 }
 
-/** Persistence required to obtain comparison inputs. */
-export interface CompareArtifactRepository {
-  readonly findArtifact: (
-    projectId: string,
-    artifactId: string,
-  ) => Effect.Effect<ArtifactRecord | null, ArtifactRepositoryFailure>;
-  readonly findVersionRecord: (
-    projectId: string,
-    artifactId: string,
-    versionId: string,
-  ) => Effect.Effect<ArtifactVersion | null, ArtifactRepositoryFailure>;
-}
-
 /** Immutable byte reads required for bounded text comparison. */
 export interface ComparisonBlobStorage {
   readonly readBytes: (
@@ -100,7 +90,6 @@ export interface ComparisonBlobStorage {
 /** Dependencies used to construct comparison operations. */
 export interface CompareArtifactDependencies {
   readonly blobs: ComparisonBlobStorage;
-  readonly repository: CompareArtifactRepository;
 }
 
 /** Expected failures produced by version comparison. */
@@ -129,14 +118,20 @@ export class CompareArtifactService extends Context.Service<
   ): Layer.Layer<
     CompareArtifactService,
     never,
-    AuthorizationService | ProjectManagementService
+    ArtifactVisibilityService | AuthorizationService | ProjectManagementService
   > =>
     Layer.effect(
       CompareArtifactService,
       Effect.gen(function*() {
         const authorization = yield* AuthorizationService;
         const projects = yield* ProjectManagementService;
-        return makeCompareArtifactService(dependencies, authorization, projects);
+        const visibility = yield* ArtifactVisibilityService;
+        return makeCompareArtifactService(
+          dependencies,
+          authorization,
+          projects,
+          visibility,
+        );
       }),
     );
 }
@@ -145,14 +140,11 @@ function makeCompareArtifactService(
   dependencies: CompareArtifactDependencies,
   authorization: AuthorizationOperations,
   projects: ProjectManagementService["Service"],
+  visibility: ArtifactVisibilityService["Service"],
 ): CompareArtifactOperations {
   const requireVersion = Effect.fn("CompareArtifactService.requireVersion")(
-    function*(projectId: string, artifactId: string, versionId: string) {
-      const version = yield* dependencies.repository.findVersionRecord(
-        projectId,
-        artifactId,
-        versionId,
-      );
+    function*(artifact: VisibleArtifact, versionId: string) {
+      const version = yield* visibility.findVersionOf(artifact, versionId);
       if (version !== null) return version;
       return yield* new VersionNotFound({
         message: "The saved version does not exist on this artifact.",
@@ -206,19 +198,15 @@ function makeCompareArtifactService(
           principal: command.principal,
           projectId: command.projectId,
         });
-      const artifact = yield* dependencies.repository.findArtifact(
+      const artifact = yield* visibility.requireArtifact(
+        command.principal,
         project.id,
         command.artifactId,
       );
-      if (artifact === null) {
-        return yield* new ArtifactNotFound({
-          message: "The artifact does not exist.",
-        });
-      }
       yield* authorization.requireArtifactRead(command.principal);
       const [from, to] = yield* Effect.all([
-        requireVersion(project.id, artifact.id, command.fromVersionId),
-        requireVersion(project.id, artifact.id, command.toVersionId),
+        requireVersion(artifact, command.fromVersionId),
+        requireVersion(artifact, command.toVersionId),
       ], {concurrency: 2});
       const structural = compareManifests(from.manifest, to.manifest);
       const changed = yield* Effect.forEach(

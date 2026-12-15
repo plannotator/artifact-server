@@ -45,7 +45,7 @@ HTML artifacts open in Review in Annotate mode, where a click starts a comment. 
 
 To change it later, use `artifact_set_review_mode` or `PATCH /api/v1/artifacts/<artifact-id>/review-mode`. Neither creates a version or changes stored files.
 
-A Review link can override the default for one visit: add `mode=interact` or `mode=annotate`. Reviewers can still switch modes with the mode button or Escape. The mode changes only where clicks go. It does not change access, the preview sandbox, or raw-content links.
+To override the default for one visit, select **Share**, choose **Interact** or **Annotate** under **Open in**, then select **Copy Review link**. The link keeps the version and file you selected. You can also add `mode=interact` or `mode=annotate` to a Review URL. Reviewers can still switch modes. The mode changes where clicks go. Access, the preview sandbox and raw links stay the same.
 
 ## Files already in an agent session
 

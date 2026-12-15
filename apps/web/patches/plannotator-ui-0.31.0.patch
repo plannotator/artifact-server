@@ -1,0 +1,753 @@
+diff --git a/components/html-viewer/HtmlViewer.tsx b/components/html-viewer/HtmlViewer.tsx
+--- a/components/html-viewer/HtmlViewer.tsx
++++ b/components/html-viewer/HtmlViewer.tsx
+@@ -42,6 +42,7 @@
+   rejectsLiveMessage,
+   useHtmlAnnotation,
+   type HtmlLiveSession,
++  type UseHtmlAnnotationOptions,
+ } from "./useHtmlAnnotation";
+ import {
+   THEME_TOKENS,
+@@ -154,7 +155,7 @@
+   /** Live-mode page navigation reports (ready pageUrl + page-change). */
+   onPageChange?: (pageUrl: string) => void;
+   annotations: Annotation[];
+-  onAddAnnotation: (ann: Annotation) => void;
++  onAddAnnotation?: (ann: Annotation) => void;
+   onSelectAnnotation: (id: string | null) => void;
+   selectedAnnotationId: string | null;
+   mode: EditorMode;
+@@ -204,6 +205,7 @@
+    *  with the complete current set whenever it changes, including back to
+    *  empty on recovery. Fires in readOnly mode too. */
+   onUnanchoredChange?: (ids: string[]) => void;
++  onDraftChange?: UseHtmlAnnotationOptions["onDraftChange"];
+   /** Accessible iframe title. */
+   title?: string;
+ }
+@@ -245,6 +247,7 @@
+       onAskAI,
+       readOnly = false,
+       onUnanchoredChange,
++      onDraftChange,
+       title = "HTML Plan Viewer",
+     },
+     ref,
+@@ -371,6 +374,7 @@
+       onPageChange,
+       onBridgePointer: handleBridgePointer,
+       onUnanchoredChange,
++      onDraftChange,
+     });
+
+     const multiSelectActive = !readOnly && !!hook.commentPopover && hook.draftTargets.length > 0;
+@@ -695,6 +699,14 @@
+     }, [iframeReadyVersion, hostTheme]);
+
+     useImperativeHandle(ref, () => ({
++      pickDraftTarget: (key: string, active: boolean) => {
++        postToBridge({ type: `${PREFIX}pick-target`, key, active });
++        if (active) iframeRef.current?.focus({ preventScroll: true });
++      },
++      cancelDraft: hook.handleCommentClose,
++      removeDraftTarget: hook.removeDraftTarget,
++      flashDraftTarget: hook.flashDraftTarget,
++      scrollToAnnotation: hook.scrollToAnnotation,
+       removeHighlight: hook.removeHighlight,
+       clearAllHighlights: hook.clearAllHighlights,
+       // Shared/draft restores respect the live page filter too.
+@@ -705,7 +717,7 @@
+     const handleGlobalCommentSubmit = useCallback(
+       (text: string, images?: ImageAttachment[]) => {
+         if (readOnly) return;
+-        onAddAnnotation({
++        onAddAnnotation?.({
+           id: `global-${Date.now()}`,
+           blockId: "",
+           startOffset: 0,
+@@ -753,7 +765,7 @@
+             variant="toolbar"
+           />
+         )}
+-        {!readOnly && (
++        {!readOnly && onAddAnnotation && (
+           <button
+             ref={globalCommentButtonRef}
+             onClick={() => {
+@@ -889,7 +901,7 @@
+           )}
+
+         {/* Comment popover portal */}
+-        {!readOnly && hook.commentPopover &&
++        {!readOnly && !onDraftChange && hook.commentPopover &&
+           createPortal(
+             <CommentPopover
+               anchorEl={hook.commentPopover.anchorEl}
+diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/bridge-script.ts
+--- a/components/html-viewer/bridge-script.ts
++++ b/components/html-viewer/bridge-script.ts
+@@ -47,8 +47,8 @@
+   animation: pn-pinpoint-in 0.12s ease-out;
+ }
+ [data-plannotator-pinpoint-box][data-pinned] {
+-  border-color: var(--pn-accent, #d97757);
+-  background: oklch(from var(--pn-accent, #d97757) l c h / 0.08);
++  border-color: #6851df;
++  background: rgba(104, 81, 223, 0.05);
+ }
+ @keyframes pn-pinpoint-in {
+   from { opacity: 0; transform: scale(0.985); }
+@@ -334,6 +334,7 @@
+   // shift-toggle the parent would not mirror (e.g. quickLabel-mode drafts):
+   // what the user sees pinned and what the annotation saves must never diverge.
+   var multiSelectArmed = false;
++  var pickingNextTarget = false;
+   // Shift-click multi-select: additional elements joined to the SAME draft
+   // comment while the composer is open. Each entry owns a pinned outline box.
+   var pendingMultiTargets = []; // { key, el, anchor, label, text, box }
+@@ -353,11 +354,17 @@
+   // marker buttons keep their own clicks. BOTH surface kinds start ARMED —
+   // Esc (or the header pen) drops to Interact.
+   var annotateModeActive = true;
++  // WebKit only synthesizes a click on ordinary text and images if an
++  // ancestor element listens for clicks. The document capture handler
++  // still owns the tap, so no gesture or duplicate click is synthesized here.
++  function enablePinpointTaps() {}
+   function updatePinpointCursor() {
+     if (!document.body) return;
+     if (annotateModeActive && currentInputMethod === 'pinpoint') {
++      document.body.addEventListener('click', enablePinpointTaps);
+       document.body.setAttribute('data-plannotator-pinpoint-cursor', '');
+     } else {
++      document.body.removeEventListener('click', enablePinpointTaps);
+       document.body.removeAttribute('data-plannotator-pinpoint-cursor');
+     }
+   }
+@@ -443,6 +450,7 @@
+       pinpoint: (extras && extras.pinpoint) || undefined,
+       targetKey: (extras && extras.targetKey) || undefined,
+       targetLabel: (extras && extras.targetLabel) || undefined,
++      draftPosition: (extras && extras.draftPosition) || undefined,
+       rect: { top: rect.top, left: rect.left, width: rect.width, height: rect.height }
+     });
+     renderAnnotationOverlay(); // draft selection highlight (overlay-projected)
+@@ -640,7 +648,15 @@
+       }
+     }
+
++    else if (type === PREFIX + 'pick-target') {
++      if (pendingPinEl && multiSelectArmed && e.data.key === pendingPinKey) {
++        pickingNextTarget = e.data.active === true;
++        if (!pickingNextTarget) hideMultiHoverBox();
++      }
++    }
++
+     else if (type === PREFIX + 'remove-target') {
++      pickingNextTarget = false;
+       // Parent-initiated removal (chip X button), or the parent's echo of a
+       // bridge-side removal. Idempotent: an already-removed key is a no-op,
+       // which also resyncs the two sides after a forged removal message.
+@@ -1091,6 +1107,15 @@
+   // aria-label -> role -> meaningful class tokens -> own short text ->
+   // "container". Known semantic tags keep their human names above.
+   function pinpointHoverLabel(el) {
++    // Describe the illustration when the tap lands on one of its shapes.
++    // An anonymous path or circle has no useful text of its own.
++    var graphic = el.ownerSVGElement;
++    if (graphic instanceof SVGSVGElement && !el.hasAttribute('aria-label')) {
++      var title = graphic.querySelector(':scope > title');
++      var name = graphic.getAttribute('aria-label') || (title && title.textContent);
++      return name && name.trim() ? truncateLabel(name.trim()) : 'Illustration';
++    }
++    if (el.tagName === 'IMG' && el.alt && el.alt.trim()) return truncateLabel(el.alt.trim());
+     var known = PINPOINT_LABELS[el.tagName];
+     if (known) return known;
+     var aria = el.getAttribute && el.getAttribute('aria-label');
+@@ -1109,7 +1134,7 @@
+     if (!pinpointLabelEl) {
+       pinpointLabelEl = document.createElement('div');
+       pinpointLabelEl.setAttribute('data-plannotator-pinpoint-label', '');
+-      pinpointLabelEl.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;display:none;font:600 11px/1.3 system-ui,-apple-system,sans-serif;padding:2px 7px;border-radius:5px;background:var(--pn-focus-highlight,#4493f8);color:#fff;white-space:nowrap;box-shadow:0 1px 5px rgba(0,0,0,.35);';
++      pinpointLabelEl.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;display:none;font:600 11px/1.3 system-ui,-apple-system,sans-serif;padding:2px 7px;border-radius:5px;background:#393055;color:#fff;white-space:nowrap;box-shadow:0 1px 5px rgba(0,0,0,.35);';
+       overlayNodes.add(pinpointLabelEl);
+     }
+     // Paint order at equal z-index follows DOM order: the label must sit
+@@ -1233,7 +1258,7 @@
+       // modifiers held while focus/pointer live in the sandbox.
+       schedulePointerRelay(e.clientX, e.clientY, e.shiftKey);
+       // Shift-hover preview: outline what the next shift-click would toggle.
+-      if (e.shiftKey) updateMultiHover(e.clientX, e.clientY, e.target);
++      if (e.shiftKey || pickingNextTarget) updateMultiHover(e.clientX, e.clientY, e.target);
+       else hideMultiHoverBox();
+     }
+   });
+@@ -1268,8 +1293,33 @@
+       }
+     });
+   }
+-  window.addEventListener('scroll', schedulePinpointReconcile, { passive: true, capture: true });
+-  window.addEventListener('resize', schedulePinpointReconcile, { passive: true });
++  window.addEventListener('scroll', function(event) {
++    if (markerChoices && event.target !== markerChoices.list) dismissMarkerChoices();
++    schedulePinpointReconcile();
++  }, { passive: true, capture: true });
++  window.addEventListener('resize', function() {
++    // Opening a phone editor or its keyboard must not cover a pending target.
++    // A second target may be far from the first. Keep the latest
++    // selection in view when the phone rotates.
++    var lastTarget = pendingMultiTargets[pendingMultiTargets.length - 1];
++    var draftElement = (lastTarget && lastTarget.el) || pendingPinEl || (pendingRange && pendingRange.startContainer.parentElement);
++    if (pendingSelection && draftElement && draftElement.isConnected) {
++      var graphic = draftElement.ownerSVGElement;
++      var reveal = graphic && graphic.getBoundingClientRect().height <= window.innerHeight ? graphic : draftElement;
++      reveal.scrollIntoView({ behavior: 'instant', block: 'nearest', inline: 'nearest' });
++      // WebKit can use the unscaled viewBox when scrolling an SVG. If the
++      // rendered image fits, reveal any part still behind the phone editor.
++      if (reveal instanceof SVGSVGElement) {
++        var bounds = reveal.getBoundingClientRect();
++        if (bounds.height <= window.innerHeight) {
++          var delta = Math.min(0, Math.floor(bounds.top)) || Math.max(0, Math.ceil(bounds.bottom - window.innerHeight));
++          if (delta) window.scrollBy({ top: delta, behavior: 'instant' });
++        }
++      }
++    }
++    dismissMarkerChoices();
++    schedulePinpointReconcile();
++  }, { passive: true });
+
+   // --- Annotation overlay: anchors are data, markers are projections ---
+   // Committed annotations never write into the visited page's DOM. Durable
+@@ -1280,8 +1330,7 @@
+   // to the root element (outside <body>, outside page layout). Only marker
+   // buttons accept pointer input; everything else is hit-transparent.
+   var MARKER_EDGE_INSET = 29;      // full marker stays reachable at viewport edges
+-  var MARKER_SPREAD_STEP = 12.5;   // horizontal step for coincident markers
+-  var MARKER_SPREAD_EDGE = 28.5;   // effective edge clamp while spreading
++  var MARKER_SPACING = 32;
+   var MARKER_ASSOC_TOLERANCE = 16; // clamped point must stay this close to the visible target
+   var MAX_HIGHLIGHT_RECTS = 48;    // highlight rects drawn per range target
+   var MAX_SYNC_ANNOTATIONS = 512;  // parent-synced numbering entries
+@@ -1291,16 +1340,22 @@
+   var OVERLAY_CSS = [
+     '.pn-layer { position: fixed; inset: 0; pointer-events: none; }',
+     '.pn-hl { position: fixed; pointer-events: none; border-radius: 2px; box-sizing: border-box; }',
+-    '.pn-hl-comment { background: oklch(0.70 0.18 60 / 0.28); border-bottom: 2px solid var(--pn-accent, #d97757); }',
++    '.pn-hl-comment { border-bottom: 2px solid #6955dc; }',
+     '.pn-hl-deletion { background: oklch(from var(--pn-destructive, #c0392b) l c h / 0.28); background-image: linear-gradient(to bottom, transparent calc(50% - 1px), var(--pn-destructive, #c0392b) calc(50% - 1px), var(--pn-destructive, #c0392b) calc(50% + 1px), transparent calc(50% + 1px)); }',
+-    '.pn-hl-focus { background: oklch(from var(--pn-focus-highlight, #4493f8) l c h / 0.35); box-shadow: 0 0 8px oklch(from var(--pn-focus-highlight, #4493f8) l c h / 0.4); }',
+-    '.pn-hl-draft { background: oklch(from var(--pn-focus-highlight, #4493f8) l c h / 0.22); }',
++    '.pn-hl-focus, .pn-hl-draft { border-bottom: 2px solid #6047ed; box-shadow: 0 1px 0 #fff9; }',
+     '.pn-hl-hover { filter: brightness(1.25) saturate(1.1); }',
+-    '.pn-marker { position: fixed; width: 25px; height: 25px; border: 0; padding: 0; margin: 0; background: transparent; transform: translate(-50%, -50%); pointer-events: auto; cursor: pointer; display: flex; align-items: center; justify-content: center; animation: pn-marker-in 0.2s ease-out both; }',
+-    '.pn-marker[data-selected="true"] { transform: translate(-50%, -50%) scale(1.08); }',
+-    '.pn-marker-icon { pointer-events: none; display: block; position: absolute; top: 0; left: 0; width: 100%; height: 100%; filter: drop-shadow(0 1px 3px rgba(0,0,0,.3)); }',
+-    '.pn-marker-icon path { fill: var(--pn-accent, #d97757); stroke: #fff; stroke-width: 1.65; }',
+-    '.pn-marker-num { pointer-events: none; position: relative; transform: translate(-0.5px, -1.5px); color: #fff; font: 700 10px/1 system-ui, -apple-system, sans-serif; user-select: none; }',
++    '.pn-marker { position: fixed; box-sizing: border-box; min-width: 28px; height: 28px; padding: 0 4px; border: 2px solid #fff; border-radius: 16px; background: #4936c3; box-shadow: 0 1px 4px #18143a38; transform: translate(-50%, -50%); pointer-events: auto; cursor: pointer; display: flex; align-items: center; justify-content: center; animation: pn-marker-in 0.15s ease-out both; }',
++    '.pn-marker[data-selected="true"], .pn-marker:focus-visible { outline: 2px solid #7462ed; }',
++    '.pn-marker[data-edge="true"]:not(:hover):not(:focus-visible) { min-width: 8px; width: 8px; padding: 0; border-width: 1px; border-radius: 3px; }',
++    '.pn-marker[data-edge="true"]:not(:hover):not(:focus-visible) .pn-marker-num { visibility: hidden; }',
++    '.pn-marker::after { content: ""; position: absolute; inset: -2px -8px; }',
++    '.pn-marker[data-edge="true"]::after { inset: -8px -16px; }',
++    '.pn-marker-num { pointer-events: none; color: #fff; font: 650 13px/1 system-ui, sans-serif; user-select: none; }',
++    '.pn-group { position: fixed; inset: auto; max-height: min(60vh, 300px); background: #fff; border: 1px solid #bbbbc3; border-radius: 8px; box-shadow: 0 3px 12px #18143a26; margin: 0; padding: 4px; pointer-events: auto; overflow: auto; }',
++    '.pn-group button { background: transparent; display: block; width: 100%; min-height: 36px; padding: 4px 10px; color: #212127; font: 500 14px/1.4 system-ui, sans-serif; border: 0; border-radius: 4px; cursor: pointer; text-align: left; }',
++    '.pn-group button:hover, .pn-group button:focus-visible { background: #ebe8ff; }',
++    '@media (any-pointer: coarse) { .pn-marker::after { inset: -8px -10px; } .pn-group button { min-height: 44px; } }',
++    '@media (forced-colors: active) { .pn-marker { background: ButtonFace; color: ButtonText; border-color: ButtonText; } .pn-marker[data-selected="true"], .pn-marker:focus-visible, .pn-group button:focus-visible { outline: 2px solid Highlight; } .pn-hl-focus, .pn-hl-comment { border-color: Highlight; } }',
+     '@keyframes pn-marker-in { from { opacity: 0; } to { opacity: 1; } }',
+     '@media (prefers-reduced-motion: reduce) { .pn-marker { animation: none; } }',
+     ':host([data-pn-hittest]) .pn-marker, [data-plannotator-overlay-host][data-pn-hittest] .pn-marker { pointer-events: none !important; }',
+@@ -1308,7 +1363,6 @@
+   ].join('\\n');
+
+   // Product-owned speech-bubble marker (26x25 box, accent fill, white stroke).
+-  var MARKER_SVG = '<svg class="pn-marker-icon" viewBox="0 0 26 25" aria-hidden="true" focusable="false"><path d="M13 1.1C6.55 1.1 1.4 5.83 1.4 11.62c0 3.62 2.02 6.8 5.08 8.68l-0.85 3.5 4.28-2.02c1.01 0.25 2.05 0.38 3.09 0.38 6.45 0 11.6-4.73 11.6-10.54C24.6 5.83 19.45 1.1 13 1.1Z"/></svg>';
+
+   var overlayHostEl = null;
+   var overlayRootEl = null; // shadow root, or the host itself when unavailable
+@@ -1997,9 +2051,34 @@
+     var dx = rawX < visLeft ? visLeft - rawX : rawX > visRight ? rawX - visRight : 0;
+     var dy = rawY < visTop ? visTop - rawY : rawY > visBottom ? rawY - visBottom : 0;
+     if (dx > MARKER_ASSOC_TOLERANCE || dy > MARKER_ASSOC_TOLERANCE) return null;
+-    var x = Math.max(MARKER_EDGE_INSET, Math.min(rawX, vw - MARKER_EDGE_INSET));
+     var y = Math.max(MARKER_EDGE_INSET, Math.min(rawY, vh - MARKER_EDGE_INSET));
+-    return { x: x, y: y };
++    // Keep the target association checks above. Only move the control after
++    // the saved point is proved visible, and never change the saved point.
++    var rightGap = vw - visRight;
++    var left = rightGap < 40 && visLeft > rightGap;
++    var gap = left ? visLeft : rightGap;
++    var edge = gap < 40;
++    var inset = edge ? Math.max(2, (gap - 8) / 2) : Math.min(MARKER_EDGE_INSET, gap / 2);
++    var x = left ? inset : vw - inset;
++    // A centered column can leave hundreds of pixels of unused margin.
++    // Stay by the target only in clear space. Never put the badge over a
++    // neighboring control or another column for the sake of alignment.
++    if (gap > 74) {
++      var near = left ? visLeft - 28 : visRight + 28;
++      if (clearMarkerMargin(near, y)) x = near;
++    }
++    return { x: x, y: y, edge: edge, side: left ? -1 : 1 };
++  }
++
++  function clearMarkerMargin(x, y) {
++    for (var i = -1; i <= 1; i++) {
++      for (var j = -1; j <= 1; j++) {
++        var node = document.elementFromPoint(x + i * 20, y + j * 16);
++        if (node !== document.body && node !== document.documentElement && node !== overlayHostEl &&
++            !(node && node.matches('main, article, [role=main]'))) return false;
++      }
++    }
++    return true;
+   }
+
+   // Containment filter: Range.getClientRects() returns BOTH a fully-contained
+@@ -2242,6 +2321,8 @@
+   }
+
+   document.addEventListener('mouseleave', function() {
++    lastPointer = null;
++    clearPinpointHover();
+     clearHoverHighlight();
+   });
+
+@@ -2251,41 +2332,107 @@
+     btn.className = 'pn-marker';
+     btn.setAttribute('data-plannotator-marker', '');
+     btn.setAttribute('data-annotation-id', annId);
+-    btn.innerHTML = MARKER_SVG + '<span class="pn-marker-num"></span>';
++    var number = document.createElement('span');
++    number.className = 'pn-marker-num';
++    btn.appendChild(number);
+     btn.addEventListener('click', function(clickEvent) {
+       clickEvent.preventDefault();
+       clickEvent.stopPropagation();
++      if (btn._group && btn._group.length > 1) {
++        showMarkerChoices(btn);
++        return;
++      }
+       postToParent({ type: PREFIX + 'mark-click', id: annId });
+     });
+     overlayNodes.add(btn);
+     return btn;
+   }
+
++  var markerChoices = null;
++  function dismissMarkerChoices() {
++    if (!markerChoices) return;
++    var previous = markerChoices;
++    markerChoices = null;
++    previous.trigger.setAttribute('aria-expanded', 'false');
++    overlayNodes.delete(previous.list);
++    previous.list.remove();
++  }
++
++  function positionMarkerChoices(btn, list) {
++    var rect = btn.getBoundingClientRect();
++    var width = list.offsetWidth;
++    var height = list.offsetHeight;
++    var x = Math.min(rect.left, window.innerWidth - width - 4);
++    var y = rect.bottom + 6;
++    if (y + height > window.innerHeight - 4) {
++      if (rect.top >= height + 10) {
++        y = rect.top - height - 6;
++      } else {
++        x = rect.left > width + 10 ? rect.left - width - 6 : rect.right + 6;
++        y = Math.min(rect.top, window.innerHeight - height - 4);
++      }
++    }
++    list.style.left = Math.max(4, Math.min(x, window.innerWidth - width - 4)) + 'px';
++    list.style.top = Math.max(4, y) + 'px';
++  }
++
++  function showMarkerChoices(btn) {
++    dismissMarkerChoices();
++    var list = document.createElement('div');
++    list.className = 'pn-group';
++    list.setAttribute('role', 'group');
++    list.setAttribute('aria-label', 'Comments here');
++    if (list.showPopover) list.setAttribute('popover', 'auto');
++    list.addEventListener('keydown', function(event) {
++      var item = event.target;
++      if (event.key === 'ArrowDown') item = item.nextElementSibling || list.firstElementChild;
++      else if (event.key === 'ArrowUp') item = item.previousElementSibling || list.lastElementChild;
++      else if (event.key === 'Home') item = list.firstElementChild;
++      else if (event.key === 'End') item = list.lastElementChild;
++      else return;
++      event.preventDefault();
++      event.stopPropagation();
++      item.focus();
++    });
++    btn._group.forEach(function(item) {
++      var option = document.createElement('button');
++      option.type = 'button';
++      option.textContent = 'Comment ' + item.number;
++      option.addEventListener('click', function(event) {
++        event.stopPropagation();
++        dismissMarkerChoices();
++        btn.focus({ preventScroll: true });
++        postToParent({ type: PREFIX + 'mark-click', id: item.id });
++      });
++      list.appendChild(option);
++    });
++    overlayNodes.add(list);
++    markersLayerEl.appendChild(list);
++    markerChoices = { list: list, trigger: btn, ids: btn._group.map(function(m) { return m.id; }) };
++    if (list.showPopover) list.showPopover();
++    list.addEventListener('toggle', function(event) {
++      if (event.newState === 'closed' && markerChoices && markerChoices.list === list) dismissMarkerChoices();
++    });
++    btn.setAttribute('aria-expanded', 'true');
++    positionMarkerChoices(btn, list);
++    list.firstChild.focus({ preventScroll: true });
++  }
++
+   function placeMarkers(markers) {
+-    // Coincident markers (same rounded x:y) spread horizontally around the
+-    // shared point, ordered deterministically by (number, id). This is a
+-    // collision rule for coincident points only, not general label layout.
+-    var groups = new Map();
+     var i;
+-    for (i = 0; i < markers.length; i++) {
+-      var m = markers[i];
+-      if (m.hidden) continue;
+-      var key = Math.round(m.x) + ':' + Math.round(m.y);
+-      var group = groups.get(key);
+-      if (!group) { group = []; groups.set(key, group); }
+-      group.push(m);
+-    }
+-    groups.forEach(function(group) {
+-      if (group.length < 2) return;
+-      group.sort(function(a, b) {
+-        if (a.number !== b.number) return a.number - b.number;
+-        return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+-      });
+-      var vw = layoutActive() ? window.innerWidth : 0;
+-      for (var gi = 0; gi < group.length; gi++) {
+-        var spreadX = group[gi].x + (gi - (group.length - 1) / 2) * MARKER_SPREAD_STEP;
+-        if (vw) spreadX = Math.max(MARKER_SPREAD_EDGE, Math.min(spreadX, vw - MARKER_SPREAD_EDGE));
+-        group[gi].x = spreadX;
++    var spacing = window.matchMedia('(any-pointer: coarse)').matches ? 44 : MARKER_SPACING;
++    var nearby = [];
++    markers.filter(function(m) { return !m.hidden; }).sort(function(a, b) {
++      return a.y - b.y || a.number - b.number;
++    }).forEach(function(m) {
++      nearby = nearby.filter(function(other) { return m.y - other.y < spacing; });
++      var head = nearby.find(function(other) { return Math.abs(m.x - other.x) < 48; });
++      if (!head) {
++        m.group = [m];
++        nearby.push(m);
++      } else {
++        m.hidden = true;
++        if (!head.group.some(function(entry) { return entry.id === m.id; })) head.group.push(m);
+       }
+     });
+     var usedKeys = {};
+@@ -2307,10 +2454,30 @@
+       btn.style.display = 'flex';
+       btn.style.left = marker.x + 'px';
+       btn.style.top = marker.y + 'px';
+-      btn.setAttribute('data-selected', focusedAnnotationId === marker.id ? 'true' : 'false');
+-      btn.setAttribute('aria-label', 'Comment ' + marker.number);
++      btn._group = marker.group;
++      btn.setAttribute('data-selected', marker.group.some(function(m) { return m.id === focusedAnnotationId; }) ? 'true' : 'false');
++      btn.setAttribute('data-edge', marker.edge ? 'true' : 'false');
++      btn.style.transform = marker.edge
++        ? 'translate(' + (marker.side === 1 ? '-100%' : '0%') + ', -50%)' : '';
++      if (marker.group.length > 1) {
++        btn.setAttribute('aria-label', marker.group.length + ' comments here');
++        btn.setAttribute('aria-expanded', markerChoices && markerChoices.trigger === btn ? 'true' : 'false');
++      } else {
++        btn.removeAttribute('aria-expanded');
++        btn.setAttribute('aria-label', 'Comment ' + marker.number);
++      }
+       var num = btn.querySelector('.pn-marker-num');
+-      if (num) num.textContent = String(marker.number);
++      if (num) num.textContent = String(marker.group.length > 1 ? marker.group.length : marker.number);
++    }
++    if (markerChoices) {
++      var trigger = markerChoices.trigger;
++      var ids = markerChoices.ids;
++      if (!trigger.isConnected || trigger.style.display === 'none' || trigger._group.length !== ids.length ||
++          trigger._group.some(function(m, index) { return ids[index] !== m.id || !usedKeys[m.key]; })) {
++        dismissMarkerChoices();
++      } else {
++        positionMarkerChoices(trigger, markerChoices.list);
++      }
+     }
+     markerButtons.forEach(function(btn, key) {
+       if (usedKeys[key]) return;
+@@ -2398,8 +2565,9 @@
+           if (placed && seenRecordElements.indexOf(el) >= 0) placed = null;
+           if (placed) {
+             seenRecordElements.push(el);
+-            markers.push({ key: markerKey, id: record.id, number: number, x: placed.x, y: placed.y });
+-            if (focused) {
++            markers.push({ key: markerKey, id: record.id, number: number, x: placed.x, y: placed.y, side: placed.side, edge: placed.edge });
++            var hasTextRange = targetIndex === 0 && record.targets[1] && record.targets[1].markerless;
++            if (focused && !hasTextRange) {
+               // The focus flash is a painted rect too: clip-test it like
+               // every other highlight so it never flashes over content
+               // outside the target's scroll container.
+@@ -2441,7 +2609,7 @@
+               );
+             }
+             if (rangePlaced) {
+-              markers.push({ key: markerKey, id: record.id, number: number, x: rangePlaced.x, y: rangePlaced.y });
++              markers.push({ key: markerKey, id: record.id, number: number, x: rangePlaced.x, y: rangePlaced.y, side: rangePlaced.side, edge: rangePlaced.edge });
+             } else {
+               markers.push({ key: markerKey, id: record.id, number: number, hidden: true });
+             }
+@@ -2511,7 +2679,7 @@
+       }
+     }
+     if (scrollEl) {
+-      try { scrollEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (ex) {}
++      try { scrollEl.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'nearest' }); } catch (ex) {}
+     }
+     focusAnnotationRecord(id, true);
+   }
+@@ -2621,9 +2789,17 @@
+     return null;
+   }
+
+-  function buildElementAnchor(el) {
++  // A position can distinguish private drafts on this version without
++  // qualifying as a durable pin. Never use this hint to restore an anchor.
++  function draftPosition(el, selector, anchor) {
++    if (anchor) return undefined;
++    if (selector && selector.length <= 1024) return selector;
++    var index = Array.prototype.indexOf.call(document.getElementsByTagName('*'), el);
++    return index < 0 ? undefined : 'element-' + index;
++  }
++
++  function buildElementAnchor(el, selector) {
+     if (!el || el.nodeType !== 1) return null;
+-    var selector = buildAnchorSelector(el);
+     if (!selector) return null;
+     var snapshot = anchorTextSnapshot(el);
+     // Text-less elements anchor ONLY through a stable-identity rung (#id or
+@@ -2693,6 +2869,7 @@
+     pendingPinPoint = null;
+     pendingPinViaPinpoint = false;
+     multiSelectArmed = false;
++    pickingNextTarget = false;
+     hidePinpointBox();
+   }
+
+@@ -2844,7 +3021,8 @@
+         return;
+       }
+     }
+-    var anchor = buildElementAnchor(el);
++    var selector = buildAnchorSelector(el);
++    var anchor = buildElementAnchor(el, selector);
+     if (anchor) {
+       if (anchorsEqual(anchor, pendingPinAnchor)) {
+         removeMultiTargetByKey(pendingPinKey, true);
+@@ -2869,6 +3047,7 @@
+     postToParent({
+       type: PREFIX + 'multi-target-added',
+       key: key,
++      draftPosition: draftPosition(el, selector, anchor),
+       label: label,
+       text: text,
+       anchor: anchor || undefined
+@@ -2961,8 +3140,10 @@
+     // drafts (comment -> quick label) leaves a stale arm and the bridge
+     // accumulates pins the saved annotation will not carry.
+     multiSelectArmed = false;
++    pickingNextTarget = false;
+     pendingPinEl = el;
+-    pendingPinAnchor = buildElementAnchor(el);
++    var selector = buildAnchorSelector(el);
++    pendingPinAnchor = buildElementAnchor(el, selector);
+     pendingPinKey = makeTargetKey();
+     pendingPinLabel = pinpointHoverLabel(el);
+     // The user's selected point, normalized inside the element's rect. It
+@@ -2975,7 +3156,8 @@
+       anchor: pendingPinAnchor,
+       pinpoint: !!viaPinpoint,
+       targetKey: pendingPinKey,
+-      targetLabel: pendingPinLabel
++      targetLabel: pendingPinLabel,
++      draftPosition: draftPosition(el, selector, pendingPinAnchor)
+     };
+     // Pinned outline: stronger accent box that tracks the element until the
+     // composer resolves (create-mark or cancel-selection).
+@@ -3017,6 +3199,7 @@
+       pinpoint: !!viaPinpoint || undefined,
+       targetKey: pendingPinKey || undefined,
+       targetLabel: pendingPinLabel || undefined,
++      draftPosition: extras.draftPosition,
+       rect: { top: r.top, left: r.left, width: r.width, height: r.height } });
+     return true;
+   }
+@@ -3040,13 +3223,18 @@
+     // in/out of the SAME draft comment instead of replacing the selection.
+     // Unarmed drafts (modes the parent does not mirror, e.g. quickLabel)
+     // treat shift-click exactly like a plain click.
+-    if (e.shiftKey && pendingPinEl && multiSelectArmed && pendingSelection) {
++    if ((e.shiftKey || pickingNextTarget) && pendingPinEl && multiSelectArmed && pendingSelection) {
+       e.preventDefault();
+       e.stopPropagation();
+       hideMultiHoverBox();
+       hidePinpointLabel();
+-      var multiEl = resolvePinpointTargetAt(e.clientX, e.clientY, e.target);
+-      if (multiEl) toggleMultiTarget(multiEl, { x: e.clientX, y: e.clientY });
++      var keyboard = e.detail === 0;
++      var multiEl = keyboard ? e.target : resolvePinpointTargetAt(e.clientX, e.clientY, e.target);
++      if (multiEl) {
++        if (pickingNextTarget && (multiEl === pendingPinEl || pendingMultiTargets.some(function(item) { return item.el === multiEl; }))) return;
++        pickingNextTarget = false;
++        toggleMultiTarget(multiEl, keyboard ? undefined : { x: e.clientX, y: e.clientY });
++      }
+       return;
+     }
+     // Click what the hover box shows: the currently hovered element is the
+@@ -3078,6 +3266,12 @@
+   }
+   document.addEventListener('keydown', function(e) {
+     if (e.key !== 'Escape' || vimEnabled) return;
++    if (markerChoices) {
++      var trigger = markerChoices.trigger;
++      dismissMarkerChoices();
++      trigger.focus({ preventScroll: true });
++      return;
++    }
+     if (!annotateModeActive) {
+       // Interact mode: Esc belongs to the page — except an open drag-comment
+       // draft (drag-selection stays live in Interact) still closes first.
+diff --git a/components/html-viewer/useHtmlAnnotation.ts b/components/html-viewer/useHtmlAnnotation.ts
+--- a/components/html-viewer/useHtmlAnnotation.ts
++++ b/components/html-viewer/useHtmlAnnotation.ts
+@@ -39,17 +39,20 @@
+   targetKey?: string;
+   /** Semantic label from the pinpoint hover cascade (chips + export). */
+   targetLabel?: string;
++  draftPosition?: string;
+ }
+
+ /** One draft target in an in-flight multi-select comment. Index 0 is primary. */
+ export interface HtmlDraftTarget {
+   key: string;
++  draftPosition?: string;
+   label?: string;
+   text: string;
+   anchor: HtmlElementAnchor | null;
+ }
+
+ interface BridgeMultiTargetAddedMessage {
++  draftPosition?: string;
+   type: `${typeof PREFIX}multi-target-added`;
+   key: string;
+   label?: string;
+@@ -129,6 +132,13 @@
+    *  empty on recovery. Delivered in readOnly mode too: view-only surfaces
+    *  are exactly where silently missing markers would go unnoticed. */
+   onUnanchoredChange?: (ids: string[]) => void;
++  /** Expose validated, unsaved selections to a host-rendered composer. */
++  onDraftChange?: (draft: {
++    text: string;
++    anchor: HtmlElementAnchor | null;
++    targets: HtmlDraftTarget[];
++    serial: number;
++  } | null) => void;
+ }
+
+ function postToIframe(
+@@ -234,6 +244,12 @@
+   return { selector, tagName, text, ...(point ? { point } : {}) };
+ }
+
++function parseDraftPosition(value: unknown): string | undefined {
++  return typeof value === "string" && value.length > 0 && value.length <= MAX_ANCHOR_SELECTOR_LENGTH
++    ? value
++    : undefined;
++}
++
+ function parseTargetKey(value: unknown): string | null {
+   return typeof value === "string" && value.length > 0 && value.length <= MAX_TARGET_KEY_LENGTH
+     ? value
+@@ -280,6 +296,7 @@
+         pinpoint: value.pinpoint === true,
+         targetKey: parseTargetKey(value.targetKey) ?? undefined,
+         targetLabel: parseTargetLabel(value.targetLabel),
++        draftPosition: parseDraftPosition(value.draftPosition),
+       };
+     }
+     case `${PREFIX}multi-target-added`: {
+@@ -289,6 +306,7 @@
+         type: value.type,
+         key,
+         label: parseTargetLabel(value.label),
++        draftPosition: parseDraftPosition(value.draftPosition),
+         text: capSelectionText(value.text),
+         anchor: parseHtmlElementAnchor(value.anchor) ?? undefined,
+       };
+@@ -365,6 +383,7 @@
+   onPageChange,
+   onBridgePointer,
+   onUnanchoredChange,
++  onDraftChange,
+ }: UseHtmlAnnotationOptions): Omit<
+   UseAnnotationHighlighterReturn,
+   "highlighterRef" | "highlightRange" | "highlightMathElement"
+@@ -377,6 +396,7 @@
+   flashDraftTarget: (key: string) => void;
+   /** Bumped after every target add/remove so the composer can refocus its textarea. */
+   composerFocusToken: number;
++  scrollToAnnotation: (id: string) => void;
+ } {
+   const [toolbarState, setToolbarState] = useState<ToolbarState | null>(null);
+   const [commentPopover, setCommentPopover] = useState<CommentPopoverState | null>(null);
+@@ -388,6 +408,16 @@
+   // Element anchor for the pending pinpoint selection — committed onto the
+   // annotation so restoration can resolve the exact element again.
+   const pendingAnchorRef = useRef<HtmlElementAnchor | null>(null);
++  const selectionSerial = useRef(0);
++  useEffect(() => {
++    if (!onDraftChange) return;
++    onDraftChange(!enabled || !commentPopover ? null : {
++      text: commentPopover.selectedText ?? commentPopover.contextText,
++      anchor: pendingAnchorRef.current,
++      targets: draftTargets,
++      serial: selectionSerial.current,
++    });
++  }, [commentPopover, draftTargets, enabled, onDraftChange]);
+   const draftTargetsRef = useRef<HtmlDraftTarget[]>(draftTargets);
+   draftTargetsRef.current = draftTargets;
+   const onBridgePointerRef = useRef(onBridgePointer);
+@@ -526,6 +556,7 @@
+       }
+
+       if (type === `${PREFIX}selection`) {
++        selectionSerial.current++;
+         pendingTextRef.current = message.text;
+         pendingAnchorRef.current = message.anchor ?? null;
+         setDraftTargets([]); // a new selection always starts a fresh draft
+@@ -570,6 +601,7 @@
+               {
+                 key: message.targetKey,
+                 label: message.targetLabel,
++                draftPosition: message.draftPosition,
+                 text: message.text,
+                 anchor: message.anchor ?? null,
+               },
+@@ -604,6 +636,7 @@
+             {
+               key: message.key,
+               label: message.label,
++              draftPosition: message.draftPosition,
+               text: message.text,
+               anchor: message.anchor ?? null,
+             },
+@@ -941,5 +974,6 @@
+     removeDraftTarget,
+     flashDraftTarget,
+     composerFocusToken,
++    scrollToAnnotation: (id) => post({ type: `${PREFIX}scroll-to`, id }),
+   };
+ }

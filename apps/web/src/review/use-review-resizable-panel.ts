@@ -1,13 +1,14 @@
+import {type MotionValue, useMotionValue} from "motion/react";
 import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 
 interface ReviewResizablePanelOptions {
-  readonly apply: (width: number) => void;
   readonly defaultWidth: number;
   readonly maxWidth: number;
   readonly minWidth: number;
@@ -29,8 +30,10 @@ export interface ReviewResizeHandleBindings {
 export interface ReviewPanelResize {
   readonly handleBindings: ReviewResizeHandleBindings;
   readonly isDragging: boolean;
+  readonly liveWidth: MotionValue<number>;
   readonly maxWidth: number;
   readonly minWidth: number;
+  readonly resetWidth: () => void;
   readonly resizeTo: (width: number) => void;
   readonly width: number;
 }
@@ -47,7 +50,12 @@ function readStoredWidth(
   minWidth: number,
   maxWidth: number,
 ): number {
-  const storedValue = window.localStorage.getItem(storageKey);
+  let storedValue: string | null;
+  try {
+    storedValue = window.localStorage.getItem(storageKey);
+  } catch {
+    storedValue = null;
+  }
   if (storedValue === null) return clamp(defaultWidth, minWidth, maxWidth);
   const stored = Number(storedValue);
   return Number.isFinite(stored)
@@ -56,13 +64,12 @@ function readStoredWidth(
 }
 
 /**
- * Drive a Review panel from a 16px edge without rendering on every drag frame.
+ * Resize a Review panel without rendering on every drag frame.
  *
  * Widths persist only after a completed drag or keyboard resize. Dragging below
  * half the minimum closes immediately, and crossing back while still held reopens.
  */
 export function useReviewResizablePanel({
-  apply,
   defaultWidth,
   maxWidth,
   minWidth,
@@ -90,12 +97,46 @@ export function useReviewResizablePanel({
   const animationFrameRef = useRef<number | null>(null);
   const activeCleanupRef = useRef<(() => void) | null>(null);
 
-  const applyRef = useRef(apply);
+  const liveWidth = useMotionValue(width);
+  const commitWidth = useCallback((requestedWidth: number): void => {
+    const next = clamp(requestedWidth, minWidth, maxWidth);
+    widthRef.current = next;
+    liveWidth.set(next);
+    setWidth(next);
+  }, [liveWidth, maxWidth, minWidth]);
+
+  const resetWidth = useCallback((): void => {
+    try {
+      window.localStorage.removeItem(storageKey);
+    } catch {
+      // Reset the panel in this tab even if storage is blocked.
+    }
+    commitWidth(defaultWidth);
+  }, [commitWidth, defaultWidth, storageKey]);
+
+  const resizeTo = useCallback((requestedWidth: number): void => {
+    commitWidth(requestedWidth);
+    try {
+      window.localStorage.setItem(storageKey, String(widthRef.current));
+    } catch {
+      // The resize still applies in this tab.
+    }
+  }, [commitWidth, storageKey]);
+
+  useLayoutEffect(() => {
+    let stored = false;
+    try {
+      stored = window.localStorage.getItem(storageKey) !== null;
+    } catch {
+      // The default width is used when storage is blocked.
+    }
+    if (draggingRef.current || stored) return;
+    commitWidth(defaultWidth);
+  }, [commitWidth, defaultWidth, storageKey]);
   const onClickRef = useRef(onClick);
   const onSnapCloseRef = useRef(onSnapClose);
   const onSnapOpenRef = useRef(onSnapOpen);
   useEffect(() => {
-    applyRef.current = apply;
     onClickRef.current = onClick;
     onSnapCloseRef.current = onSnapClose;
     onSnapOpenRef.current = onSnapOpen;
@@ -112,9 +153,7 @@ export function useReviewResizablePanel({
 
     if (!snappedClosedRef.current && rawWidth < closeThreshold) {
       snappedClosedRef.current = true;
-      widthRef.current = startWidthRef.current;
-      applyRef.current(startWidthRef.current);
-      setWidth(startWidthRef.current);
+      commitWidth(startWidthRef.current);
       onSnapCloseRef.current();
       return;
     }
@@ -126,12 +165,13 @@ export function useReviewResizablePanel({
 
     const nextWidth = clamp(rawWidth, minWidth, maxWidth);
     widthRef.current = nextWidth;
-    applyRef.current(nextWidth);
-  }, [maxWidth, minWidth, side, snapCloseRatio]);
+    liveWidth.set(nextWidth);
+  }, [commitWidth, liveWidth, maxWidth, minWidth, side, snapCloseRatio]);
 
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLElement>): void => {
     if (event.button !== 0) return;
     event.preventDefault();
+    const resetOnClick = event.shiftKey;
     startPositionRef.current = event.clientX;
     latestPositionRef.current = event.clientX;
     startWidthRef.current = widthRef.current;
@@ -168,15 +208,15 @@ export function useReviewResizablePanel({
       snappedClosedRef.current = false;
       setIsDragging(false);
 
-      if (!endedClosed) {
-        if (!movedRef.current && !cancelled) {
-          onClickRef.current();
-        } else {
-          setWidth(widthRef.current);
-          window.localStorage.setItem(storageKey, String(widthRef.current));
-        }
-      }
       cleanup();
+      if (cancelled) {
+        commitWidth(startWidthRef.current);
+        if (endedClosed) onSnapOpenRef.current();
+      } else if (!endedClosed) {
+        if (movedRef.current) resizeTo(widthRef.current);
+        else if (resetOnClick) resetWidth();
+        else onClickRef.current();
+      }
     }
 
     activeCleanupRef.current?.();
@@ -184,7 +224,7 @@ export function useReviewResizablePanel({
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);
-  }, [applyLatestPosition, storageKey]);
+  }, [applyLatestPosition, commitWidth, resetWidth, resizeTo]);
 
   useEffect(() => () => {
     activeCleanupRef.current?.();
@@ -193,22 +233,16 @@ export function useReviewResizablePanel({
     }
   }, []);
 
-  const resizeTo = useCallback((requestedWidth: number): void => {
-    const nextWidth = clamp(requestedWidth, minWidth, maxWidth);
-    widthRef.current = nextWidth;
-    applyRef.current(nextWidth);
-    setWidth(nextWidth);
-    window.localStorage.setItem(storageKey, String(nextWidth));
-  }, [maxWidth, minWidth, storageKey]);
-
   return {
     handleBindings: {
       onPointerDown,
       style: {touchAction: "none"},
     },
     isDragging,
+    liveWidth,
     maxWidth,
     minWidth,
+    resetWidth,
     resizeTo,
     width,
   };

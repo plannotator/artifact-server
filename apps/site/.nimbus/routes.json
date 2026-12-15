@@ -17,9 +17,11 @@
     "/docs/deploy/google-cloud",
     "/docs/deploy/kubernetes",
     "/docs/get-started",
+    "/docs/identity-provider-groups",
     "/docs/mcp",
     "/docs/members-and-api-keys",
     "/docs/publish",
+    "/docs/restricted-artifacts",
     "/docs/security"
   ],
   "opaqueNamespaces": []

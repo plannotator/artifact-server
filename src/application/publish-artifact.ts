@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 
 import { Context, DateTime, Effect, Layer, Schema } from "effect";
 
+import {mayChangeRestriction} from "../core/artifact-visibility.js";
 import {
-  ArtifactNotFound,
+  type ArtifactNotFound,
   type ArtifactRepositoryFailure,
-  type AuthorizationDenied,
+  AuthorizationDenied,
   type BlobStorageFailure,
   type IdempotencyConflict,
   InvalidArtifactName,
@@ -20,11 +21,12 @@ import {
   type UploadNotFound,
 } from "../core/errors.js";
 import type { Principal } from "../core/identity.js";
-import type {
-  AccessSetting,
-  CanonicalManifest,
-  PublishedVersion,
-  ReviewMode,
+import {
+  accessSettings,
+  type AccessSetting,
+  type CanonicalManifest,
+  type PublishedVersion,
+  type ReviewMode,
 } from "../core/model.js";
 import type {
   BlobWrite,
@@ -39,6 +41,7 @@ import {
   type AuthorizationOperations,
   AuthorizationService,
 } from "./authorization.js";
+import {ArtifactVisibilityService} from "./artifact-visibility.js";
 import type { ApplicationClock } from "./application-clock.js";
 import { parseIdempotencyKey } from "./idempotency-key.js";
 import { parseArtifactTags } from "./artifact-tags.js";
@@ -97,7 +100,10 @@ type CommitVersionFailure =
   | PublishConflict
   | SourceReadinessFailure;
 
-/** Repository capabilities required by immutable publication. */
+/**
+ * Repository capabilities required by immutable publication. Reads of existing
+ * artifacts and replays come from {@link ArtifactVisibilityService}.
+ */
 export interface PublishArtifactRepository {
   assertPublicationSourceReady(
     source: PublicationSource,
@@ -110,15 +116,6 @@ export interface PublishArtifactRepository {
   commitVersion(
     command: CommitArtifactVersion,
   ): Effect.Effect<PublishedVersion, CommitVersionFailure>;
-  findIdempotentPublication(
-    projectId: string,
-    idempotencyKey: string,
-    inputDigest: string,
-  ): Effect.Effect<PublishedVersion | null, IdempotencyConflict | ArtifactRepositoryFailure>;
-  findCurrentVersion(
-    projectId: string,
-    artifactId: string,
-  ): Effect.Effect<PublishedVersion | null, ArtifactRepositoryFailure>;
 }
 
 /** Immutable blob capability required by publication. */
@@ -166,12 +163,17 @@ export class PublishArtifactService extends Context.Service<
   /** Construct the service from application-owned publication ports. */
   static readonly layer = (
     dependencies: PublishArtifactDependencies,
-  ): Layer.Layer<PublishArtifactService, never, AuthorizationService> =>
+  ): Layer.Layer<
+    PublishArtifactService,
+    never,
+    ArtifactVisibilityService | AuthorizationService
+  > =>
     Layer.effect(
       PublishArtifactService,
       Effect.gen(function*() {
         const authorization = yield* AuthorizationService;
-        return makePublishArtifactService(dependencies, authorization);
+        const visibility = yield* ArtifactVisibilityService;
+        return makePublishArtifactService(dependencies, authorization, visibility);
       }),
     );
 }
@@ -182,6 +184,7 @@ const decodeArtifactName = Schema.decodeUnknownEffect(artifactNameSchema);
 function makePublishArtifactService(
   dependencies: PublishArtifactDependencies,
   authorization: AuthorizationOperations,
+  visibility: ArtifactVisibilityService["Service"],
 ): PublishArtifactOperations {
   const storeFiles = Effect.fn("PublishArtifactService.storeFiles")(
     function*(
@@ -222,6 +225,18 @@ function makePublishArtifactService(
     command: PublishPreparedNewArtifactCommand,
   ): Effect.fn.Return<PublishedVersion, PublishArtifactFailure> {
     yield* authorization.requireArtifactCreation(command.principal);
+    // The creator becomes the owner, so only a person can start one restricted:
+    // a service principal could never see what it created.
+    if (
+      command.accessSetting === accessSettings.restricted &&
+      !mayChangeRestriction(command.principal, {
+        ownerPrincipalId: command.principal.id,
+      })
+    ) {
+      return yield* new AuthorizationDenied({
+        message: "Only a person can publish an artifact that only they can see.",
+      });
+    }
     const name = yield* decodeArtifactName(command.name).pipe(
       Effect.mapError(() =>
         new InvalidArtifactName({
@@ -241,7 +256,8 @@ function makePublishArtifactService(
       reviewMode,
       tags,
     });
-    const replayed = yield* dependencies.repository.findIdempotentPublication(
+    const replayed = yield* visibility.findReplayedPublication(
+      command.principal,
       command.projectId,
       idempotencyKey,
       inputDigest,
@@ -282,15 +298,11 @@ function makePublishArtifactService(
   )(function*(
     command: PublishPreparedVersionCommand,
   ): Effect.fn.Return<PublishedVersion, PublishArtifactFailure> {
-    const current = yield* dependencies.repository.findCurrentVersion(
+    yield* visibility.requireCurrentVersion(
+      command.principal,
       command.projectId,
       command.artifactId,
     );
-    if (current === null) {
-      return yield* Effect.fail(
-        new ArtifactNotFound({message: "The artifact does not exist."}),
-      );
-    }
     yield* authorization.requireVersionPublication(
       command.principal,
     );
@@ -302,7 +314,8 @@ function makePublishArtifactService(
       principalId: command.principal.id,
       projectId: command.projectId,
     });
-    const replayed = yield* dependencies.repository.findIdempotentPublication(
+    const replayed = yield* visibility.findReplayedPublication(
+      command.principal,
       command.projectId,
       idempotencyKey,
       inputDigest,

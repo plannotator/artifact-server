@@ -28,11 +28,11 @@ type PresenceFixture = BrowserFixture & {readonly clock: MutableClock};
  * agent is one whose heartbeat is more than 90 seconds old — so this test
  * owns the server's clock and ages the heartbeat instead of sleeping.
  */
-async function startPresenceFixture(browser: Browser): Promise<PresenceFixture> {
+async function startPresenceFixture(browser: Browser, hasTouch = false): Promise<PresenceFixture> {
   const installation = await createTestInstallation();
   const clock = new MutableClock();
   const server = await startTestServer(installation, {clock});
-  const context = await browser.newContext();
+  const context = await browser.newContext({hasTouch});
   const page = await context.newPage();
   return {clock, context, installation, page, server};
 }
@@ -106,9 +106,9 @@ test.describe("PRS-006 presence avatar", () => {
       const cards = page.getByRole("article");
       await expect(cards).toHaveCount(2);
 
-      // The primary compose action reads as a real input at rest: its label
-      // names the action plainly and the writing surface stays visibly
-      // bounded before focus instead of disappearing into the inspector.
+      // Reading starts with the discussion. The dock expands on intent.
+      await expect(page.getByLabel("Add a comment")).toHaveCount(0);
+      await page.getByRole("button", {name: "Add a comment"}).click();
       const newCommentInput = page.getByLabel("Add a comment");
       await expect(newCommentInput).toBeVisible();
       expect(await newCommentInput.evaluate((element) => {
@@ -129,7 +129,7 @@ test.describe("PRS-006 presence avatar", () => {
       await expect(sendButton).toHaveCSS("text-transform", "none");
       expect(await sendButton.evaluate((element) => element.getBoundingClientRect().height))
         .toBeLessThanOrEqual(32);
-      expect(await page.getByRole("button", {exact: true, name: "All"}).evaluate((element) =>
+      expect(await page.getByRole("combobox", {name: "Comment filter"}).evaluate((element) =>
         element.getBoundingClientRect().height
       )).toBeLessThanOrEqual(32);
       const idleRing = sendButton.locator("[data-presence-ring=\"idle\"]");
@@ -261,6 +261,8 @@ test.describe("PRS-006 presence avatar", () => {
       // presence and the send control remain fully contained instead of
       // turning the inspector body into a horizontal scroller.
       await page.setViewportSize({height: 800, width: 320});
+      await page.getByRole("button", {name: "Open inspector"}).click();
+      await expect(page.getByText("pres disconnected — pick another")).toBeVisible();
       await expect.poll(() => page.locator(".as-inspector__body").evaluate((element) =>
         element.scrollWidth - element.clientWidth
       )).toBe(0);
@@ -268,8 +270,8 @@ test.describe("PRS-006 presence avatar", () => {
       expect(await browserStorage(page)).toEqual({
         indexedDatabaseNames: [],
         localStorageKeys: [
-          expect.stringMatching(/^dispatch-default:/u),
           "artifact-review-theme",
+          expect.stringMatching(/^dispatch-default:/u),
         ],
         sessionStorageKeys: ["artifact-review-return-url"],
       });
@@ -277,4 +279,51 @@ test.describe("PRS-006 presence avatar", () => {
       await stopPresenceFixture(fixture);
     }
   });
+});
+
+test("PRS-006-B PRS-006-F: a touch or keyboard user can inspect presence and close it in forced colors", async ({browser}) => {
+  const fixture = await startPresenceFixture(browser, true);
+  const {page} = fixture;
+  try {
+    const {body} = await publishNew(fixture.server, fixture.installation, {
+      accessSetting: "account_required", content: "<html lang='en'><title>Map</title>Inlet</html>",
+      idempotencyKey: "presence-tap-keyboard",
+    });
+    await connectFakeAgent(fixture, {connectionKey: "touch-presence-coast", name: "coast"});
+    const url = new URL(body.links.review);
+    url.searchParams.delete("view");
+    await page.setViewportSize({width: 320, height: 680});
+    await page.emulateMedia({forcedColors: "active", reducedMotion: "reduce"});
+    await page.goto(url.href);
+    await page.getByRole("button", {name: "Open inspector"}).tap();
+    const avatar = page.getByRole("button", {name: "coast — Idle"});
+    await avatar.tap();
+    const panel = page.getByRole("dialog", {name: "coast"});
+    await expect(panel).toBeInViewport({ratio: 1});
+    await expect(panel).toContainText("Connected and idle");
+    await expect(panel.getByText("/work/coast")).toBeVisible();
+    await expect(panel.locator("time")).toHaveAttribute("datetime", /T/u);
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    await expect(avatar).toBeFocused();
+
+    // Start keyboard navigation on the preceding control. A touch can
+    // focus a button without moving WebKit's sequential navigation position.
+    const filter = page.getByRole("combobox", {name: "Comment filter"});
+    await filter.press("Tab");
+    await expect(avatar).toBeFocused();
+    await expect(panel).toBeVisible();
+    await page.keyboard.press("Shift+Tab");
+    await expect(filter).toBeFocused();
+    await expect(panel).toBeHidden();
+    await page.keyboard.press("Tab");
+    await expect(avatar).toBeFocused();
+    await expect(panel).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(avatar).toBeFocused();
+    await expect(page.getByRole("button", {name: "Close inspector"})).toBeVisible();
+    await expect(page.getByText("Nothing open to send.")).toBeVisible();
+  } finally {
+    await stopPresenceFixture(fixture);
+  }
 });

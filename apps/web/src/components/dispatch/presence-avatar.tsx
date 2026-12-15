@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from "react";
+import { useRef, useState, type CSSProperties } from "react";
 
 import type { AgentPresence } from "@/api/client";
 import {
@@ -10,7 +10,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { formatRelativeTime } from "@/lib/presentation";
+import { formatRelativeTime, formatTimestamp } from "@/lib/presentation";
 import opencodeGlyphUrl from "@/review/assets/agents/opencode-dark.svg";
 import piGlyphUrl from "@/review/assets/agents/pi.svg";
 
@@ -91,13 +91,15 @@ export function presenceSentence(
 ): string {
   switch (ring) {
     case "idle":
-      return "Connected and idle — a send reaches it as one message.";
+      return agent.capabilities?.evidence === "mailbox"
+        ? "Idle. Sent comments wait for the next check-in."
+        : "Connected and idle. Ready to receive comments.";
     case "working":
       return `Working — took a bundle ${
         formatRelativeTime(agent.lastActivityAt ?? agent.lastSeenAt, now)
       }.`;
     case "replying":
-      return "Replying — writing back to the annotations it was sent.";
+      return "Replying to feedback.";
     case "disconnected":
       return `Not connected — last seen ${
         formatRelativeTime(agent.lastSeenAt, now)
@@ -205,22 +207,36 @@ export function PresenceAvatar({
   agent,
   now,
   size = "sm",
+  directory = agent.workingDirectory,
 }: {
+  readonly directory?: string;
   readonly agent: AgentPresence;
   readonly now: number;
   readonly size?: keyof typeof avatarSizes;
 }) {
   const [open, setOpen] = useState(false);
+  const pressing = useRef(false);
   const ring = presenceRing(agent);
   return (
     <Popover onOpenChange={setOpen} open={open}>
       <PopoverTrigger
         aria-label={`${agent.displayName} — ${ringHeadings[ring]}`}
-        className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-        onBlur={() => setOpen(false)}
-        onFocus={() => setOpen(true)}
-        onMouseEnter={() => setOpen(true)}
-        onMouseLeave={() => setOpen(false)}
+        aria-description={directory}
+        closeDelay={120}
+        delay={140}
+        openOnHover
+        className="as-presence-trigger"
+        onBlur={() => {
+          pressing.current = false;
+          setOpen(false);
+        }}
+        onPointerDown={() => { pressing.current = true; }}
+        onPointerCancel={() => { pressing.current = false; }}
+        onClick={() => { pressing.current = false; }}
+        onFocus={() => {
+          // A tap includes focus before click. Only the click should toggle.
+          if (!pressing.current) setOpen(true);
+        }}
         type="button"
       >
         <PresenceGlyph kind={agent.kind} ring={ring} size={size} />
@@ -232,35 +248,35 @@ export function PresenceAvatar({
       */}
       <PopoverContent
         align="start"
-        className="w-80 gap-2"
+        className="as-presence-popover gap-3"
         finalFocus={false}
         initialFocus={false}
       >
         <PopoverHeader>
-          <PopoverTitle>{agent.displayName}</PopoverTitle>
+          <PopoverTitle><bdi>{agent.displayName}</bdi></PopoverTitle>
           <PopoverDescription>
             {presenceSentence(agent, ring, now)}
           </PopoverDescription>
         </PopoverHeader>
         <dl className="grid gap-1 text-xs text-muted-foreground">
           <div className="flex justify-between gap-3">
-            <dt className="shrink-0 font-semibold tracking-wide uppercase">
+            <dt className="shrink-0 font-medium">
               Agent
             </dt>
             <dd>{agent.kind}</dd>
           </div>
           <div className="flex justify-between gap-3">
-            <dt className="shrink-0 font-semibold tracking-wide uppercase">
+            <dt className="shrink-0 font-medium">
               Last seen
             </dt>
-            <dd>{formatRelativeTime(agent.lastSeenAt, now)}</dd>
+            <dd><time dateTime={agent.lastSeenAt}>{formatTimestamp(agent.lastSeenAt)}</time></dd>
           </div>
           <div className="flex justify-between gap-3">
-            <dt className="shrink-0 font-semibold tracking-wide uppercase">
+            <dt className="shrink-0 font-medium">
               Working directory
             </dt>
-            <dd className="min-w-0 font-mono break-all">
-              {agent.workingDirectory}
+            <dd className="min-w-0 font-mono break-all" dir="auto">
+              {directory}
             </dd>
           </div>
         </dl>

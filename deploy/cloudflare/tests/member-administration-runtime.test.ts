@@ -34,6 +34,19 @@ const issuedKeySchema = z.object({
   token: z.string().startsWith("as_key_"),
 });
 const apiKeyListSchema = z.object({apiKeys: z.array(apiKeySchema)});
+const uploadPlanSchema = z.object({
+  commitUrl: z.url(),
+  files: z.array(z.object({uploadUrl: z.url()})).length(1),
+});
+const artifactEnvelopeSchema = z.object({
+  artifact: z.object({
+    accessSetting: z.string(),
+    currentVersionId: z.string(),
+    id: z.string(),
+    ownerPrincipalId: z.string().nullable(),
+  }).loose(),
+}).loose();
+const failureSchema = z.object({error: z.object({code: z.string()}).loose()});
 
 interface SeededMember {
   readonly csrf: string;
@@ -235,6 +248,199 @@ describe("Cloudflare D1 member administration", () => {
       ].toSorted());
   });
 });
+
+describe("Cloudflare D1 restricted artifacts", () => {
+  it("VIS-002: protects restricted artifacts from stale access changes and lets an administrator transfer ownership", async () => {
+    const published = await publishArtifact("cloudflare-restricted-handover-0001");
+    const restricted = await artifactMutation(
+      firstAdministrator,
+      `/api/v1/artifacts/${published.id}/access`,
+      {accessSetting: "restricted", expectedCurrentVersionId: published.currentVersionId},
+      "PATCH",
+    );
+    expect(restricted.status).toBe(200);
+    const stale = await artifactMutation(
+      firstAdministrator,
+      `/api/v1/artifacts/${published.id}/access`,
+      {
+        accessSetting: "public_link",
+        expectedAccessSetting: "account_required",
+        expectedCurrentVersionId: published.currentVersionId,
+      },
+      "PATCH",
+    );
+    expect(stale.status).toBe(409);
+    expect(failureSchema.parse(await stale.json()).error.code).toBe("ARTIFACT_MUTATION_CONFLICT");
+    expect((await readArtifact(plainMember, published.id)).status).toBe(404);
+    const kept = await readArtifact(firstAdministrator, published.id);
+    expect(kept.status).toBe(200);
+    expect(artifactEnvelopeSchema.parse(await kept.json()).artifact.accessSetting)
+      .toBe("restricted");
+
+    const refused = await artifactMutation(
+      firstAdministrator,
+      `/api/v1/artifacts/${published.id}/owner`,
+      {expectedCurrentVersionId: published.currentVersionId, ownerPrincipalId: "member_cf_missing"},
+      "PUT",
+    );
+    expect(refused.status).toBe(404);
+    expect(failureSchema.parse(await refused.json()).error.code).toBe("IDENTITY_NOT_FOUND");
+    const outsider = await artifactMutation(
+      plainMember,
+      `/api/v1/artifacts/${published.id}/owner`,
+      {expectedCurrentVersionId: published.currentVersionId, ownerPrincipalId: plainMember.id},
+      "PUT",
+    );
+    expect(outsider.status).toBe(404);
+
+    const handedOver = await artifactMutation(
+      firstAdministrator,
+      `/api/v1/artifacts/${published.id}/owner`,
+      {expectedCurrentVersionId: published.currentVersionId, ownerPrincipalId: plainMember.id},
+      "PUT",
+    );
+    expect(handedOver.status).toBe(200);
+    const owned = await readArtifact(plainMember, published.id);
+    expect(owned.status).toBe(200);
+    expect(artifactEnvelopeSchema.parse(await owned.json()).artifact).toMatchObject({
+      accessSetting: "restricted",
+      ownerPrincipalId: plainMember.id,
+    });
+    expect((await readArtifact(secondAdministrator, published.id)).status).toBe(200);
+  }, 60_000);
+
+  it("VIS-002: a saved restricted access change still replays as restricted after the review-mode rebuild upgrades D1", async () => {
+    const published = await publishArtifact("cloudflare-restricted-replay-0001");
+    const idempotencyKey = "cloudflare-restricted-replay-access";
+    const restrict = () => artifactMutation(
+      firstAdministrator,
+      `/api/v1/artifacts/${published.id}/access`,
+      {accessSetting: "restricted", expectedCurrentVersionId: published.currentVersionId},
+      "PATCH",
+      idempotencyKey,
+    );
+    expect((await restrict()).status).toBe(200);
+    await worker.stop();
+
+    // A database that recorded the restricted flag before it gained review
+    // modes: the owner change first shipped as D1 revision 10, ahead of the
+    // review-mode revision, so the upgrade rebuilds idempotency_records over a
+    // table that already holds saved restricted flags.
+    const database = new DatabaseSync(d1File);
+    try {
+      database.exec(`
+        ALTER TABLE artifacts DROP COLUMN review_mode;
+        ALTER TABLE idempotency_records DROP COLUMN review_mode;
+        UPDATE artifact_server_schema SET version = 10 WHERE component = 'runtime';
+      `);
+      expect(savedRestriction(database, idempotencyKey)).toBe(1);
+    } finally {
+      database.close();
+    }
+
+    worker = await startWorker(persistPath);
+    const replay = await restrict();
+    expect(replay.status).toBe(200);
+    expect(z.object({
+      artifact: z.object({accessSetting: z.string()}).loose(),
+      replayed: z.boolean(),
+    }).loose().parse(await replay.json())).toMatchObject({
+      artifact: {accessSetting: "restricted"},
+      replayed: true,
+    });
+    const upgraded = new DatabaseSync(d1File, {readOnly: true});
+    try {
+      expect(savedRestriction(upgraded, idempotencyKey)).toBe(1);
+      const columns = z.array(z.object({name: z.string()})).parse(
+        upgraded.prepare("PRAGMA table_info(idempotency_records)").all(),
+      ).map(({name}) => name);
+      expect(columns.filter((name) => name === "restricted")).toHaveLength(1);
+      expect(columns).toContain("review_mode");
+    } finally {
+      upgraded.close();
+    }
+    expect((await readArtifact(plainMember, published.id)).status).toBe(404);
+  }, 90_000);
+});
+
+function savedRestriction(database: DatabaseSync, idempotencyKey: string): number {
+  return z.object({restricted: z.number()}).parse(database.prepare(
+    "SELECT restricted FROM idempotency_records WHERE idempotency_key = ?",
+  ).get(idempotencyKey)).restricted;
+}
+
+function readArtifact(member: SeededMember, artifactId: string) {
+  return worker.fetch(`${origin}/api/v1/artifacts/${artifactId}`, {
+    headers: {Cookie: sessionCookie(member)},
+  });
+}
+
+function artifactMutation(
+  member: SeededMember,
+  path: string,
+  body: Readonly<Record<string, string>>,
+  method: "PATCH" | "PUT",
+  idempotencyKey: string = randomUUID(),
+) {
+  return worker.fetch(`${origin}${path}`, {
+    body: JSON.stringify(body),
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: sessionCookie(member),
+      "Idempotency-Key": idempotencyKey,
+      Origin: origin,
+      "Sec-Fetch-Mode": "cors",
+      "Sec-Fetch-Site": "same-origin",
+      "X-CSRF-Token": member.csrf,
+    },
+    method,
+  });
+}
+
+async function publishArtifact(
+  idempotencyKey: string,
+): Promise<{readonly currentVersionId: string; readonly id: string}> {
+  const bytes = new TextEncoder().encode("<h1>Handover</h1>");
+  const bearer = {Authorization: `Bearer ${apiToken}`};
+  const createUpload = await worker.fetch(`${origin}/api/v1/uploads`, {
+    body: JSON.stringify({
+      entryPath: "index.html",
+      files: [{
+        mediaType: "text/html; charset=utf-8",
+        path: "index.html",
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        size: bytes.byteLength,
+      }],
+    }),
+    headers: {...bearer, "Content-Type": "application/json"},
+    method: "POST",
+  });
+  expect(createUpload.status).toBe(201);
+  const plan = uploadPlanSchema.parse(await createUpload.json());
+  const file = plan.files[0];
+  if (file === undefined) throw new Error("The upload plan is empty.");
+  expect((await worker.fetch(file.uploadUrl, {
+    body: bytes,
+    headers: bearer,
+    method: "PUT",
+  })).status).toBe(200);
+  const committed = await worker.fetch(plan.commitUrl, {
+    body: JSON.stringify({target: {
+      accessSetting: "account_required",
+      kind: "new_artifact",
+      name: "Handover",
+      tags: [],
+    }}),
+    headers: {
+      ...bearer,
+      "Content-Type": "application/json",
+      "Idempotency-Key": idempotencyKey,
+    },
+    method: "POST",
+  });
+  expect(committed.status).toBe(201);
+  return artifactEnvelopeSchema.parse(await committed.json()).artifact;
+}
 
 function seededMember(id: string): SeededMember {
   return {

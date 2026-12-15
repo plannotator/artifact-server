@@ -2,183 +2,87 @@ import {
   ArrowLeft01Icon,
   ArrowRight01Icon,
   Cancel01Icon,
-  Copy01Icon,
-  File01Icon,
   Globe02Icon,
   SecurityLockIcon,
   Share01Icon,
-  Tick02Icon,
 } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@hugeicons/react";
-import { Popover } from "@base-ui/react/popover";
-import { useEffect, useRef, useState } from "react";
+import {HugeiconsIcon} from "@hugeicons/react";
+import {Popover} from "@base-ui/react/popover";
+import {useEffect, useRef, useState} from "react";
 
-import {
-  api,
-  type AccessSetting,
-  type ArtifactDetails,
-  type ArtifactVersion,
-} from "@/api/client";
-import claudeLogoUrl from "./assets/agents/claude.svg";
-import codexDarkLogoUrl from "./assets/agents/codex-dark.svg";
-import codexLightLogoUrl from "./assets/agents/codex-light.svg";
-import copilotDarkLogoUrl from "./assets/agents/copilot-dark.svg";
-import copilotLightLogoUrl from "./assets/agents/copilot-light.svg";
-import cursorDarkLogoUrl from "./assets/agents/cursor-dark.svg";
-import cursorLightLogoUrl from "./assets/agents/cursor-light.svg";
-import opencodeDarkLogoUrl from "./assets/agents/opencode-dark.svg";
-import opencodeLightLogoUrl from "./assets/agents/opencode-light.svg";
-import piLogoUrl from "./assets/agents/pi.svg";
-import piLightLogoUrl from "./assets/agents/pi-light.svg";
+import type {ArtifactDetails, ArtifactVersion, Principal, ReviewMode} from "@/api/client";
+import {CopyField} from "./copy-field.tsx";
+import {ShareAccess} from "./review-share-access.tsx";
+import {AgentReview} from "./review-share-agent.tsx";
 
 type ShareScreen = "access" | "agents" | "overview";
-type CopiedTarget =
-  | "agent-prompt"
-  | "latest-link"
-  | "local-command"
-  | "mcp-address"
-  | "raw-link"
-  | "review-link";
-
-const copiedResetMilliseconds = 1_600;
 
 interface ReviewShareControlProps {
+  readonly canManageAccess: boolean;
   readonly details: ArtifactDetails | null;
+  readonly initialMode: ReviewMode | null;
   readonly onArtifactChanged: (artifact: ArtifactDetails["artifact"]) => void;
+  readonly onRefresh: () => Promise<void>;
+  readonly principal: Principal;
   readonly selectedPath: string | null;
   readonly selectedVersion: ArtifactVersion | null;
+  readonly supportsMode: boolean;
   readonly triggerClassName: string;
 }
 
-/** Share one artifact from either the standard viewer header or focus controls. */
+/** Both headers offer the same pinned Review, latest release and raw entry URLs. */
 export function ReviewShareControl({
-  details,
-  onArtifactChanged,
-  selectedPath,
-  selectedVersion,
-  triggerClassName,
+  canManageAccess, details, initialMode, onArtifactChanged, onRefresh, principal, selectedPath,
+  selectedVersion, supportsMode, triggerClassName,
 }: ReviewShareControlProps) {
   const [open, setOpen] = useState(false);
   const [screen, setScreen] = useState<ShareScreen>("overview");
-  const [selectedAccess, setSelectedAccess] = useState<AccessSetting>(
-    details?.artifact.accessSetting ?? "account_required",
-  );
-  const [pending, setPending] = useState(false);
-  const [copiedTarget, setCopiedTarget] = useState<CopiedTarget | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const copiedResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => () => {
-    if (copiedResetTimer.current !== null) clearTimeout(copiedResetTimer.current);
-  }, []);
+  const [mode, setMode] = useState(initialMode);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const backTo = useRef<"agents" | "access" | null>(null);
+  const manage = useRef<HTMLButtonElement>(null);
+  const agents = useRef<HTMLButtonElement>(null);
 
   const updateOpen = (next: boolean): void => {
-    if (pending && !next) return;
-    setOpen(next);
+    if (busy && !next) return;
     if (next) {
+      backTo.current = null;
       setScreen("overview");
-      setCopiedTarget(null);
-      setFailure(null);
+      setNotice(null);
+      setMode(supportsMode ? initialMode : null);
     }
+    setOpen(next);
   };
 
-  const copyText = async (
-    text: string,
-    target: CopiedTarget,
-    failureMessage: string,
-  ): Promise<void> => {
-    setFailure(null);
-    try {
-      if (navigator.clipboard === undefined) {
-        throw new Error("Clipboard access is unavailable in this browser.");
-      }
-      await navigator.clipboard.writeText(text);
-      setCopiedTarget(target);
-      if (copiedResetTimer.current !== null) clearTimeout(copiedResetTimer.current);
-      copiedResetTimer.current = setTimeout(
-        () => setCopiedTarget(null),
-        copiedResetMilliseconds,
-      );
-    } catch (caught) {
-      setCopiedTarget(null);
-      setFailure(
-        caught instanceof Error ? caught.message : failureMessage,
-      );
-    }
-  };
-
-  const reviewLink = selectedVersion === null
-    ? null
-    : exactReviewLink(selectedVersion, selectedPath);
-
-  const copyReviewLink = async (): Promise<void> => {
-    if (reviewLink === null) return;
-    await copyText(
-      reviewLink,
-      "review-link",
-      "The exact Review link could not be copied.",
-    );
-  };
-
-  const copyAgentPrompt = async (): Promise<void> => {
-    if (details === null || selectedVersion === null || reviewLink === null) return;
-    await copyText(
-      buildAgentReviewPrompt(details, selectedVersion, reviewLink),
-      "agent-prompt",
-      "The agent review prompt could not be copied.",
-    );
-  };
-
-  const openAccess = (): void => {
-    if (details === null) return;
-    setSelectedAccess(details.artifact.accessSetting);
-    setFailure(null);
-    setNotice(null);
-    setScreen("access");
-  };
-
-  const saveAccess = async (): Promise<void> => {
-    if (details === null) return;
-    if (selectedAccess === details.artifact.accessSetting) {
-      setScreen("overview");
+  useEffect(() => {
+    if (screen === "overview") {
+      if (backTo.current === "access") manage.current?.focus();
+      if (backTo.current === "agents") agents.current?.focus();
       return;
     }
-    setPending(true);
-    setFailure(null);
+    heading.current?.focus();
+  }, [screen]);
+
+  const release = details?.current;
+  const path = selectedPath !== null && selectedVersion?.manifest.entries.some((entry) => entry.path === selectedPath)
+    ? selectedPath
+    : null;
+  const reviewLink = selectedVersion === null ? "" : exactReviewLink(selectedVersion, path, mode);
+  const isPublic = details?.artifact.accessSetting === "public_link";
+  const restricted = details?.artifact.accessSetting === "restricted";
+  const isCurrent = selectedVersion?.version.id === release?.version.id;
+  const overview = screen === "overview";
+  const showOverview = (): void => setScreen("overview");
+  const openScreen = (next: "access" | "agents"): void => {
     setNotice(null);
-    try {
-      const changed = await api.changeAccess(
-        details.artifact.projectId,
-        details.artifact.id,
-        details.artifact.currentVersionId,
-        selectedAccess,
-        crypto.randomUUID(),
-      );
-      onArtifactChanged(changed.artifact);
-      setNotice(
-        changed.warning ?? (
-          selectedAccess === "public_link"
-            ? "The current version can now be opened without signing in."
-            : "This artifact now requires an admitted account."
-        ),
-      );
-      setScreen("overview");
-    } catch (caught) {
-      setFailure(
-        caught instanceof Error ? caught.message : "Artifact access could not be changed.",
-      );
-    } finally {
-      setPending(false);
-    }
+    backTo.current = next;
+    setScreen(next);
   };
 
-  const publicArtifact = details?.artifact.accessSetting === "public_link";
-  const serverOrigin = details === null ? "" : new URL(details.links.artifact).origin;
-  const mcpAddress = `${serverOrigin}/mcp`;
-
   return (
-    <Popover.Root open={open} onOpenChange={updateOpen}>
+    <Popover.Root modal open={open} onOpenChange={updateOpen}>
       <Popover.Trigger
         render={(
           <button
@@ -192,495 +96,150 @@ export function ReviewShareControl({
         <HugeiconsIcon aria-hidden="true" icon={Share01Icon} strokeWidth={1.8} />
         <span className="as-button__label">Share</span>
       </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Backdrop className="as-share-backdrop" />
-        <Popover.Positioner align="end" className="as-share-positioner" sideOffset={8}>
-          <Popover.Popup aria-label="Share artifact" className="as-share-popover">
-            {screen === "overview" ? (
-              <header className="as-share-popover__header as-share-popover__header--artifact">
-                <span aria-hidden="true" className="as-share-destination__icon">
-                  <HugeiconsIcon icon={File01Icon} strokeWidth={1.8} />
-                </span>
-                <div>
-                  <h2>{details?.artifact.name ?? "Artifact"}</h2>
-                  <p>Exact version · Version {selectedVersion?.version.number ?? "—"}</p>
-                </div>
-                <button
-                  aria-label="Close Share"
-                  className="as-icon-button"
-                  disabled={pending}
-                  onClick={() => updateOpen(false)}
-                  type="button"
-                >
-                  <HugeiconsIcon aria-hidden="true" icon={Cancel01Icon} strokeWidth={1.8} />
-                </button>
-              </header>
-            ) : (
+      {details === null || selectedVersion === null || release === undefined ? null : (
+        <Popover.Portal>
+          <Popover.Backdrop className="as-share-backdrop" />
+          <Popover.Positioner align="end" className="as-share-positioner" sideOffset={8}>
+            <Popover.Popup
+              aria-label="Share artifact"
+              className="as-share-popover"
+              initialFocus={heading}
+            >
               <header className="as-share-popover__header">
-                <button
-                  aria-label="Back to Share"
-                  className="as-icon-button"
-                  disabled={pending}
-                  onClick={() => setScreen("overview")}
-                  type="button"
-                >
-                  <HugeiconsIcon aria-hidden="true" icon={ArrowLeft01Icon} strokeWidth={1.8} />
-                </button>
+                {overview ? null : (
+                  <button
+                    aria-label="Back to Share"
+                    className="as-icon-button"
+                    disabled={busy}
+                    onClick={showOverview}
+                    type="button"
+                  >
+                    <HugeiconsIcon aria-hidden="true" icon={ArrowLeft01Icon} strokeWidth={1.8} />
+                  </button>
+                )}
                 <div>
-                  <h2>{screen === "access" ? "Artifact access" : "Connect MCP"}</h2>
-                  <p>{details?.artifact.name ?? "No artifact selected"}</p>
+                  <h2 ref={heading} tabIndex={-1}>
+                    {overview ? details.artifact.name : screen === "access" ? "Artifact access" : "Review with an agent"}
+                  </h2>
+                  {overview ? null : <p>{details.artifact.name}</p>}
                 </div>
-                <button
-                  aria-label="Close Share"
-                  className="as-icon-button"
-                  disabled={pending}
-                  onClick={() => updateOpen(false)}
-                  type="button"
-                >
+                <Popover.Close aria-label="Close Share" className="as-icon-button" disabled={busy}>
                   <HugeiconsIcon aria-hidden="true" icon={Cancel01Icon} strokeWidth={1.8} />
-                </button>
+                </Popover.Close>
               </header>
-            )}
 
-            {screen === "overview" ? (
-              <div className="as-share-overview">
-                <section aria-labelledby="as-share-link-heading" className="as-share-link">
-                  <h3 id="as-share-link-heading">Review and comment</h3>
-                  <div>
-                    <code title={reviewLink ?? undefined}>{reviewLink ?? ""}</code>
-                    <button
-                      className="as-button as-button--primary"
-                      disabled={reviewLink === null}
-                      onClick={() => void copyReviewLink()}
-                      type="button"
-                    >
-                      <HugeiconsIcon
-                        aria-hidden="true"
-                        icon={copiedTarget === "review-link" ? Tick02Icon : Copy01Icon}
-                        strokeWidth={1.8}
-                      />
-                      {copiedTarget === "review-link" ? "Copied" : "Copy Review link"}
-                    </button>
-                  </div>
-                </section>
-
-                <div className="as-share-access-summary">
-                  <HugeiconsIcon
-                    aria-hidden="true"
-                    icon={publicArtifact ? Globe02Icon : SecurityLockIcon}
-                    strokeWidth={1.8}
-                  />
-                  <p>
-                    People with access to this Artifact Server can review this exact version.
-                    {publicArtifact ? " The latest raw artifact is public." : ""}
-                  </p>
+              {overview ? (
+                <div className="as-share-overview">
+                  <section className="as-share-review">
+                    <h3>Review version {selectedVersion.version.number}</h3>
+                    <p className="as-share-path">{path ?? selectedVersion.manifest.entryPath}</p>
+                    <p>{restricted
+                      ? "Only the owner and installation administrators can open this discussion."
+                      : "Opens the discussion for people with server access."}</p>
+                    {supportsMode ? (
+                      <label className="as-share-mode">
+                        Open in
+                        <select
+                          value={mode ?? ""}
+                          onChange={(event) => {
+                            const next = event.currentTarget.value;
+                            setMode(next === "interact" || next === "annotate" ? next : null);
+                          }}
+                        >
+                          <option value="">Default ({details.artifact.reviewMode === "interact" ? "Interact" : "Annotate"})</option>
+                          <option value="interact">Interact</option>
+                          <option value="annotate">Annotate</option>
+                        </select>
+                      </label>
+                    ) : null}
+                    <CopyField action="Copy Review link" label="Review link" primary value={reviewLink} />
+                  </section>
+                  <section className="as-share-files">
+                    <header>
+                      <h3>Without comments</h3>
+                      {canManageAccess ? (
+                        <button className="as-button" onClick={() => openScreen("access")} ref={manage} type="button">
+                          Manage access
+                        </button>
+                      ) : null}
+                    </header>
+                    <p className="as-share-audience">
+                      <HugeiconsIcon aria-hidden="true" icon={isPublic ? Globe02Icon : SecurityLockIcon} size={15} />
+                      {isPublic
+                        ? "Anyone with the link can open the current release on this server."
+                        : restricted
+                          ? "Restricted files. Only the owner and installation administrators have access."
+                          : "Signed-in members can open these files from Review."}
+                    </p>
+                    {notice === null ? null : (
+                      <p className="as-share-message" data-tone="notice" role="status">{notice}</p>
+                    )}
+                    <div>
+                      <h4>Latest release</h4>
+                      <p>Follows the current release, now v{release.version.number} · {release.manifest.entryPath}</p>
+                      {isPublic ? null : <p>This link works only while the release is public.</p>}
+                      <CopyField label="latest link" value={details.links.artifact} />
+                    </div>
+                    <div>
+                      <h4>Raw version {selectedVersion.version.number}</h4>
+                      <p>
+                        {isCurrent && isPublic ? "Public while current" : restricted ? "Restricted" : "Private"} · {selectedVersion.manifest.entryPath}
+                      </p>
+                      {isPublic && isCurrent ? null : <p>Open raw from Review first to authorize this browser.</p>}
+                      <CopyField label="raw link" value={selectedVersion.links.version} />
+                    </div>
+                  </section>
                   <button
-                    className="as-button"
-                    disabled={details === null}
-                    onClick={openAccess}
+                    className="as-share-agents"
+                    onClick={() => openScreen("agents")}
+                    ref={agents}
                     type="button"
                   >
-                    Manage access
+                    Review with an agent
+                    <HugeiconsIcon aria-hidden="true" icon={ArrowRight01Icon} size={17} />
                   </button>
                 </div>
-
-                <section aria-labelledby="as-share-secondary-heading" className="as-share-secondary">
-                  <h3 id="as-share-secondary-heading">Other links</h3>
-                  <ShareSecondaryLink
-                    copied={copiedTarget === "latest-link"}
-                    description="Moves when a new version is published"
-                    label="Latest"
-                    onCopy={() => {
-                      if (details !== null) {
-                        void copyText(
-                          details.links.artifact,
-                          "latest-link",
-                          "The latest artifact link could not be copied.",
-                        );
-                      }
-                    }}
-                    value={details?.links.artifact ?? ""}
-                  />
-                  <ShareSecondaryLink
-                    copied={copiedTarget === "raw-link"}
-                    description="Exact version without Review controls"
-                    label="Raw"
-                    onCopy={() => {
-                      if (selectedVersion !== null) {
-                        void copyText(
-                          selectedVersion.links.version,
-                          "raw-link",
-                          "The raw version link could not be copied.",
-                        );
-                      }
-                    }}
-                    value={selectedVersion?.links.version ?? ""}
-                  />
-                </section>
-
-                <section aria-labelledby="as-share-agent-heading" className="as-share-agent">
-                  <h3 id="as-share-agent-heading">Review with an AI agent</h3>
-                  <p>Copy one complete prompt into Claude, Codex, Cursor, GitHub Copilot, Pi, or OpenCode.</p>
-                  <div className="as-share-agent__actions">
-                    <button
-                      className="as-share-agent__prompt"
-                      disabled={details === null || selectedVersion === null}
-                      onClick={() => void copyAgentPrompt()}
-                      type="button"
-                    >
-                      <AgentLogos />
-                      <span>
-                        {copiedTarget === "agent-prompt" ? "Prompt copied" : "Copy review prompt"}
-                      </span>
-                      <HugeiconsIcon
-                        aria-hidden="true"
-                        icon={copiedTarget === "agent-prompt" ? Tick02Icon : Copy01Icon}
-                        strokeWidth={1.8}
-                      />
-                    </button>
-                    <button
-                      className="as-share-agent__setup"
-                      disabled={details === null}
-                      onClick={() => {
-                        setFailure(null);
-                        setScreen("agents");
-                      }}
-                      type="button"
-                    >
-                      Connect MCP
-                      <HugeiconsIcon aria-hidden="true" icon={ArrowRight01Icon} strokeWidth={1.8} />
-                    </button>
-                  </div>
-                </section>
-
-                {failure === null ? null : (
-                  <p className="as-share-message" data-tone="error" role="alert">{failure}</p>
-                )}
-                {notice === null ? null : (
-                  <p className="as-share-message" data-tone="notice" role="status">{notice}</p>
-                )}
-              </div>
-            ) : screen === "agents" ? (
-              <div className="as-share-agent-setup">
-                <p>Choose the connection that matches where Artifact Server is running.</p>
-
-                <section>
-                  <header>
-                    <strong>On this computer</strong>
-                    <span>Recommended for local use</span>
-                  </header>
-                  <p>Detect a supported client, install its private MCP connection, and verify it without copying a token.</p>
-                  <CopyableAgentValue
-                    copied={copiedTarget === "local-command"}
-                    label="Copy local connection command"
-                    onCopy={() => void copyText(
-                      "artifactserver connect",
-                      "local-command",
-                      "The local connection command could not be copied.",
-                    )}
-                    value="artifactserver connect"
-                  />
-                </section>
-
-                <section>
-                  <header>
-                    <strong>Team or remote server</strong>
-                    <span>MCP</span>
-                  </header>
-                  <p>Add this server address to the agent. Compatible deployments open browser sign-in; other self-hosted deployments use an administrator-issued scoped key.</p>
-                  <CopyableAgentValue
-                    copied={copiedTarget === "mcp-address"}
-                    label="Copy MCP server address"
-                    onCopy={() => void copyText(
-                      mcpAddress,
-                      "mcp-address",
-                      "The MCP server address could not be copied.",
-                    )}
-                    value={mcpAddress}
-                  />
-                </section>
-
-                <section>
-                  <header>
-                    <strong>Without MCP</strong>
-                    <span>HTTP API</span>
-                  </header>
-                  <p>The review prompt includes an exact authenticated API request for this version. Use a scoped API key from an administrator and never paste it into chat.</p>
-                </section>
-
-                {failure === null ? null : (
-                  <p className="as-share-message" data-tone="error" role="alert">{failure}</p>
-                )}
-              </div>
-            ) : (
-              <div className="as-share-access-editor">
-                <p>Choose who can open the current version from the stable artifact link.</p>
-                <fieldset>
-                  <legend className="as-visually-hidden">Who can open this artifact</legend>
-                  <ShareAccessOption
-                    checked={selectedAccess === "account_required"}
-                    description="An admitted installation account is required."
-                    disabled={pending}
-                    label="Private"
-                    onChange={() => setSelectedAccess("account_required")}
-                    value="account_required"
-                  />
-                  <ShareAccessOption
-                    checked={selectedAccess === "public_link"}
-                    description="No sign-in. Anyone who can reach this server and has the link can open the current version."
-                    disabled={pending}
-                    label="Public link"
-                    onChange={() => setSelectedAccess("public_link")}
-                    value="public_link"
-                  />
-                </fieldset>
-                <p className="as-share-network-note">
-                  Public access does not create a tunnel, open a firewall, or make an unreachable server reachable.
-                </p>
-                {selectedAccess !== details?.artifact.accessSetting ? (
-                  <p className="as-share-access-warning">
-                    {selectedAccess === "public_link"
-                      ? "The link can be redistributed. Earlier versions and history stay account-required."
-                      : "Downloaded or externally cached copies cannot be recalled."}
-                  </p>
-                ) : null}
-                {failure === null ? null : (
-                  <p className="as-share-message" data-tone="error" role="alert">{failure}</p>
-                )}
-                <div className="as-share-access-editor__actions">
-                  <button
-                    className="as-button"
-                    disabled={pending}
-                    onClick={() => setScreen("overview")}
-                    type="button"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    className="as-button as-button--primary"
-                    disabled={
-                      details === null
-                      || pending
-                      || selectedAccess === details.artifact.accessSetting
-                    }
-                    onClick={() => void saveAccess()}
-                    type="button"
-                  >
-                    {pending ? "Saving…" : "Save"}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {screen === "overview" ? (
-              <footer className="as-share-popover__footer">
-                This Review link stays pinned to Version {selectedVersion?.version.number ?? "—"}
-                {selectedPath === null ? "." : ` and ${selectedPath}.`}
-              </footer>
-            ) : null}
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
+              ) : screen === "agents" ? (
+                <AgentReview
+                  details={details}
+                  path={path ?? selectedVersion.manifest.entryPath}
+                  reviewLink={reviewLink}
+                  selectedVersion={selectedVersion}
+                />
+              ) : (
+                <ShareAccess
+                  busy={busy}
+                  details={details}
+                  onCancel={showOverview}
+                  onRefresh={onRefresh}
+                  principal={principal}
+                  onSaved={(artifact, message) => {
+                    onArtifactChanged(artifact);
+                    setNotice(message);
+                    showOverview();
+                  }}
+                  setBusy={setBusy}
+                  viewing={selectedVersion.version.number}
+                />
+              )}
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      )}
     </Popover.Root>
-  );
-}
-
-export function AgentLogos() {
-  return (
-    <span
-      aria-label="Claude, Codex, Cursor, GitHub Copilot, Pi, and OpenCode"
-      className="as-agent-logos"
-      role="img"
-    >
-      <span aria-hidden="true" className="as-agent-logo">
-        <img alt="" src={claudeLogoUrl} />
-      </span>
-      <ThemedAgentLogo
-        darkUrl={codexDarkLogoUrl}
-        lightUrl={codexLightLogoUrl}
-      />
-      <ThemedAgentLogo
-        darkUrl={cursorDarkLogoUrl}
-        lightUrl={cursorLightLogoUrl}
-      />
-      <ThemedAgentLogo
-        darkUrl={copilotDarkLogoUrl}
-        lightUrl={copilotLightLogoUrl}
-      />
-      <ThemedAgentLogo darkUrl={piLogoUrl} lightUrl={piLightLogoUrl} />
-      <ThemedAgentLogo
-        darkUrl={opencodeDarkLogoUrl}
-        lightUrl={opencodeLightLogoUrl}
-      />
-    </span>
-  );
-}
-
-function ThemedAgentLogo({
-  darkUrl,
-  lightUrl,
-}: {
-  readonly darkUrl: string;
-  readonly lightUrl: string;
-}) {
-  return (
-    <span aria-hidden="true" className="as-agent-logo">
-      <img alt="" data-agent-theme="dark" src={darkUrl} />
-      <img alt="" data-agent-theme="light" src={lightUrl} />
-    </span>
-  );
-}
-
-function CopyableAgentValue({
-  copied,
-  label,
-  onCopy,
-  value,
-}: {
-  readonly copied: boolean;
-  readonly label: string;
-  readonly onCopy: () => void;
-  readonly value: string;
-}) {
-  return (
-    <div className="as-share-agent-value">
-      <code title={value}>{value}</code>
-      <button aria-label={label} onClick={onCopy} type="button">
-        <HugeiconsIcon
-          aria-hidden="true"
-          icon={copied ? Tick02Icon : Copy01Icon}
-          strokeWidth={1.8}
-        />
-      </button>
-    </div>
-  );
-}
-
-function ShareSecondaryLink({
-  copied,
-  description,
-  label,
-  onCopy,
-  value,
-}: {
-  readonly copied: boolean;
-  readonly description: string;
-  readonly label: string;
-  readonly onCopy: () => void;
-  readonly value: string;
-}) {
-  return (
-    <div className="as-share-secondary__row">
-      <span>
-        <strong>{label}</strong>
-        <small>{description}</small>
-      </span>
-      <code title={value}>{value}</code>
-      <button
-        aria-label={`Copy ${label.toLocaleLowerCase("en-US")} link`}
-        className="as-icon-button"
-        disabled={value === ""}
-        onClick={onCopy}
-        type="button"
-      >
-        <HugeiconsIcon
-          aria-hidden="true"
-          icon={copied ? Tick02Icon : Copy01Icon}
-          strokeWidth={1.8}
-        />
-      </button>
-    </div>
   );
 }
 
 function exactReviewLink(
   selectedVersion: ArtifactVersion,
   selectedPath: string | null,
+  mode: ReviewMode | null,
 ): string {
   const reviewUrl = new URL(selectedVersion.links.review);
   reviewUrl.searchParams.set("view", "focus");
-  if (
-    selectedPath !== null
-    && selectedVersion.manifest.entries.some((entry) => entry.path === selectedPath)
-  ) {
-    reviewUrl.searchParams.set("path", selectedPath);
-  } else {
-    reviewUrl.searchParams.delete("path");
-  }
+  if (selectedPath === null) reviewUrl.searchParams.delete("path");
+  else reviewUrl.searchParams.set("path", selectedPath);
+  if (mode === null) reviewUrl.searchParams.delete("mode");
+  else reviewUrl.searchParams.set("mode", mode);
   return reviewUrl.toString();
-}
-
-function buildAgentReviewPrompt(
-  details: ArtifactDetails,
-  selectedVersion: ArtifactVersion,
-  reviewLink: string,
-): string {
-  const serverOrigin = new URL(details.links.artifact).origin;
-  const apiUrl = new URL(
-    `/api/v1/artifacts/${encodeURIComponent(details.artifact.id)}/versions/${encodeURIComponent(selectedVersion.version.id)}`,
-    serverOrigin,
-  );
-  apiUrl.searchParams.set("projectId", details.artifact.projectId);
-  const manifestResource = `artifact://projects/${details.artifact.projectId}/artifacts/${details.artifact.id}/versions/${selectedVersion.version.id}/manifest`;
-
-  return `Review this Artifact Server artifact. Inspect the exact saved version below and do not silently substitute a newer version.
-
-Artifact: ${details.artifact.name}
-Project ID: ${details.artifact.projectId}
-Artifact ID: ${details.artifact.id}
-Version: ${selectedVersion.version.number}
-Version ID: ${selectedVersion.version.id}
-Access: ${details.artifact.accessSetting === "public_link" ? "public link" : "private"}
-Review and comment: ${reviewLink}
-Raw exact version: ${selectedVersion.links.version}
-Moving latest link: ${details.links.artifact}
-
-Preferred path — Artifact Server MCP:
-1. Call artifact_get with projectId "${details.artifact.projectId}" and artifactId "${details.artifact.id}".
-2. Keep versionId "${selectedVersion.version.id}" pinned. If artifact_get reports a different current version, use artifact_version_list and review the pinned version instead.
-3. Read the exact manifest resource when available: ${manifestResource}
-4. Use artifact_open.reviewUrl for the full-screen Review experience. Use artifact_open.browserUrl only when you need the raw rendered artifact.
-5. Review the artifact and report findings in priority order. When comment tools are available, use comment_create against this exact version for precise, actionable findings.
-
-If Artifact Server MCP is not connected:
-- Local setup: run artifactserver connect, then retry with MCP.
-- Remote or team setup: add ${serverOrigin}/mcp to the agent and complete browser sign-in, or use an administrator-issued scoped key when OAuth is unavailable.
-- Direct HTTP fallback: GET ${apiUrl.toString()} with an admitted session or scoped API key.
-- curl example: curl --fail-with-body --header "Authorization: Bearer $ARTIFACT_SERVER_API_KEY" '${apiUrl.toString()}'
-
-Never paste credentials into chat, source files, or the review. If access fails, state which connection or permission is missing.`;
-}
-
-function ShareAccessOption({
-  checked,
-  description,
-  disabled,
-  label,
-  onChange,
-  value,
-}: {
-  readonly checked: boolean;
-  readonly description: string;
-  readonly disabled: boolean;
-  readonly label: string;
-  readonly onChange: () => void;
-  readonly value: AccessSetting;
-}) {
-  return (
-    <label className="as-share-access-option" data-checked={checked}>
-      <input
-        checked={checked}
-        disabled={disabled}
-        name="review-artifact-access"
-        onChange={onChange}
-        type="radio"
-        value={value}
-      />
-      <span aria-hidden="true" className="as-share-access-option__indicator" />
-      <span>
-        <strong>{label}</strong>
-        <small>{description}</small>
-      </span>
-    </label>
-  );
 }

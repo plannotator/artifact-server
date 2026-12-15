@@ -64,6 +64,7 @@ test.describe("DRF-002 draft isolation", () => {
       page.on("dialog", (dialog) => void dialog.accept());
       await page.reload();
       await page.getByRole("tab", {name: "Comments"}).click();
+      await page.getByRole("button", {name: "Add a comment"}).click();
       await expect(page.getByLabel("Add a comment")).toHaveValue("");
       await expect(page.getByLabel("Reply", {exact: true})).toHaveValue("Reply-only draft.");
       expect(await page.evaluate(([key]) => localStorage.getItem(key ?? ""), [foreignKey]))
@@ -86,6 +87,7 @@ test.describe("DRF-002 draft isolation", () => {
       await page.getByRole("tab", {name: "Comments"}).click();
       await expect(page.getByLabel("Reply", {exact: true})).toHaveCount(0);
       await expect(page.getByRole("button", {exact: true, name: "Reply"})).toBeVisible();
+      await page.getByRole("button", {name: "Add a comment"}).click();
       await expect(page.getByLabel("Add a comment")).toHaveValue("");
 
       // Closing the tab over a non-empty draft asks first.

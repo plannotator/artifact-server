@@ -1,0 +1,101 @@
+---
+title: Identity provider groups
+description: Let your OIDC provider's groups decide who is a member and who is an administrator, and sync a Keycloak directory before people sign in.
+---
+
+By default, an administrator admits each person in **Settings → Members** and sets their role there. With a generic OIDC provider, you can let the provider's groups make these decisions instead. Then you manage access in one place: your identity provider.
+
+This feature is off until you name at least one group. It is available on Compose and Kubernetes installations that use a generic OIDC provider.
+
+## Turn on group roles
+
+Set one or both group lists:
+
+| Environment variable | Helm value | Meaning |
+| --- | --- | --- |
+| `ARTIFACT_SERVER_OIDC_ADMINISTRATOR_GROUPS` | `identity.oidcAdministratorGroups` | Groups whose people are administrators. |
+| `ARTIFACT_SERVER_OIDC_MEMBER_GROUPS` | `identity.oidcMemberGroups` | Groups whose people are members. |
+| `ARTIFACT_SERVER_OIDC_GROUPS_CLAIM` | `identity.oidcGroupsClaim` | The token claim that lists a person's groups. The default is `groups`. |
+
+Environment variables take comma-separated lists. Helm values take YAML lists. Group names must match exactly, including case.
+
+```sh
+ARTIFACT_SERVER_OIDC_ADMINISTRATOR_GROUPS=artifact-admins
+ARTIFACT_SERVER_OIDC_MEMBER_GROUPS=artifact-users
+```
+
+Your provider must put the groups claim in the ID token. For agents that use MCP OAuth, also put it in the access token, together with the email claim.
+
+Group roles replace [automatic admission](/docs/members-and-api-keys/#admit-members-automatically-with-oidc). If you set a group list, do not set `ARTIFACT_SERVER_OIDC_AUTO_ADMIT=true` or `ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS`. The server refuses to start with both, and the Helm chart refuses the values.
+
+## What happens at sign-in
+
+Artifact Server checks the groups at every browser sign-in and at every MCP request. The email must be verified. To admit or restore a person, the provider must send `email_verified` as the boolean `true`.
+
+| The sign-in reports | An active member | Anyone else |
+| --- | --- | --- |
+| An administrator group | Is or becomes an administrator | Is admitted or restored as an administrator |
+| A member group, but no administrator group | Is or becomes a member | Is admitted or restored as a member |
+| Groups, but none of the configured groups | Is deactivated and refused | Is refused |
+| No groups claim | Keeps their role and status | Is refused |
+
+When a member is deactivated, their sessions end and their personal API keys are revoked. When they join a group again, they return as the same member.
+
+<Aside type="note" title="A missing claim changes nothing">
+A token without the groups claim tells Artifact Server nothing about groups. It does not remove anyone. If a change in your provider does not take effect, make sure the claim is in that token.
+</Aside>
+
+## Rules that the groups cannot override
+
+- **The last active administrator stays.** Groups never demote or deactivate the last active administrator. That person can still sign in. To replace them, add another person to an administrator group and let that person sign in. The next sign-in of the former administrator then applies their groups.
+- **The local administrator stays.** In local-owner mode, the local administrator never changes.
+
+## Settings while groups decide
+
+**Settings → Members** shows that your identity provider's groups decide membership. These actions are not available, and the API refuses them with `409 IDENTITY_CONFLICT`:
+
+- Admit a member.
+- Change a member's role.
+- Activate a deactivated member.
+
+You can still rename a member and deactivate a member. Deactivation ends the person's access immediately. But if their groups still admit them, their next sign-in restores them. To keep a person out, remove them from the groups in your identity provider.
+
+## Configure Keycloak
+
+1. Create the groups, for example `artifact-admins` and `artifact-users`. Add people to them. Use top-level groups.
+2. In the client scope that the Artifact Server client uses, add a mapper of type **Group Membership**:
+   - **Token Claim Name**: `groups`
+   - **Full group path**: off
+   - **Add to ID token**, **Add to access token**, and **Add to userinfo**: on
+
+   With **Full group path** on, the claim contains `/artifact-admins`, and the configured names must include the slash. The directory sync needs it off.
+
+## Sync a Keycloak directory
+
+Group roles act when a person signs in. A directory sync also admits people before their first sign-in, and deactivates people who left a group and never sign in again.
+
+```sh
+artifactserver maintenance sync-directory --once --mode external-storage
+```
+
+Use `--mode compact` for a Compact Compose installation. Run the command on a schedule, for example from cron.
+
+| Environment variable | Helm value | Meaning |
+| --- | --- | --- |
+| `ARTIFACT_SERVER_OIDC_DIRECTORY_PROVIDER` | `identity.oidcDirectoryProvider` | `keycloak`. This is the only provider. The chart sets it for you. |
+| `ARTIFACT_SERVER_OIDC_DIRECTORY_CLIENT_ID` | `identity.oidcDirectoryClientId` | The client that the sync signs in as. |
+| `ARTIFACT_SERVER_OIDC_DIRECTORY_CLIENT_SECRET` or `_FILE` | `secret.keys.oidcDirectoryClientSecret` | The client secret. |
+
+The issuer must have the form `<base>/realms/<realm>`. Create a separate client for the sync:
+
+1. Create an OpenID Connect client, for example `artifact-server-directory`. Turn on **Client authentication** and **Service accounts roles**. Turn off the standard flow and direct access grants.
+2. In **Service account roles**, assign only the `realm-management` roles `view-users` and `query-groups`.
+3. Store the client secret in a secret file or in the Kubernetes Secret.
+
+One sync pass reads all configured groups before it changes anything. Then it admits, restores, changes roles, and deactivates people that no configured group lists. It never removes the last active administrator or the local administrator, and counts them as `retained`. It prints one JSON line with the counts.
+
+<Aside type="caution" title="A failed read changes nothing">
+The pass stops with a non-zero exit and changes nothing when a configured group is missing or has no members, when a request fails, times out, or redirects, when pages repeat, or when no enabled user with a verified email remains. If a group is really empty, remove it from the configuration.
+</Aside>
+
+On Kubernetes, setting `identity.oidcDirectoryClientId` adds the `<release>-sync-directory` CronJob. It runs every ten minutes by default (`directorySync.schedule`) and never overlaps. Only this CronJob receives the directory client secret. It uses one PostgreSQL connection, so add one to `configuration.postgresConnectionBudget`.

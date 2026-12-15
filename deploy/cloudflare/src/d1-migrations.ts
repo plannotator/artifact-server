@@ -8,7 +8,7 @@ import {defaultGitHistoryMaximumCopiedFiles} from
   "../../../src/git-history/git-history-capability.js";
 
 /** D1 schema revision required by the Cloudflare runtime. */
-export const requiredD1SchemaVersion = 11;
+export const requiredD1SchemaVersion = 12;
 
 /** SQL literal list of every action kind the ledger accepts. */
 const actionKindList = [
@@ -622,7 +622,10 @@ export async function migrateD1(
     await widenRegisteredAgentsIfNeeded(database);
     await addArtifactSearchNameIfMissing(database);
     await addStagedUploadGrantIfMissing(database);
+    // Review mode rebuilds idempotency_records and carries over a restricted
+    // flag that is already there; the owner migration adds what is missing.
     await addArtifactReviewModeIfMissing(database);
+    await addArtifactOwnerIfMissing(database);
   }
   await database.batch([
     database.prepare(`
@@ -652,6 +655,63 @@ async function addStagedUploadGrantIfMissing(database: D1Database): Promise<void
   await database.prepare(
     "ALTER TABLE staged_uploads ADD COLUMN grant_digest TEXT",
   ).run();
+}
+
+/** The saved restricted flag on retry snapshots, added after the table exists. */
+function idempotencyRestrictedColumnSql(table: string): string {
+  return `ALTER TABLE ${table} ADD COLUMN restricted INTEGER NOT NULL DEFAULT 0 CHECK (restricted IN (0, 1))`;
+}
+
+function hasColumn(
+  columns: {readonly results: readonly {name: string}[]},
+  name: string,
+): boolean {
+  return columns.results.some((column) => column.name === name);
+}
+
+/**
+ * Record artifact owners and the restricted flag, backfilling owners from the
+ * version 1 publisher. Kept out of the shared schema statements for the same
+ * reason as the dispatch marker: an index over a column an older database lacks
+ * would fail the whole schema batch.
+ */
+async function addArtifactOwnerIfMissing(database: D1Database): Promise<void> {
+  const artifactColumns = await database.prepare("PRAGMA table_info(artifacts)")
+    .all<{name: string}>();
+  const idempotencyColumns = await database
+    .prepare("PRAGMA table_info(idempotency_records)")
+    .all<{name: string}>();
+  const statements: D1PreparedStatement[] = [];
+  if (!hasColumn(artifactColumns, "owner_principal_id")) {
+    statements.push(database.prepare(
+      "ALTER TABLE artifacts ADD COLUMN owner_principal_id TEXT",
+    ));
+  }
+  if (!hasColumn(artifactColumns, "restricted")) {
+    statements.push(database.prepare(
+      "ALTER TABLE artifacts ADD COLUMN restricted INTEGER NOT NULL DEFAULT 0 CHECK (restricted IN (0, 1))",
+    ));
+  }
+  if (!hasColumn(idempotencyColumns, "restricted")) {
+    statements.push(database.prepare(
+      idempotencyRestrictedColumnSql("idempotency_records"),
+    ));
+  }
+  statements.push(
+    database.prepare(`
+      UPDATE artifacts
+      SET owner_principal_id = (
+        SELECT versions.publisher_principal_id FROM versions
+        WHERE versions.artifact_id = artifacts.id AND versions.number = 1
+      )
+      WHERE owner_principal_id IS NULL
+    `),
+    database.prepare(`
+      CREATE INDEX IF NOT EXISTS artifacts_project_owner_active_created
+        ON artifacts (project_id, owner_principal_id, deleted_at, created_at, id)
+    `),
+  );
+  await database.batch(statements);
 }
 
 async function addArtifactSearchNameIfMissing(
@@ -796,14 +856,31 @@ async function widenRegisteredAgentsIfNeeded(
   );
 }
 
-/** Upgrade saved artifact defaults and retry snapshots in one atomic batch. */
+/**
+ * Upgrade saved artifact defaults and retry snapshots in one atomic batch.
+ *
+ * The rebuild copies `idempotency_records` through a fixed column list. A
+ * database that recorded the restricted flag before it gained review modes
+ * (the owner change was first deployed as D1 revision 10, before the
+ * review-mode revision existed) keeps that column and its values: dropping it
+ * would turn every saved restricted replay into a signed-in-members one, and
+ * the owner migration would then add the column back with every flag at 0.
+ */
 async function addArtifactReviewModeIfMissing(database: D1Database): Promise<void> {
   const artifactColumns = await database.prepare("PRAGMA table_info(artifacts)").all<{name: string}>();
   const idempotencyColumns = await database.prepare("PRAGMA table_info(idempotency_records)").all<{name: string}>();
-  const hasArtifactMode = artifactColumns.results.some((column) => column.name === "review_mode");
-  const hasSavedMode = idempotencyColumns.results.some((column) => column.name === "review_mode");
+  const hasArtifactMode = hasColumn(artifactColumns, "review_mode");
+  const hasSavedMode = hasColumn(idempotencyColumns, "review_mode");
   if (hasArtifactMode && hasSavedMode) return;
   const savedMode = hasSavedMode ? "review_mode" : "'annotate'";
+  // Added the same way the owner migration adds it, so the rebuilt table's
+  // schema matches a database that never went through this rebuild.
+  const savedRestriction = hasColumn(idempotencyColumns, "restricted")
+    ? {
+      add: [idempotencyRestrictedColumnSql("idempotency_records_review_mode")],
+      column: ", restricted",
+    }
+    : {add: [], column: ""};
   const statements = [
     ...(hasArtifactMode ? [] : ["ALTER TABLE artifacts ADD COLUMN review_mode TEXT NOT NULL DEFAULT 'annotate' CHECK (review_mode IN ('annotate', 'interact'))"]),
     `CREATE TABLE idempotency_records_review_mode (
@@ -819,9 +896,13 @@ async function addArtifactReviewModeIfMissing(database: D1Database): Promise<voi
       created_at TEXT NOT NULL,
       PRIMARY KEY (project_id, idempotency_key)
     )`,
-    `INSERT INTO idempotency_records_review_mode
+    ...savedRestriction.add,
+    `INSERT INTO idempotency_records_review_mode (
+        project_id, idempotency_key, input_digest, artifact_id, version_id,
+        operation, access_setting, tags_json, review_mode, created_at${savedRestriction.column}
+      )
       SELECT project_id, idempotency_key, input_digest, artifact_id, version_id,
-        operation, access_setting, tags_json, ${savedMode}, created_at
+        operation, access_setting, tags_json, ${savedMode}, created_at${savedRestriction.column}
       FROM idempotency_records`,
     "DROP TABLE idempotency_records",
     "ALTER TABLE idempotency_records_review_mode RENAME TO idempotency_records",

@@ -169,6 +169,7 @@ const maximumJsonRequestBytes = 1_500_000;
 const accessSettingSchema = z.enum([
   accessSettings.accountRequired,
   accessSettings.publicLink,
+  accessSettings.restricted,
 ]);
 const artifactTagsSchema = z.array(z.string()).default([]);
 const projectIdSchema = z.string().trim().min(1).max(200);
@@ -249,7 +250,12 @@ const restoreVersionSchema = z.object({
 });
 const changeAccessSchema = z.object({
   accessSetting: accessSettingSchema,
+  expectedAccessSetting: accessSettingSchema.optional(),
   expectedCurrentVersionId: z.string().min(1).max(200),
+});
+const transferOwnershipSchema = z.object({
+  expectedCurrentVersionId: z.string().min(1).max(200),
+  ownerPrincipalId: z.string().trim().min(1).max(200),
 });
 const changeTagsSchema = z.object({
   expectedCurrentVersionId: z.string().min(1).max(200),
@@ -1121,14 +1127,19 @@ export function createHttpApp(
   });
 
   app.get("/api/v1/members", async (context) => {
-    const members = await runHttpApplicationEffect(
+    const listed = await runHttpApplicationEffect(
       context,
       dependencies,
       InstallationAccessService.use((access) =>
-        access.listMembers(context.get("principal"))
+        access.listMembers(context.get("principal")).pipe(
+          Effect.map((members) => ({
+            members,
+            membershipSource: access.membershipSource,
+          })),
+        )
       ),
     );
-    return context.json({members});
+    return context.json(listed);
   });
 
   app.post("/api/v1/members", boundedJsonBody, async (context) => {
@@ -2198,6 +2209,7 @@ export function createHttpApp(
         ArtifactManagementService.use((management) =>
           management.changeAccess({
             accessSetting: body.accessSetting,
+            expectedAccessSetting: body.expectedAccessSetting,
             artifactId: context.req.param("artifactId"),
             expectedCurrentVersionId: body.expectedCurrentVersionId,
             idempotencyKey: requiredIdempotencyKey(
@@ -2214,10 +2226,39 @@ export function createHttpApp(
           dependencies.contentDomain,
           state,
         ),
-        warning: body.accessSetting === accessSettings.accountRequired
+        warning: body.accessSetting !== accessSettings.publicLink
           ? "New public requests are blocked. Copies already downloaded or cached outside Artifact Server cannot be recalled."
           : null,
       });
+    },
+  );
+
+  app.put(
+    "/api/v1/artifacts/:artifactId/owner",
+    boundedJsonBody,
+    async (context) => {
+      const body = transferOwnershipSchema.parse(await context.req.json());
+      const state = await runHttpApplicationEffect(
+        context,
+        dependencies,
+        ArtifactManagementService.use((management) =>
+          management.transferOwnership({
+            artifactId: context.req.param("artifactId"),
+            expectedCurrentVersionId: body.expectedCurrentVersionId,
+            idempotencyKey: requiredIdempotencyKey(
+              context.req.header("idempotency-key"),
+            ),
+            ownerPrincipalId: body.ownerPrincipalId,
+            principal: context.get("principal"),
+            projectId: requestedProjectId(context),
+          })
+        ),
+      );
+      return context.json(artifactStateResponse(
+        responseApplicationUrl(context, dependencies),
+        dependencies.contentDomain,
+        state,
+      ));
     },
   );
 
