@@ -4425,6 +4425,20 @@ requirements:
     depends_on: [OPS-003, OPS-004, DEP-005, DEP-006]
     evidence: []
 
+  - id: OPS-012
+    kind: security
+    behavior: An external-storage process on Amazon RDS can authenticate to Postgres with an IAM authentication token that it signs for each new connection, so no long-lived database password exists, and it refuses any configuration that could send a token without TLS or sign it for a different host or user than it connects to.
+    owner: operations
+    source: {file: phase-6-packaging.md, anchor: aws-rds-iam-database-authentication}
+    acceptance:
+      behavior: {id: OPS-012-B, description: "Rotate the credential a Postgres role accepts while the process runs and observe that every new connection authenticates with the token source's latest value, including after the open connection is dropped."}
+      failure: {id: OPS-012-F, description: "A token that cannot be signed fails startup before any connection, a rejected token fails the first connection without echoing the token, and a URL that carries a password is refused without echoing it."}
+    deployments: [single_server, kubernetes, aws]
+    status: implementing
+    proof_gap: Configuration validation (password in URL, missing user, TLS off, host, port, user and password overrides, region), the local token signature shape, and pool behavior against a real Postgres are tested. No test connects to a real Amazon RDS instance with an IAM token, because a local Postgres cannot verify an AWS signature; that evidence needs a live AWS run. Helm chart rendering for the new values is checked by hand and is not part of the static chart gate.
+    depends_on: [OPS-003, DEP-006]
+    evidence: []
+
   - id: REL-001
     kind: release_gate
     behavior: The local-owner first-release mode includes automatic credential-free browser access, one-process offline operation, single-file and complete-site publishing, immutable versions, comparisons, restore, two read settings, HTTP, MCP, the artifact route of the Artifact Server skill, and browser isolation. Optional Git history is deferred and is not a first-release gate.

@@ -7,7 +7,8 @@ const repositoryRoot = path.resolve(import.meta.dirname, "../..");
 
 const providerImports = [
   {
-    allowedPath: /^src\/storage\/s3-/u,
+    // The S3 adapter, and the one adapter that signs Amazon RDS IAM tokens for Postgres.
+    allowedPath: /^src\/storage\/(?:s3-|postgres-rds-iam-signer\.ts$)/u,
     specifier: "@aws-sdk/",
   },
   {
@@ -38,6 +39,16 @@ describe("object-storage provider boundary", () => {
       "src/storage/s3-provider.ts",
       'import {S3Client} from "@aws-sdk/client-s3";',
     )).toEqual([]);
+    expect(providerBoundaryViolations(
+      "src/storage/postgres-rds-iam-signer.ts",
+      'import {Signer} from "@aws-sdk/rds-signer";',
+    )).toEqual([]);
+    expect(providerBoundaryViolations(
+      "src/storage/postgres-database.ts",
+      'import {Signer} from "@aws-sdk/rds-signer";',
+    )).toEqual([
+      "src/storage/postgres-database.ts: @aws-sdk/",
+    ]);
   });
 });
 

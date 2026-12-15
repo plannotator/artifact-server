@@ -1,13 +1,21 @@
 import * as PgClient from "@effect/sql-pg/PgClient";
 import {
   Effect,
+  Layer,
   ManagedRuntime,
+  Redacted,
   Schema,
-  type Redacted,
+  type Duration,
 } from "effect";
 import {SqlClient} from "effect/unstable/sql/SqlClient";
 import type {SqlError} from "effect/unstable/sql/SqlError";
 
+import {
+  makeRdsIamPasswordSource,
+  RdsIamAuthenticationError,
+  type RdsIamTokenGenerator,
+} from "./postgres-iam-auth.js";
+import {createRdsIamTokenGenerator} from "./postgres-rds-iam-signer.js";
 import {
   readPostgresMigrationStatus,
   runPostgresMigrations,
@@ -16,12 +24,31 @@ import {
 
 type PostgresRuntime = ManagedRuntime.ManagedRuntime<
   PgClient.PgClient | SqlClient,
-  SqlError
+  SqlError | RdsIamAuthenticationError
 >;
+
+/**
+ * How the pool authenticates. With `password`, the URL carries the password.
+ * With `rds-iam`, an IAM authentication token is signed and used as the
+ * password of every new connection, and the URL must carry none.
+ */
+export type PostgresAuthentication =
+  | {readonly kind: "password"}
+  | {
+    readonly kind: "rds-iam";
+    /** Signs a token. Defaults to the AWS default credential provider chain. */
+    readonly generateToken?: RdsIamTokenGenerator;
+    /** AWS region of the RDS instance. */
+    readonly region: string;
+    /** How often a fresh token is signed. Defaults to five minutes. */
+    readonly refreshInterval?: Duration.Input;
+  };
 
 /** Configuration for one process-local Postgres pool. */
 export interface PostgresDatabaseConfig {
   readonly applicationName?: string;
+  /** Defaults to password authentication through the URL. */
+  readonly authentication?: PostgresAuthentication | undefined;
   readonly maxConnections?: number;
   readonly url: Redacted.Redacted;
 }
@@ -80,13 +107,9 @@ export class PostgresDatabase {
   static async inspect(
     config: PostgresDatabaseConfig,
   ): Promise<PostgresDatabase> {
-    const runtime: PostgresRuntime = ManagedRuntime.make(PgClient.layer({
-      applicationName: config.applicationName ?? "artifact-server-inspection",
-      connectTimeout: "10 seconds",
-      idleTimeout: "30 seconds",
-      maxConnections: config.maxConnections ?? 1,
-      url: config.url,
-    }));
+    const runtime: PostgresRuntime = ManagedRuntime.make(
+      postgresClientLayer(config),
+    );
     try {
       await runtime.context();
       return new PostgresDatabase(runtime);
@@ -122,6 +145,77 @@ export class PostgresDatabase {
   close(): Promise<void> {
     return this.#runtime.dispose();
   }
+}
+
+function postgresClientLayer(
+  config: PostgresDatabaseConfig,
+): Layer.Layer<
+  PgClient.PgClient | SqlClient,
+  SqlError | RdsIamAuthenticationError
+> {
+  const pool = {
+    applicationName: config.applicationName ?? "artifact-server-inspection",
+    connectTimeout: "10 seconds",
+    idleTimeout: "30 seconds",
+    maxConnections: config.maxConnections ?? 1,
+    url: config.url,
+  } as const;
+  const iam = config.authentication;
+  if (iam === undefined || iam.kind === "password") {
+    return PgClient.layer(pool);
+  }
+  return Layer.unwrap(Effect.gen(function*() {
+    const target = yield* rdsIamTargetFromUrl(config.url, iam.region);
+    const source = yield* makeRdsIamPasswordSource({
+      generateToken: iam.generateToken ?? createRdsIamTokenGenerator(target),
+      refreshInterval: iam.refreshInterval,
+    });
+    // The pool resolves its configuration for every new connection, so a
+    // getter hands each connection the latest token.
+    return PgClient.layer({
+      ...pool,
+      get password() {
+        return source.current();
+      },
+    });
+  }));
+}
+
+function rdsIamTargetFromUrl(
+  url: Redacted.Redacted,
+  region: string,
+): Effect.Effect<
+  {
+    readonly hostname: string;
+    readonly port: number;
+    readonly region: string;
+    readonly username: string;
+  },
+  RdsIamAuthenticationError
+> {
+  return Effect.try({
+    try: () => {
+      const parsed = new URL(Redacted.value(url));
+      const username = decodeURIComponent(parsed.username);
+      if (parsed.hostname === "" || username === "") {
+        throw new Error("The URL must name a host and a database user.");
+      }
+      if (parsed.password !== "") {
+        throw new Error("The URL must not contain a password.");
+      }
+      return {
+        hostname: parsed.hostname,
+        port: parsed.port === "" ? 5432 : Number(parsed.port),
+        region,
+        username,
+      };
+    },
+    catch: (cause) => new RdsIamAuthenticationError({
+      message: `The database URL cannot be used with RDS IAM authentication: ${
+        cause instanceof Error ? cause.message : "invalid URL"
+      }`,
+    }),
+  });
 }
 
 function assertCompatibleMigrationStatus(status: PostgresMigrationStatus): void {

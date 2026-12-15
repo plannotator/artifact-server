@@ -29,7 +29,10 @@ import {
 } from "../observability/application-observability.js";
 import {createApplicationLayer} from "../local/create-local-application-layer.js";
 import {PostgresArtifactRepository} from "../storage/postgres-artifact-repository.js";
-import {PostgresDatabase} from "../storage/postgres-database.js";
+import {
+  PostgresDatabase,
+  type PostgresAuthentication,
+} from "../storage/postgres-database.js";
 import {PostgresIdentityRepository} from "../storage/postgres-identity-repository.js";
 import type {
   ObjectStorageProvider,
@@ -82,6 +85,8 @@ export interface ExternalStorageRuntimeConfig {
   readonly clock?: Clock;
   readonly completedRequestLogSampleRate?: number;
   readonly contentDomain: string;
+  /** Defaults to password authentication through the database URL. */
+  readonly databaseAuthentication?: PostgresAuthentication;
   readonly databaseUrl: Redacted.Redacted;
   readonly externalApiBearerVerifier?: BearerCredentialVerifier;
   readonly externalMcpBearerVerifier?: BearerCredentialVerifier;
@@ -130,6 +135,7 @@ export async function createExternalStorageRuntime(
   );
   const database = await PostgresDatabase.open({
     applicationName: `artifact-server:${config.installationId}`,
+    authentication: config.databaseAuthentication,
     maxConnections: config.postgresMaxConnections ?? 10,
     url: config.databaseUrl,
   }, "validate");
