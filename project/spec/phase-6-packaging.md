@@ -269,6 +269,22 @@ Startup rejects:
 Configuration changes require a process restart. No package claims dynamic
 configuration reload in this phase.
 
+### AWS RDS IAM database authentication
+
+An external-storage process on Amazon RDS or Aurora PostgreSQL can authenticate
+with `ARTIFACT_SERVER_DATABASE_AUTH=rds-iam` instead of a database password.
+Password authentication through the database URL stays the default.
+
+- The process signs an IAM token locally with the AWS default credential chain
+  and uses the latest token as the password of every new connection.
+- Startup fails before any connection when the first token cannot be signed. A
+  later signing failure keeps the previous token until it expires.
+- The database URL must name the host and user and request TLS. A password, or a
+  query parameter that overrides the host, port, user, or password, is refused.
+- The token region comes from the RDS endpoint host name. A custom DNS name
+  takes it from `AWS_REGION`, then `AWS_DEFAULT_REGION`.
+- Errors and logs never contain the token.
+
 ## Migrations and upgrades
 
 Compact mode runs SQLite migrations before it opens the HTTP listener because
