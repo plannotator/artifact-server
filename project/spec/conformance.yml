@@ -2908,6 +2908,20 @@ requirements:
         run: project/evidence/html-fragment-navigation-browser.json
         recorded_at: "2026-12-07T23:37:54.642Z"
 
+  - id: CMT-023
+    kind: behavior
+    behavior: HTML Review previews render the pages an artifact embeds from its own version, while every embedded page stays inside the opaque-origin sandbox and other origins stay blocked.
+    owner: artifact-comments
+    source: {file: artifact-comments-spec.md, anchor: html-embedded-pages}
+    acceptance:
+      behavior: {id: CMT-023-B, description: "Open a multi-file artifact whose entry page embeds its own pages with eager, lazy, and script-created iframes, and observe each page, its relative image, and its own nested page render without a Content Security Policy refusal."}
+      failure: {id: CMT-023-F, description: "An embedded page keeps an opaque origin with no cookie, storage, parent, top-navigation, or application API access, and frames that name the application origin or another origin are refused."}
+    deployments: *all
+    status: implementing
+    proof_gap: Local Chromium browser tests prove rendering and isolation. Durable evidence, Firefox, WebKit, and team-deployment runs remain unrecorded.
+    depends_on: [CMT-014]
+    evidence: []
+
   - id: ADM-001
     kind: behavior
     behavior: Artifact Server ships one canonical React application for Review and settings, plus the isolated Review frame; every former application route redirects to the equivalent canonical destination without serving or loading a legacy application bundle.

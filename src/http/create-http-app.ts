@@ -4293,6 +4293,9 @@ function reviewFrameContentSecurityPolicy(contentDomain: string): string {
     "font-src * data:",
     "media-src * data: blob:",
     `connect-src ${contentSources}`,
+    // An artifact can embed its own pages. They load from the content host and
+    // inherit the sandbox, so they stay opaque-origin documents.
+    `frame-src ${contentSources}`,
     "frame-ancestors 'self'",
   ].join("; ");
 }

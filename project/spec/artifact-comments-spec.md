@@ -327,6 +327,19 @@ their authored behavior. The preview preserves stored artifact bytes, relative
 resource resolution, the frame Content Security Policy, and the opaque-origin
 sandbox.
 
+### HTML embedded pages
+
+An HTML artifact can embed its own pages with `<iframe>`. Review loads them from
+the content host, including lazy, script-created, and deeper nested frames. The
+frame Content Security Policy permits only content hosts as frame sources, the
+same hosts it already permits for scripts, styles, and requests. Every embedded
+page inherits the opaque-origin sandbox. Pages from the application origin or
+any other origin stay blocked.
+
+The same rule lets an ordinary link open another page of the artifact inside the
+preview in Interact mode. Review still names the file it opened, and comments
+cannot be anchored to the linked page until the reader selects that file.
+
 ### Review route resolution
 
 The project, artifact, and version named in a Review URL are authoritative. The
