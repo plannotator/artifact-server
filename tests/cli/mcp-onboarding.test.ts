@@ -545,6 +545,18 @@ function runCli(
 }
 
 function readProcessCommand(pid: number): Promise<string> {
+  // Slim Linux images ship without ps, so read the arguments that ps would
+  // print from /proc. Other platforms, such as macOS, have no /proc.
+  if (process.platform === "linux") {
+    return readFile(path.join("/proc", String(pid), "cmdline"), "utf8")
+      .then((contents) => {
+        const commandLine = contents.replaceAll("\0", " ").trimEnd();
+        if (commandLine === "") {
+          throw new Error(`Process ${pid} has no command line to read.`);
+        }
+        return commandLine;
+      });
+  }
   return new Promise((resolve, reject) => {
     const child = spawn("ps", ["-p", String(pid), "-o", "command="], {
       stdio: ["ignore", "pipe", "pipe"],
