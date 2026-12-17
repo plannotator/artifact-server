@@ -231,6 +231,8 @@
       "required": ["enabled", "activeDeadlineSeconds", "backoffLimit"],
       "properties": {
         "enabled": {"type": "boolean"},
+        "serviceAccountName": {"type": "string"},
+        "affinity": {"type": "object"},
         "activeDeadlineSeconds": {"type": "integer", "minimum": 10, "maximum": 3600},
         "backoffLimit": {"type": "integer", "minimum": 0, "maximum": 10}
       }
@@ -249,6 +251,7 @@
       ],
       "properties": {
         "enabled": {"type": "boolean"},
+        "affinity": {"type": "object"},
         "schedule": {"type": "string", "minLength": 1},
         "batchSize": {"type": "integer", "minimum": 1, "maximum": 1000},
         "concurrency": {"type": "integer", "minimum": 1, "maximum": 32},
@@ -262,6 +265,7 @@
       "additionalProperties": false,
       "required": ["schedule", "activeDeadlineSeconds", "backoffLimit"],
       "properties": {
+        "affinity": {"type": "object"},
         "schedule": {"type": "string", "minLength": 1},
         "activeDeadlineSeconds": {"type": "integer", "minimum": 10, "maximum": 3600},
         "backoffLimit": {"type": "integer", "minimum": 0, "maximum": 10}

@@ -289,3 +289,19 @@ CronJob receives its settings and secret; serving pods never do.
   value: {{ .Values.identity.workosIssuer | quote }}
 {{- end }}
 {{- end -}}
+
+{{/*
+Placement for pods that are not the serving Deployment (migration Job, CronJobs, chart test).
+Takes (list <root context> [<affinity>]). nodeSelector, tolerations, and priorityClassName follow the
+Deployment, because they decide which nodes a pod may run on at all. Affinity does not: it is usually written
+against the serving pods' own labels, which these pods share, so each workload sets its own.
+*/}}
+{{- define "artifact-server.batchPlacement" -}}
+{{- $root := index . 0 -}}
+{{- $placement := dict -}}
+{{- with $root.Values.priorityClassName }}{{- $_ := set $placement "priorityClassName" . }}{{- end -}}
+{{- with $root.Values.nodeSelector }}{{- $_ := set $placement "nodeSelector" . }}{{- end -}}
+{{- with $root.Values.tolerations }}{{- $_ := set $placement "tolerations" . }}{{- end -}}
+{{- if gt (len .) 1 }}{{- with index . 1 }}{{- $_ := set $placement "affinity" . }}{{- end }}{{- end -}}
+{{- if $placement }}{{- toYaml $placement -}}{{- end -}}
+{{- end -}}

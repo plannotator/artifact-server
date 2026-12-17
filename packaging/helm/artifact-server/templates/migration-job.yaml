@@ -21,6 +21,9 @@ spec:
         app.kubernetes.io/component: migration
     spec:
       restartPolicy: Never
+      {{- with .Values.migration.serviceAccountName }}
+      serviceAccountName: {{ . | quote }}
+      {{- end }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:
@@ -28,6 +31,9 @@ spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with include "artifact-server.batchPlacement" (list . .Values.migration.affinity) }}
+      {{- . | nindent 6 }}
       {{- end }}
       containers:
         - name: migrate

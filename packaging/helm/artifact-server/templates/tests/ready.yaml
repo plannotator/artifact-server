@@ -19,6 +19,9 @@ spec:
   imagePullSecrets:
     {{- toYaml . | nindent 4 }}
   {{- end }}
+  {{- with include "artifact-server.batchPlacement" (list .) }}
+  {{- . | nindent 2 }}
+  {{- end }}
   containers:
     - name: ready
       image: {{ include "artifact-server.image" . | quote }}
