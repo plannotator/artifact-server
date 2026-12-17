@@ -62,7 +62,7 @@ helm template artifact-server "$artifactserver_chart" \
   --set secret.keys.workosApiKey=workos-api-key | \
   assert_admission_environment workos
 
-for artifactserver_kubernetes_version in 1.34.0 1.35.0 1.36.0; do
+for artifactserver_kubernetes_version in 1.34.0 1.35.0 1.36.0 1.37.0; do
   helm template artifact-server "$artifactserver_chart" \
     --kube-version "$artifactserver_kubernetes_version" \
     "${artifactserver_values[@]}" >/dev/null
