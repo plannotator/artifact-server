@@ -83,6 +83,19 @@ The pre-install and pre-upgrade migration Job must succeed before the
 Deployment changes. Successful migration Jobs are removed. Failed Jobs remain
 for inspection and are removed before the next Helm attempt.
 
+The migration Job runs as the namespace's default service account unless you set
+`migration.serviceAccountName`. Set it when the Job needs the same cloud
+identity as the server, for example with `configuration.postgresAuth: rds-iam`
+(see [Migration Job identity](#migration-job-identity)). The migration Job, the
+cleanup and directory-sync CronJobs, and the chart test pod follow the
+Deployment's `nodeSelector`, `tolerations`, and `priorityClassName`, so a
+cluster that keeps workloads on a tainted node pool can schedule them. They do
+not inherit `affinity`: an affinity written for the serving pods, such as
+anti-affinity against their labels, would also match these pods because they
+share the selector labels, and could leave a migration Pending. Set
+`migration.affinity`, `cleanup.affinity`, or `directorySync.affinity` for a
+workload that needs one.
+
 The chart also creates a `CronJob` that runs one bounded expired-staging cleanup
 pass every 15 minutes. It uses the same image, Secret, service account, workload
 identity, Postgres database, and object-store configuration as the application.
@@ -111,7 +124,36 @@ isolation.
 Static S3 keys are optional. For a cloud workload identity, leave both S3 key
 names empty, add the provider annotations under `serviceAccount.annotations`,
 and set `serviceAccount.automountServiceAccountToken` only when that identity
-mechanism requires the projected Kubernetes token.
+mechanism requires the projected Kubernetes token. The migration Job needs
+that identity too whenever it talks to something that requires one; see
+[Migration Job identity](#migration-job-identity).
+
+## Migration Job identity
+
+The serving Deployment and both CronJobs run as the release's service account
+(`serviceAccount.name`, or the generated name). The migration Job does not by
+default, so a cloud identity bound to that service account (EKS Pod Identity,
+IRSA, GKE Workload Identity) does not reach it. That matters with
+`configuration.postgresAuth: rds-iam`: the Job connects to the database before
+the Deployment does, so without the identity it cannot sign a token and the
+install or upgrade fails before any server starts.
+
+Set `migration.serviceAccountName` to the serving service account:
+
+```yaml
+migration:
+  serviceAccountName: artifact-server
+```
+
+The default is empty, not the release's service account, because of when the
+Job runs. Helm and Argo CD run a `pre-install` hook before they create the
+release's other resources, so with `serviceAccount.create: true` the service
+account does not exist yet on the first install, and a Job that names it cannot
+start a pod. Upgrades are not affected, because the service account already
+exists. For a first install, either create the service account and its identity
+binding beforehand and set `serviceAccount.create: false`, or install once with
+`migration.serviceAccountName` unset and set it from the next release on. The
+second route only works with password authentication; `rds-iam` needs the first.
 
 ## RDS IAM database authentication
 
@@ -152,7 +194,9 @@ Before you switch, do all of the following:
   allows `rds-db:connect` on
   `arn:aws:rds-db:<region>:<account>:dbuser:<db-resource-id>/<database-user>`.
   The pod gets its credentials from the AWS default provider chain, the same
-  way it does for S3 under [Workload identity](#workload-identity).
+  way it does for S3 under [Workload identity](#workload-identity). The
+  migration Job connects too, so give it the same identity with
+  `migration.serviceAccountName` ([Migration Job identity](#migration-job-identity)).
 - Trust the RDS certificate authority. The release image ships the Amazon RDS
   global CA bundle at `/usr/local/share/ca-certificates/aws-rds-global-bundle.pem`;
   set `NODE_EXTRA_CA_CERTS` to that path if your chart values or image do not.

@@ -32,6 +32,9 @@ spec:
           imagePullSecrets:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          {{- with include "artifact-server.batchPlacement" (list . .Values.directorySync.affinity) }}
+          {{- . | nindent 10 }}
+          {{- end }}
           containers:
             - name: sync-directory
               image: {{ include "artifact-server.image" . | quote }}
