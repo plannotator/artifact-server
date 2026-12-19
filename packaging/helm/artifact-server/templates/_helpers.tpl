@@ -60,6 +60,9 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if ne $hasAccessKey $hasSecretKey -}}
 {{- fail "secret.keys.s3AccessKeyId and secret.keys.s3SecretAccessKey must be configured together" -}}
 {{- end -}}
+{{- if and (eq .Values.configuration.objectStorage.provider "gcs") $hasAccessKey -}}
+{{- fail "secret.keys.s3AccessKeyId and secret.keys.s3SecretAccessKey must be empty when configuration.objectStorage.provider is gcs" -}}
+{{- end -}}
 {{- $hasWorkosClient := ne .Values.identity.workosClientId "" -}}
 {{- $hasWorkosIssuer := ne .Values.identity.workosIssuer "" -}}
 {{- $hasWorkosKey := ne .Values.secret.keys.workosApiKey "" -}}
@@ -203,7 +206,7 @@ CronJob receives its settings and secret; serving pods never do.
 - name: ARTIFACT_SERVER_ORIGIN
   value: {{ .Values.configuration.applicationOrigin | quote }}
 - name: ARTIFACT_SERVER_OBJECT_STORAGE_PROVIDER
-  value: "s3"
+  value: {{ .Values.configuration.objectStorage.provider | quote }}
 - name: ARTIFACT_SERVER_POSTGRES_MAX_CONNECTIONS
   value: {{ .Values.configuration.postgresPoolSize | quote }}
 - name: ARTIFACT_SERVER_READINESS_WITHDRAWAL_MS
@@ -212,12 +215,19 @@ CronJob receives its settings and secret; serving pods never do.
   value: {{ .Values.configuration.requestLogSampleRate | quote }}
 - name: ARTIFACT_SERVER_SESSION_LIFETIME_HOURS
   value: {{ .Values.configuration.sessionLifetimeHours | quote }}
+{{- if eq .Values.configuration.objectStorage.provider "s3" }}
 - name: ARTIFACT_SERVER_S3_BUCKET
   value: {{ .Values.configuration.s3.bucket | quote }}
 - name: ARTIFACT_SERVER_S3_FORCE_PATH_STYLE
   value: {{ .Values.configuration.s3.forcePathStyle | quote }}
 - name: ARTIFACT_SERVER_S3_REGION
   value: {{ .Values.configuration.s3.region | quote }}
+{{- else }}
+- name: ARTIFACT_SERVER_GCS_BUCKET
+  value: {{ .Values.configuration.gcs.bucket | quote }}
+- name: ARTIFACT_SERVER_GCS_PROJECT_ID
+  value: {{ .Values.configuration.gcs.projectId | quote }}
+{{- end }}
 - name: ARTIFACT_SERVER_SHUTDOWN_DEADLINE_MS
   value: {{ .Values.configuration.shutdownDeadlineMilliseconds | quote }}
 - name: ARTIFACT_SERVER_STAGING_CLEANUP_BATCH_SIZE
@@ -228,7 +238,7 @@ CronJob receives its settings and secret; serving pods never do.
   value: "external"
 - name: ARTIFACT_SERVER_STAGING_CLEANUP_SETTLE_DELAY_MS
   value: {{ .Values.cleanup.settleDelayMilliseconds | quote }}
-{{- if .Values.configuration.s3.endpoint }}
+{{- if and (eq .Values.configuration.objectStorage.provider "s3") .Values.configuration.s3.endpoint }}
 - name: ARTIFACT_SERVER_S3_ENDPOINT
   value: {{ .Values.configuration.s3.endpoint | quote }}
 {{- end }}
