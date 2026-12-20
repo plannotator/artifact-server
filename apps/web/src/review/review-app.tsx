@@ -482,6 +482,16 @@ function ArtifactReview({
   const outsideResults = details !== null && selectedIndex < 0
     && !catalog.loading && catalog.error === null;
   const filteredOut = outsideResults && catalog.constrained && catalog.nextCursor === null;
+  const titleArtifactName = details?.artifact.name ?? selectedItem?.artifact.name ?? null;
+  const titleProjectName = selectedProject?.name ?? null;
+
+  useEffect(() => {
+    const previousTitle = document.title;
+    document.title = reviewDocumentTitle(titleArtifactName, titleProjectName);
+    return () => {
+      document.title = previousTitle;
+    };
+  }, [titleArtifactName, titleProjectName]);
 
   useEffect(() => {
     if (selectedArtifactId === null || projectId === "") {
@@ -2068,6 +2078,12 @@ function readInitialTheme(): ReviewTheme {
   } catch {
     return "moon";
   }
+}
+
+/** Name the browser tab after the open artifact and its project so Review tabs can be told apart. */
+function reviewDocumentTitle(artifactName: string | null, projectName: string | null): string {
+  const place = [artifactName, projectName].filter((part) => part !== null && part !== "").join(" · ");
+  return place === "" ? "Artifact Server" : `${place} — Artifact Server`;
 }
 
 function reviewPreviewKind(

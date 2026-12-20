@@ -3055,6 +3055,20 @@ requirements:
         run: project/evidence/browser.json
         recorded_at: "2026-08-26T03:02:41.357Z"
 
+  - id: ADM-008
+    kind: behavior
+    behavior: Review titles its browser tab with the open artifact's name and its project's name, falls back to the project name or the product name when either is unknown, and restores the previous title when Review unmounts.
+    owner: web-application
+    source: {file: single-application-administration-spec.md, anchor: browser-tab-title}
+    acceptance:
+      behavior: {id: ADM-008-B, description: "Open Review on a project, observe the tab title name the selected artifact and project, follow a selection change to another artifact, and name only the project when it has no artifact open."}
+      failure: {id: ADM-008-F, description: "An artifact whose document sets its own title by markup and script cannot change the tab title, an artifact name containing markup appears literally, and an unknown project keeps the plain product title."}
+    deployments: *all
+    status: implementing
+    proof_gap: Local Chromium browser tests prove the title and its fallbacks. Durable evidence and team-deployment runs remain unrecorded.
+    depends_on: [ADM-001]
+    evidence: []
+
   - id: DSP-001
     kind: behavior
     behavior: An agent registers itself with one upsert on its connection key within its own principal, listing derives whether it is connected from its claim polling, and a stale agent row is removed without touching dispatch history.
