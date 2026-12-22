@@ -330,6 +330,23 @@
 
 }
 
+.landing-copy-fallback p {
+  color: var(--nb-danger);
+  font-size: 0.875rem;
+}
+
+.landing-copy-fallback textarea {
+  width: 100%;
+  margin-top: 0.5rem;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--nb-border-strong);
+  background: var(--nb-card);
+  color: var(--nb-foreground);
+  font-family: var(--nb-font-mono);
+  font-size: 0.8125rem;
+  resize: vertical;
+}
+
 /* Hero: the full-screen review — artifact canvas plus the open comment panel. */
 .artifact-window {
   position: relative;
