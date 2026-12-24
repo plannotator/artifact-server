@@ -369,6 +369,43 @@ expect_render_failure "podLabels cannot replace the chart-owned label" \
   "${artifactserver_values[@]}" \
   --set-string podLabels.app\\.kubernetes\\.io/component=other
 
+artifactserver_gcs_values=(
+  --set "image.digest=$artifactserver_digest"
+  --set "configuration.installationId=static-verification"
+  --set "configuration.bootstrapAdministratorEmail=admin@example.test"
+  --set "configuration.applicationOrigin=https://artifacts.example.test"
+  --set "configuration.contentDomain=content.example.net"
+  --set "configuration.objectStorage.provider=gcs"
+  --set "configuration.gcs.bucket=artifact-server-static-verification"
+  --set "configuration.gcs.projectId=example-gcp-project"
+  --set "identity.oidcClientId=artifact-server"
+  --set "identity.oidcIssuer=https://idp.example.test"
+  --set "secret.name=artifact-server-runtime"
+)
+
+helm lint "$artifactserver_chart" --strict "${artifactserver_gcs_values[@]}"
+
+artifactserver_gcs_rendered=$(helm template artifact-server "$artifactserver_chart" \
+  --kube-version 1.36.0 \
+  "${artifactserver_gcs_values[@]}")
+if [[ "$artifactserver_gcs_rendered" != *'ARTIFACT_SERVER_OBJECT_STORAGE_PROVIDER'* ||
+  "$artifactserver_gcs_rendered" != *'value: "gcs"'* ||
+  "$artifactserver_gcs_rendered" != *'ARTIFACT_SERVER_GCS_BUCKET'* ||
+  "$artifactserver_gcs_rendered" != *'ARTIFACT_SERVER_GCS_PROJECT_ID'* ||
+  "$artifactserver_gcs_rendered" == *'ARTIFACT_SERVER_S3_BUCKET'* ]]; then
+  echo "Helm did not render native GCS object storage environment variables." >&2
+  exit 1
+fi
+
+expect_render_failure "secret.keys.s3AccessKeyId and secret.keys.s3SecretAccessKey must be empty when configuration.objectStorage.provider is gcs" \
+  "${artifactserver_gcs_values[@]}" \
+  --set secret.keys.s3AccessKeyId=s3-access-key-id \
+  --set secret.keys.s3SecretAccessKey=s3-secret-access-key
+
+expect_render_failure "gcs" \
+  "${artifactserver_gcs_values[@]}" \
+  --set configuration.gcs.bucket=
+
 mkdir -p -- "$artifactserver_repository/release"
 helm package "$artifactserver_chart" \
   --destination "$artifactserver_repository/release" >/dev/null

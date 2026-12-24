@@ -67,7 +67,9 @@
         "readinessWithdrawalMilliseconds",
         "sessionLifetimeHours",
         "shutdownDeadlineMilliseconds",
-        "s3"
+        "objectStorage",
+        "s3",
+        "gcs"
       ],
       "properties": {
         "installationId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$"},
@@ -86,14 +88,42 @@
           "additionalProperties": false,
           "required": ["bucket", "region", "endpoint", "forcePathStyle"],
           "properties": {
-            "bucket": {"type": "string", "minLength": 3},
-            "region": {"type": "string", "minLength": 1},
+            "bucket": {"type": "string"},
+            "region": {"type": "string"},
             "endpoint": {
               "type": "string",
               "oneOf": [{"const": ""}, {"pattern": "^https?://[^\\s]+$"}]
             },
             "forcePathStyle": {"type": "boolean"}
           }
+        },
+        "objectStorage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["provider"],
+          "properties": {
+            "provider": {"enum": ["s3", "gcs"]}
+          }
+        },
+        "gcs": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["bucket", "projectId"],
+          "properties": {
+            "bucket": {"type": "string"},
+            "projectId": {"type": "string"}
+          }
+        }
+      },
+      "if": {"properties": {"objectStorage": {"properties": {"provider": {"const": "gcs"}}}}},
+      "then": {
+        "properties": {
+          "gcs": {"properties": {"bucket": {"minLength": 3}, "projectId": {"minLength": 1}}}
+        }
+      },
+      "else": {
+        "properties": {
+          "s3": {"properties": {"bucket": {"minLength": 3}, "region": {"minLength": 1}}}
         }
       }
     },

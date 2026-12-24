@@ -27,11 +27,17 @@ configuration:
   readinessWithdrawalMilliseconds: 1000
   sessionLifetimeHours: 12
   shutdownDeadlineMilliseconds: 10000
+  objectStorage:
+    # s3 | gcs. gcs takes credentials from the provider chain (Workload Identity).
+    provider: s3
   s3:
     bucket: ""
     region: ""
     endpoint: ""
     forcePathStyle: false
+  gcs:
+    bucket: ""
+    projectId: ""
 
 secret:
   name: ""
