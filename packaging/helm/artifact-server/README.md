@@ -7,7 +7,7 @@ already exist.
 ## Supported versions
 
 - Helm 4.2.x is the release baseline.
-- Kubernetes 1.34, 1.35, and 1.36 are supported by this chart version.
+- Kubernetes 1.34, 1.35, 1.36, and 1.37 are supported by this chart version.
 - The chart uses stable chart API `v2`. Chart API `v3` is still experimental.
 
 The chart may render with other versions, but that is not a support claim.
