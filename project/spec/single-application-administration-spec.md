@@ -77,6 +77,19 @@ On a narrow viewport, settings navigation becomes a disclosure or menu above
 the page. It must not create horizontal overflow or compress a data table below
 its usable width; tables may scroll inside their own region.
 
+### Browser tab title
+
+Review names its browser tab after what it shows, so a reviewer with several
+Review tabs open can tell them apart:
+
+- with an artifact open: `<artifact name> · <project name> — Artifact Server`;
+- with a project and no artifact open: `<project name> — Artifact Server`;
+- with no known project: `Artifact Server`.
+
+A part that is not known yet is left out. Names are shown as plain text. The
+artifact's own document title, set from inside the isolated Review frame, never
+changes the tab title. Leaving Review restores the previous title.
+
 ## Project settings
 
 ### Project list
