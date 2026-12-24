@@ -150,6 +150,85 @@ if [[ -n "$artifactserver_pods_without_pull_secrets" ]]; then
   exit 1
 fi
 
+# The migration Job, the CronJobs, and the chart test pod follow the Deployment's nodeSelector, tolerations, and
+# priorityClassName but never its affinity, and only the migration Job can name its own service account.
+assert_batch_pod_placement() {
+  node --input-type=module -e '
+    import assert from "node:assert/strict";
+    import {readFileSync, realpathSync} from "node:fs";
+    import {createRequire} from "node:module";
+    const require = createRequire(realpathSync(`${process.argv[2]}/deploy/cloudflare/node_modules/wrangler/package.json`));
+    const {parseAllDocuments} = require("yaml");
+    const documents = parseAllDocuments(readFileSync(0, "utf8")).map((document) => document.toJS());
+    const podSpec = (document) => document.kind === "CronJob" ? document.spec.jobTemplate.spec.template.spec :
+      document.kind === "Pod" ? document.spec : document.spec.template.spec;
+    const find = (kind, name) => documents.find((document) => document.kind === kind && document.metadata.name === name);
+    const deployment = podSpec(find("Deployment", "artifact-server"));
+    const batch = {
+      migration: podSpec(find("Job", "artifact-server-migrate")),
+      cleanup: podSpec(find("CronJob", "artifact-server-cleanup-staging")),
+      directorySync: podSpec(find("CronJob", "artifact-server-sync-directory")),
+      test: podSpec(find("Pod", "artifact-server-test-ready")),
+    };
+    const mode = process.argv[1];
+    for (const [name, spec] of Object.entries(batch)) {
+      if (mode === "default") {
+        for (const key of ["nodeSelector", "tolerations", "priorityClassName", "affinity"]) {
+          assert.equal(spec[key], undefined, `${name} must not set ${key} by default`);
+        }
+        continue;
+      }
+      assert.deepEqual(spec.nodeSelector, {pool: "general"}, `${name} nodeSelector`);
+      assert.deepEqual(spec.tolerations, deployment.tolerations, `${name} tolerations`);
+      assert.equal(spec.priorityClassName, "batch-ok", `${name} priorityClassName`);
+      const pool = spec.affinity?.nodeAffinity?.requiredDuringSchedulingIgnoredDuringExecution
+        ?.nodeSelectorTerms?.[0]?.matchExpressions?.[0]?.values?.[0];
+      assert.equal(spec.affinity?.podAntiAffinity, undefined, `${name} must not inherit the Deployment affinity`);
+      assert.equal(pool, {migration: "migrate", cleanup: "cleanup", directorySync: "sync", test: undefined}[name],
+        `${name} affinity`);
+    }
+    assert.ok(deployment.affinity.podAntiAffinity, "the Deployment keeps its own affinity");
+    assert.equal(batch.migration.serviceAccountName, mode === "default" ? undefined : "artifact-server");
+    for (const name of ["cleanup", "directorySync"]) {
+      assert.equal(batch[name].serviceAccountName, "artifact-server", `${name} service account`);
+    }
+  ' "$1" "$artifactserver_repository"
+}
+
+artifactserver_batch_directory_sync=(
+  --set identity.oidcIssuer=https://idp.example.test/realms/main
+  --set 'identity.oidcMemberGroups={artifact-users}'
+  --set identity.oidcDirectoryClientId=artifact-server-directory
+  --set secret.keys.oidcDirectoryClientSecret=oidc-directory-client-secret
+  --set configuration.postgresConnectionBudget=23
+)
+helm template artifact-server "$artifactserver_chart" \
+  --kube-version 1.36.0 \
+  "${artifactserver_values[@]}" \
+  "${artifactserver_batch_directory_sync[@]}" \
+  --set 'affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey=kubernetes.io/hostname' | \
+  assert_batch_pod_placement default
+helm template artifact-server "$artifactserver_chart" \
+  --kube-version 1.36.0 \
+  "${artifactserver_values[@]}" \
+  "${artifactserver_batch_directory_sync[@]}" \
+  --set nodeSelector.pool=general \
+  --set priorityClassName=batch-ok \
+  --set 'tolerations[0].key=dedicated' --set 'tolerations[0].operator=Equal' \
+  --set 'tolerations[0].value=apps' --set 'tolerations[0].effect=NoSchedule' \
+  --set 'affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey=kubernetes.io/hostname' \
+  --set migration.serviceAccountName=artifact-server \
+  --set 'migration.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key=pool' \
+  --set 'migration.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].operator=In' \
+  --set 'migration.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].values[0]=migrate' \
+  --set 'cleanup.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key=pool' \
+  --set 'cleanup.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].operator=In' \
+  --set 'cleanup.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].values[0]=cleanup' \
+  --set 'directorySync.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key=pool' \
+  --set 'directorySync.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].operator=In' \
+  --set 'directorySync.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].values[0]=sync' | \
+  assert_batch_pod_placement configured
+
 expect_render_failure() {
   local artifactserver_expected=$1
   shift

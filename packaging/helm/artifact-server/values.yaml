@@ -130,6 +130,11 @@ topologySpread:
   topologyKey: kubernetes.io/hostname
   whenUnsatisfiable: ScheduleAnyway
 
+# nodeSelector, tolerations, and priorityClassName apply to the serving Deployment and also to the migration Job,
+# the CronJobs, and the chart test pod, so every pod of the release can run on the same nodes. Affinity applies to
+# the Deployment only; the Job and CronJobs have their own `affinity` below, because an affinity written for the
+# serving pods (for example anti-affinity against their labels) would also match these pods, which share the
+# selector labels, and could leave a migration Pending.
 nodeSelector: {}
 tolerations: []
 affinity: {}
@@ -137,11 +142,19 @@ priorityClassName: ""
 
 migration:
   enabled: true
+  # Service account of the migration Job. Empty uses the namespace's default service account, which has no cloud
+  # identity. Set it to the serving service account (the name from serviceAccount.name, or the generated one) when
+  # the Job needs the same identity as the server, for example with postgresAuth: rds-iam. The service account must
+  # already exist: Helm and Argo CD run this hook before they create the release's own resources, so with
+  # serviceAccount.create: true it only exists from the second release on. See "Migration Job identity" in the README.
+  serviceAccountName: ""
+  affinity: {}
   activeDeadlineSeconds: 300
   backoffLimit: 0
 
 cleanup:
   enabled: true
+  affinity: {}
   schedule: "*/15 * * * *"
   batchSize: 100
   concurrency: 4
@@ -152,6 +165,7 @@ cleanup:
 # Runs `maintenance sync-directory --once` when identity.oidcDirectoryClientId
 # is set.
 directorySync:
+  affinity: {}
   schedule: "*/10 * * * *"
   activeDeadlineSeconds: 300
   backoffLimit: 0
