@@ -1,3 +1,4 @@
+import { installDownloadLinks } from "./download-links.ts";
 import { installFragmentLinks } from "./fragment-links.ts";
 
 /**
@@ -36,7 +37,9 @@ function withResolvedDocumentResources(html: string, baseHref: string): string {
   const parsed = new DOMParser().parseFromString(html, "text/html");
   const base = parsed.createElement("base");
   base.href = baseHref;
-  parsed.head.prepend(base);
+  const downloads = parsed.createElement("script");
+  downloads.textContent = `(${installDownloadLinks.toString()})();`;
+  parsed.head.prepend(base, downloads);
   for (const [selector, attribute] of resourceUrlAttributes) {
     for (const element of parsed.querySelectorAll(selector)) {
       const value = element.getAttribute(attribute);

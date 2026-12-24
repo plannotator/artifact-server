@@ -9,6 +9,7 @@ import { z } from "zod";
 
 import { withBaseHref } from "./base-href.ts";
 import {
+  downloadHrefSchema,
   hostMessageSchema,
   reviewAnchorFrom,
   reviewLinkSchema,
@@ -156,6 +157,30 @@ export function ReviewFrame(): React.ReactNode {
     }
     return () => {
       window.removeEventListener("message", onMessage);
+    };
+  }, [send]);
+
+  // Each HTML document gets its own Review frame. Only the first port
+  // from its direct sandbox belongs to the bootstrap, before authored code.
+  useEffect(() => {
+    let port: MessagePort | undefined;
+    const connect = (event: MessageEvent<unknown>): void => {
+      if (port || event.origin !== "null" || event.data !== "as-review-downloads") return;
+      if (event.source !== document.querySelector("iframe")?.contentWindow) return;
+      port = event.ports[0];
+      if (!port) return;
+      port.addEventListener("message", (request: MessageEvent<unknown>) => {
+        const href = downloadHrefSchema.safeParse(request.data);
+        if (href.success && navigator.userActivation.isActive) {
+          send({href: href.data, type: "as-review-download", v: reviewProtocolVersion});
+        }
+      });
+      port.start();
+    };
+    window.addEventListener("message", connect);
+    return () => {
+      window.removeEventListener("message", connect);
+      port?.close();
     };
   }, [send]);
 

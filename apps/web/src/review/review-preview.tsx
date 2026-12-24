@@ -247,10 +247,37 @@ function HtmlPreview({
   return (
     <ReviewDocumentFrame
       bindings={bindings}
+      onDownload={(href) => downloadLinkedFile(href, previewDocument.baseHref, version)}
       previewDocument={previewDocument}
       title={`${version.version.artifactId} version ${version.version.number}`}
     />
   );
+}
+
+/** Resolve against the original lease base, never an artifact-controlled base or API URL. */
+function downloadLinkedFile(href: string, baseHref: string | null, version: ArtifactVersion): void {
+  const value = href.trim();
+  if (baseHref === null || !value || /^(?:[?#]|\/\/|[a-z][a-z\d+.-]*:)/iu.test(value)) return;
+  if (value.includes("\\") || /%2f|%5c/iu.test(value)) return;
+  let path: string;
+  try {
+    const base = new URL(baseHref);
+    // A virtual directory keeps traversal above the version root detectable.
+    const root = "/version/";
+    base.pathname = root + (value.startsWith("/") ? "" : base.pathname.slice(1));
+    const url = new URL(value.startsWith("/") ? `.${value}` : value, base);
+    if (url.origin !== base.origin || !url.pathname.startsWith(root)) return;
+    path = decodeURIComponent(url.pathname.slice(root.length));
+  } catch {
+    return;
+  }
+  const file = version.manifest.entries.find((candidate) => candidate.path === path);
+  if (!file) return;
+  const {projectId, artifactId, id} = version.version;
+  const anchor = document.createElement("a");
+  anchor.download = "";
+  anchor.href = api.versionFileUrl(projectId, artifactId, id, file.path);
+  anchor.click();
 }
 
 function documentBaseUrl(versionBaseUrl: string, entryPath: string): string {

@@ -161,8 +161,15 @@ export function isOpenableUrl(value: string): boolean {
   }
 }
 
+export const downloadHrefSchema = z.string().min(1).max(4096);
+
 /** Every message the review frame sends back to the host. */
 export const frameMessageSchema = z.discriminatedUnion("type", [
+  z.object({
+    href: downloadHrefSchema,
+    type: z.literal("as-review-download"),
+    v: versionSchema,
+  }).strict(),
   z.object({
     type: z.literal("as-review-ready"),
     v: versionSchema,
