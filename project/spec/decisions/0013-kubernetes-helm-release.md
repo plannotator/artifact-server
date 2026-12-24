@@ -81,7 +81,7 @@ customers already run differently in every cluster.
 ## Verification
 
 The static gate uses pinned Helm 4.2 tooling to lint, package, and render the
-chart for Kubernetes 1.34, 1.35, and 1.36. It fails on mutable release images,
+chart for Kubernetes 1.34, 1.35, 1.36, and 1.37. It fails on mutable release images,
 ordinary-value credentials, incomplete S3 credentials, invalid drain timing,
 and incomplete ingress TLS configuration.
 
@@ -96,3 +96,12 @@ chart, and compares stable IDs, records, pointers, manifests, and bytes.
 The test records Helm, Kubernetes, kind, image revision, startup, rollout,
 replacement, and bounded read measurements. The numbers are regression
 baselines, not production capacity claims.
+
+## Amendment: Kubernetes 1.37
+
+The supported window now also includes Kubernetes 1.37, added deliberately as
+this decision requires. The chart's `kubeVersion` constraint admits 1.37, and
+the static gate renders the chart for 1.34, 1.35, 1.36, and 1.37. The release
+gate is unchanged: it still runs in the pinned Kubernetes 1.36 kind cluster, so
+1.37 has static-rendering coverage here and no runtime baseline of its own.
+Kubernetes 1.34 stays in the window until the maintainers choose to drop it.
