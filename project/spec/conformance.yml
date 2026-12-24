@@ -1,6 +1,6 @@
 version: 1
 product: Artifact Server
-updated: "2026-12-13"
+updated: "2026-12-24"
 evidence_root: "../.."
 
 source:
@@ -2921,6 +2921,25 @@ requirements:
     proof_gap: Local Chromium browser tests prove rendering and isolation. Durable evidence, Firefox, WebKit, and team-deployment runs remain unrecorded.
     depends_on: [CMT-014]
     evidence: []
+
+  - id: CMT-024
+    kind: behavior
+    behavior: In Interact mode, activating a bundled HTML download link saves the original file from the displayed version without navigating the preview or granting the sandbox download permission.
+    owner: artifact-comments
+    source: {file: artifact-comments-spec.md, anchor: html-download-links}
+    acceptance:
+      behavior: {id: CMT-024-B, description: "Click PDF and Word download links in a historical HTML preview and verify the exact version, filenames, bytes, and unchanged Review and preview URLs."}
+      failure: {id: CMT-024-F, description: "Reject synthetic clicks, forged messages, canceled and modified clicks, unsafe URLs, and missing files. Keep the sandbox opaque and preserve annotation selection."}
+    deployments: *all
+    status: behavior_verified
+    proof_gap: Local Chromium evidence covers both download types and hostile cases. Firefox, WebKit, and team deployments remain unverified.
+    depends_on: [CMT-014, CMT-018, CMT-021]
+    evidence:
+      - deployment: local
+        tests: [CMT-024-B, CMT-024-F]
+        result: pass
+        run: project/evidence/html-download-links-browser.json
+        recorded_at: "2026-12-24T11:22:03.312Z"
 
   - id: ADM-001
     kind: behavior

@@ -83,6 +83,7 @@ export async function versionLeaseBase(
 export function ReviewDocumentFrame({
   bindings,
   linkRelay = false,
+  onDownload,
   onOpenLink,
   previewDocument,
   suspended = false,
@@ -90,6 +91,7 @@ export function ReviewDocumentFrame({
 }: {
   readonly bindings: ReviewFrameBindings;
   readonly linkRelay?: boolean;
+  readonly onDownload?: (href: string) => void;
   readonly onOpenLink?: (link: ReviewLink) => void;
   readonly previewDocument: PreviewDocument | null;
   readonly suspended?: boolean;
@@ -140,6 +142,10 @@ export function ReviewDocumentFrame({
         onUnanchoredChange(message.threadIds);
         return;
       }
+      if (message.type === "as-review-download") {
+        if (initialisedRef.current && !annotateModeActive && !suspended) onDownload?.(message.href);
+        return;
+      }
       if (message.type === "as-review-open-link") {
         if (linkRelay && !suspended) onOpenLink?.(message.link);
         return;
@@ -161,10 +167,12 @@ export function ReviewDocumentFrame({
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [
+    annotateModeActive,
     annotations,
     entryPath,
     linkRelay,
     onAnnotateModeChange,
+    onDownload,
     onOpenLink,
     onSelectAnnotation,
     onSelectionChange,

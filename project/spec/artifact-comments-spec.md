@@ -322,10 +322,23 @@ artifact work. Encoded fragments and keyboard activation work; an empty or
 `top` fragment returns to the top. Missing or malformed targets change only the
 fragment and cannot navigate to the injected resource base URL. Authored
 element and document click cancellation and Annotate mode retain ownership of
-their gestures. Modified clicks, downloads, and other browsing targets retain
-their authored behavior. The preview preserves stored artifact bytes, relative
+their gestures. The fragment handler skips modified clicks, downloads, and
+other browsing targets. The preview preserves stored artifact bytes, relative
 resource resolution, the frame Content Security Policy, and the opaque-origin
 sandbox.
+
+### HTML download links
+
+In Interact mode, activating an HTML `<a download>` link to a relative or
+root-relative file downloads that file from the displayed immutable version.
+Review resolves the path against the HTML file’s directory and checks the
+version manifest. The signed-in application downloads the original bytes
+under the saved filename, even for files that normally display inline.
+
+The preview keeps its opaque origin and cannot initiate downloads directly.
+Synthetic clicks, forged messages, canceled clicks, and links outside the
+version cannot start a download through Review. Annotate mode keeps the
+click for selection. Ordinary links and raw content are unchanged.
 
 ### HTML embedded pages
 
