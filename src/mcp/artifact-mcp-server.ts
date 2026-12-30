@@ -293,6 +293,9 @@ async function collectCursorPages<T>(
 }
 const mailboxAgentNameSchema = z.string().trim().min(1).max(120);
 const mailboxDispatchIdSchema = z.string().min(1).max(200);
+const mailboxFailureReasonSchema = z.string().trim().min(1)
+  .max(maximumDispatchFailureReasonCharacters);
+const mailboxOperationSchema = z.enum(["claim", "delivered", "failed", "list"]);
 const mailboxAnchorSchema = z.object({originalText: z.string()}).loose();
 const mailboxAgentSchema = z.object({
   capabilities: z.object({
@@ -783,14 +786,14 @@ export function createArtifactMcpServer(
       title: "Set project Git history",
       description:
         "Enable or disable optional derived Git history for one project. Enabling requires the current estimate to be confirmed.",
-      inputSchema: z.discriminatedUnion("enabled", [
-        z.object({enabled: z.literal(false), projectId: projectIdSchema}).strict(),
-        z.object({
-          confirmEstimate: z.literal(true),
-          enabled: z.literal(true),
-          projectId: projectIdSchema,
-        }).strict(),
-      ]),
+      inputSchema: z.object({
+        confirmEstimate: z.literal(true).optional().describe("Required when enabling. Omit when disabling."),
+        enabled: z.boolean(),
+        projectId: projectIdSchema,
+      }).strict().refine(
+        ({enabled, confirmEstimate}) => enabled === (confirmEstimate === true),
+        "Set confirmEstimate to true when enabling Git history and omit it when disabling.",
+      ),
       outputSchema: z.object({
         gitHistory: projectGitHistorySettingSchema,
       }).strict(),
@@ -2158,7 +2161,14 @@ export function createArtifactMcpServer(
       title: "Agent dispatch inbox",
       description:
         "This caller's mailbox for annotation bundles a reviewer dispatched to it. list registers the caller as a passive mailbox-tier agent and shows its queued dispatches; claim takes the oldest queued dispatch and returns the rendered bundle message; delivered and failed report the outcome of a claimed dispatch. After reporting delivered, address every thread in the bundle: comment_reply with what you did, then comment_resolve.",
-      inputSchema: z.discriminatedUnion("operation", [
+      // Advertise one object to clients that reject top-level unions, then
+      // enforce the exact fields and defaults for the selected operation.
+      inputSchema: z.object({
+        agentName: mailboxAgentNameSchema.nullable().optional().describe("Optional for list and claim only."),
+        dispatchId: mailboxDispatchIdSchema.optional().describe("Required for delivered and failed only."),
+        operation: mailboxOperationSchema,
+        reason: mailboxFailureReasonSchema.optional().describe("Required for failed only."),
+      }).strict().pipe(z.discriminatedUnion("operation", [
         z.object({
           agentName: mailboxAgentNameSchema.nullable().default(null),
           operation: z.literal("list"),
@@ -2174,15 +2184,14 @@ export function createArtifactMcpServer(
         z.object({
           dispatchId: mailboxDispatchIdSchema,
           operation: z.literal("failed"),
-          reason: z.string().trim().min(1)
-            .max(maximumDispatchFailureReasonCharacters),
+          reason: mailboxFailureReasonSchema,
         }).strict(),
-      ]),
+      ])),
       outputSchema: z.object({
         agent: mailboxAgentSchema,
         claimed: mailboxClaimSchema.nullable(),
         inbox: z.array(mailboxInboxItemSchema).nullable(),
-        operation: z.enum(["claim", "delivered", "failed", "list"]),
+        operation: mailboxOperationSchema,
         report: mailboxReportSchema.nullable(),
       }).strict(),
       annotations: additiveWriteAnnotations,
