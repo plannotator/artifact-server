@@ -321,6 +321,49 @@ describe("modern MCP HTTP", () => {
       expect(officialTools.tools.map(({name}) => name)).toEqual(
         tools.map(({name}) => name),
       );
+      // A single top-level union can cause a client to reject the entire catalog.
+      for (const {name, inputSchema} of officialTools.tools) {
+        expect.soft(inputSchema, name).not.toHaveProperty("anyOf");
+        expect.soft(inputSchema, name).not.toHaveProperty("oneOf");
+      }
+      const inputs = new Map(officialTools.tools.map(({name, inputSchema}) =>
+        [name, inputSchema] as const
+      ));
+      expect(inputs.get("dispatch_inbox")).toMatchObject({
+        properties: {
+          agentName: expect.anything(),
+          dispatchId: {type: "string"},
+          operation: {enum: expect.arrayContaining(["list", "claim", "delivered", "failed"])},
+          reason: {type: "string"},
+        },
+        required: ["operation"],
+        type: "object",
+      });
+      expect(inputs.get("project_set_git_history")).toMatchObject({
+        properties: {
+          confirmEstimate: {const: true},
+          enabled: {type: "boolean"},
+          projectId: {type: "string"},
+        },
+        required: ["enabled", "projectId"],
+        type: "object",
+      });
+      const invalidInputs = [
+        {name: "dispatch_inbox", arguments: {operation: "claim", dispatchId: "extra"}},
+        {name: "dispatch_inbox", arguments: {operation: "delivered"}},
+        {name: "dispatch_inbox", arguments: {operation: "failed", dispatchId: "missing-reason"}},
+        {name: "project_set_git_history", arguments: {enabled: true, projectId: "prj_default"}},
+        {name: "project_set_git_history", arguments: {enabled: false, projectId: "prj_default", confirmEstimate: true}},
+      ];
+      const rejected = await Promise.all(invalidInputs.map((invocation) =>
+        officialClient.callTool(invocation)
+      ));
+      for (const result of rejected) {
+        expect(result).toMatchObject({
+          content: [{text: expect.stringContaining("Input validation error")}],
+          isError: true,
+        });
+      }
       const officialCapabilities = await officialClient.callTool({
         arguments: {},
         name: "artifact_capabilities",
