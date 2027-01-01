@@ -518,9 +518,12 @@ const workingDispatchCandidateRowSchema = z.object({
   threadIdsJson: z.string(),
 });
 const clearableThreadRowSchema = z.object({
-  dispatchState: agentDispatchStateSchema.nullable(),
   id: z.string(),
   versionId: z.string(),
+});
+const dispatchedThreadRowSchema = z.object({
+  dispatchState: agentDispatchStateSchema,
+  id: z.string(),
 });
 
 interface PageResult<Item> {
@@ -2700,17 +2703,14 @@ export class PostgresArtifactRepository implements
       const sql = yield* SqlClient;
       return yield* sql.withTransaction(Effect.gen({self: this}, function*() {
         const rows = yield* sql.unsafe<object>(
-          `SELECT thread.id AS "id", thread.version_id AS "versionId",
-             dispatch.state AS "dispatchState"
+          `SELECT thread.id AS "id", thread.version_id AS "versionId"
            FROM comment_threads thread
-           LEFT JOIN agent_dispatches dispatch
-             ON dispatch.id = thread.dispatch_id
            WHERE thread.installation_id = $1 AND thread.project_id = $2
              AND thread.artifact_id = $3
              AND ($4::text IS NULL OR thread.version_id = $4)
              AND ($5::text = 'all' OR thread.state = 'resolved')
            ORDER BY thread.created_at ASC, thread.id ASC
-           FOR UPDATE OF thread`,
+           FOR UPDATE`,
           [
             installationId,
             command.projectId,
@@ -2719,13 +2719,32 @@ export class PostgresArtifactRepository implements
             command.scope,
           ],
         );
+        const threads = z.array(clearableThreadRowSchema).parse(rows);
+        if (threads.length === 0) return {deleted: 0, skippedDispatched: 0};
+        // Joining the dispatch into the locking read would miss a send that
+        // committed while that read waited for its threads. A statement that
+        // starts after the locks are held sees every such send.
+        const dispatchRows = yield* sql.unsafe<object>(
+          `SELECT thread.id AS "id", dispatch.state AS "dispatchState"
+           FROM comment_threads thread
+           JOIN agent_dispatches dispatch
+             ON dispatch.installation_id = thread.installation_id
+             AND dispatch.id = thread.dispatch_id
+           WHERE thread.installation_id = $1 AND thread.id = ANY($2::text[])`,
+          [installationId, threads.map(({id}) => id)],
+        );
+        const heldThreadIds = new Set(
+          z.array(dispatchedThreadRowSchema).parse(dispatchRows)
+            .filter(({dispatchState}) => dispatchHoldsCommentThread(dispatchState))
+            .map(({id}) => id),
+        );
         let deleted = 0;
         let skippedDispatched = 0;
-        for (const row of z.array(clearableThreadRowSchema).parse(rows)) {
+        for (const row of threads) {
           // Clearing never yanks work out from under an agent: a thread held
           // by a queued, claimed, or delivered dispatch stays, and the caller
           // learns how many did.
-          if (dispatchHoldsCommentThread(row.dispatchState)) {
+          if (heldThreadIds.has(row.id)) {
             skippedDispatched += 1;
             continue;
           }

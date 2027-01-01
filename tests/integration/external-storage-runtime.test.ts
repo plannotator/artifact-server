@@ -2993,7 +2993,164 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
       await server.stop();
     }
   });
+
+  test("external-storage foundation: a Postgres clear keeps the comments that a concurrent send took first", async () => {
+    expect.hasAssertions();
+    const race = await startDispatchRace(environment, "clear-after-send");
+    try {
+      // Nothing to delete is an answer, not an error.
+      expect(await race.clear()).toEqual({
+        body: {deleted: 0, skippedDispatched: 0},
+        status: 200,
+      });
+      const threadIds = await race.annotate();
+      const [sent, cleared] = await race.whileHeld(threadIds[1], [
+        () => race.send(threadIds),
+        () => race.clear(),
+      ]);
+      expect(sent).toMatchObject({body: {dispatch: {threadIds}}, status: 201});
+      expect(cleared).toEqual({
+        body: {deleted: 0, skippedDispatched: 3},
+        status: 200,
+      });
+    } finally {
+      await race.stop();
+    }
+  });
 });
+
+interface DispatchRaceResponse {
+  readonly body: unknown;
+  readonly status: number;
+}
+
+/** One artifact, one connected agent, and a way to overlap requests on its comments. */
+async function startDispatchRace(
+  environment: IntegrationEnvironment,
+  label: string,
+) {
+  const identity = {
+    apiToken: managedTestKey(`postgres-${label}`),
+    installationId: `postgres-${label}-${randomUUID()}`,
+  };
+  const server = await startInProcessExternalStorageServer(environment, identity);
+  const published = await publishNew(server.baseUrl, identity.apiToken, {
+    content: "<p>dispatch race target</p>",
+    idempotencyKey: `${label}-publish-${randomUUID()}`,
+    name: "Dispatch race target",
+  });
+  const artifactId = published.body.artifact.id;
+  const versionId = published.body.version.id;
+  const database = await PostgresDatabase.open({
+    maxConnections: 2,
+    url: Redacted.make(environment.databaseUrl),
+  }, "validate");
+  const repository = await PostgresArtifactRepository.open(
+    database,
+    identity.installationId,
+  );
+  const registerAgent = async (lastSeenAt: Date): Promise<string> => {
+    const agent = await repository.registerAgent({
+      agentSessionId: null,
+      capabilities: {beacon: false, evidence: "native"},
+      connectionKey: `${label}-${randomUUID()}`,
+      displayName: "race worker",
+      id: `agt_${randomUUID()}`,
+      installationId: identity.installationId,
+      kind: "pi",
+      principalId: managedTestPrincipal(identity.apiToken).principalId,
+      registeredAt: lastSeenAt.toISOString(),
+      workingDirectory: "/work/race-worker",
+    });
+    return agent.id;
+  };
+  const connectedAgentId = await registerAgent(new Date());
+  const post = async (
+    pathname: string,
+    body:
+      | {readonly agentId: string; readonly threadIds: readonly string[]}
+      | {readonly state: "all"},
+  ): Promise<DispatchRaceResponse> => {
+    const response = await fetch(`${server.baseUrl}${pathname}`, {
+      body: JSON.stringify(body),
+      headers: mutationHeaders(identity.apiToken, `${label}-${randomUUID()}`),
+      method: "POST",
+    });
+    return {body: await response.json(), status: response.status};
+  };
+  const annotate = async (body: string): Promise<string> => {
+    const created = await createCommentThread(
+      server.baseUrl,
+      identity.apiToken,
+      {artifactId, versionId},
+      `${label}-thread-${randomUUID()}`,
+      {body, path: "index.html"},
+    );
+    return commentCreationSchema.parse(created.body).thread.id;
+  };
+  return {
+    /** Three open comments, oldest first. */
+    annotate: async () =>
+      [
+        await annotate("First."),
+        await annotate("Second."),
+        await annotate("Third."),
+      ] as const,
+    clear: () =>
+      post(
+        `/api/v1/projects/${defaultProjectId}/artifacts/${artifactId}/comments/clear`,
+        {state: "all"},
+      ),
+    send: (threadIds: readonly string[], agentId = connectedAgentId) =>
+      post("/api/v1/agent-dispatches", {agentId, threadIds}),
+    stop: async () => {
+      await database.close();
+      await server.stop();
+    },
+    /**
+     * Hold one comment's row, start each request once every earlier one waits
+     * for a lock or has answered, and then release the row.
+     */
+    whileHeld: <Response>(
+      threadId: string,
+      requests: readonly (() => Promise<Response>)[],
+    ): Promise<readonly Response[]> =>
+      database.run(Effect.gen(function*() {
+        const sql = yield* SqlClient;
+        const responses = yield* sql.withTransaction(Effect.gen(function*() {
+          yield* sql`SELECT id FROM comment_threads
+            WHERE installation_id = ${identity.installationId}
+              AND id = ${threadId}
+            FOR UPDATE`;
+          const started: Promise<Response>[] = [];
+          let answered = 0;
+          for (const start of requests) {
+            started.push(start().finally(() => {
+              answered += 1;
+            }));
+            yield* Effect.promise(async () => {
+              await expect.poll(
+                async () => answered + await countWaitingBackends(database),
+                {timeout: 10_000},
+              ).toBe(started.length);
+            });
+          }
+          return started;
+        }));
+        return yield* Effect.promise(() => Promise.all(responses));
+      })),
+  };
+}
+
+/** Postgres sessions that wait for a lock another session holds. */
+function countWaitingBackends(database: PostgresDatabase): Promise<number> {
+  return database.run(Effect.gen(function*() {
+    const sql = yield* SqlClient;
+    const rows = yield* sql`SELECT COUNT(DISTINCT pid)::int AS "waiting"
+      FROM pg_locks WHERE NOT granted`;
+    return z.object({waiting: z.number()}).parse(rows[0]).waiting;
+  }));
+}
 
 function readIntegrationEnvironment(): IntegrationEnvironment {
   const accessKey = process.env["ARTIFACT_SERVER_TEST_S3_ACCESS_KEY"];
