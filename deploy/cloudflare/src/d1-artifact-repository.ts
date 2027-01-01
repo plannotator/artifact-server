@@ -475,11 +475,8 @@ const latestDispatchTransitionRowSchema = z.object({
   agentId: z.string(),
   latestAt: z.string().nullable(),
 });
-const clearableThreadRowSchema = z.object({
-  dispatchState: agentDispatchStateSchema.nullable(),
-  id: z.string(),
-  versionId: z.string(),
-});
+const clearableThreadRowSchema = z.object({id: z.string()});
+const heldThreadCountRowSchema = z.object({count: z.number()});
 const agentDispatchRowSchema = z.object({
   addressedAt: z.string().nullable(),
   agentDisplayName: z.string(),
@@ -1292,7 +1289,7 @@ export function createD1ArtifactRepository(
       readonly principalId: string;
     },
     source: string,
-    sourceBindings: readonly string[],
+    sourceBindings: readonly (string | null)[],
   ): D1PreparedStatement => database.prepare(`
     INSERT INTO actions (
       id, project_id, artifact_id, version_id, action, principal_id,
@@ -3532,63 +3529,72 @@ export function createD1ArtifactRepository(
     clearThreads: async (
       command: ClearCommentThreads,
     ): Promise<CommentThreadClearing> => {
-      const listed = await database.prepare(`
-        SELECT t.id, t.version_id AS versionId, d.state AS dispatchState
-        FROM comment_threads t
-        LEFT JOIN agent_dispatches d ON d.id = t.dispatch_id
-        WHERE t.project_id = ? AND t.artifact_id = ?
-          AND (? IS NULL OR t.version_id = ?)
-          AND (? = 'all' OR t.state = 'resolved')
-        ORDER BY t.created_at ASC, t.id ASC
-      `).bind(
+      const scope = `t.project_id = ? AND t.artifact_id = ?
+        AND (? IS NULL OR t.version_id = ?)
+        AND (? = 'all' OR t.state = 'resolved')`;
+      const scopeBindings = [
         command.projectId,
         command.artifactId,
         command.versionId,
         command.versionId,
         command.scope,
-      ).all<object>();
+      ];
+      const held = `EXISTS (
+        SELECT 1 FROM agent_dispatches d
+        WHERE d.id = t.dispatch_id
+          AND d.state IN ('queued', 'claimed', 'delivered')
+      )`;
+      const listed = await database.prepare(`
+        SELECT t.id FROM comment_threads t WHERE ${scope}
+        ORDER BY t.created_at ASC, t.id ASC
+      `).bind(...scopeBindings).all<object>();
       const rows = z.array(clearableThreadRowSchema).parse(listed.results);
-      let skippedDispatched = 0;
-      const deletable: z.infer<typeof clearableThreadRowSchema>[] = [];
-      for (const row of rows) {
-        // Clearing never yanks work out from under an agent: a thread held by
-        // a queued, claimed, or delivered dispatch stays, and the caller
-        // learns how many did.
-        if (dispatchHoldsCommentThread(row.dispatchState)) {
-          skippedDispatched += 1;
-          continue;
-        }
-        deletable.push(row);
-      }
-      if (deletable.length > 0) {
-        // One atomic batch: per thread the ledger action lands first — its
-        // source select still sees the row — then the replies and the thread
-        // go, so no thread ever disappears without its comment_delete action.
-        await database.batch(deletable.flatMap((row) => {
-          const commentAction = commentActionIdentity(row.id);
-          return [
-            commentActionStatement(
-              {
-                action: artifactActionKinds.commentDelete,
-                actionId: commentAction.actionId,
-                authorizedByPrincipalId: command.authorizedByPrincipalId,
-                changedAt: command.clearedAt,
-                idempotencyKey: commentAction.idempotencyKey,
-                principalId: command.principalId,
-              },
-              commentThreadScope,
-              [row.id, command.projectId, command.artifactId],
-            ),
-            database.prepare("DELETE FROM comment_replies WHERE thread_id = ?")
-              .bind(row.id),
-            database.prepare(`
-              DELETE FROM comment_threads
-              WHERE id = ? AND project_id = ? AND artifact_id = ?
-            `).bind(row.id, command.projectId, command.artifactId),
-          ];
-        }));
-      }
-      return {deleted: deletable.length, skippedDispatched};
+      // Clearing never yanks work out from under an agent: a thread held by a
+      // queued, claimed, or delivered dispatch stays, and the caller learns
+      // how many did. A send or a reopen can commit after the listing, so
+      // every statement checks the thread again inside the batch.
+      const clearable =
+        `FROM comment_threads t WHERE t.id = ? AND ${scope} AND NOT ${held}`;
+      // One atomic batch: per thread the ledger action lands first — its
+      // source select still sees the row — then the replies and the thread
+      // go, so no thread ever disappears without its comment_delete action.
+      const statements = rows.map((row) => {
+        const commentAction = commentActionIdentity(row.id);
+        const bindings = [row.id, ...scopeBindings];
+        return [
+          commentActionStatement(
+            {
+              action: artifactActionKinds.commentDelete,
+              actionId: commentAction.actionId,
+              authorizedByPrincipalId: command.authorizedByPrincipalId,
+              changedAt: command.clearedAt,
+              idempotencyKey: commentAction.idempotencyKey,
+              principalId: command.principalId,
+            },
+            clearable,
+            bindings,
+          ),
+          database.prepare(
+            `DELETE FROM comment_replies WHERE thread_id IN (SELECT t.id ${clearable})`,
+          ).bind(...bindings),
+          database.prepare(
+            `DELETE FROM comment_threads WHERE id IN (SELECT t.id ${clearable})`,
+          ).bind(...bindings),
+        ];
+      });
+      const [heldCount, ...results] = await database.batch<object>([
+        database.prepare(
+          `SELECT COUNT(*) AS count FROM comment_threads t WHERE ${scope} AND ${held}`,
+        ).bind(...scopeBindings),
+        ...statements.flat(),
+      ]);
+      // The thread's own delete is the last statement of each group.
+      const deleted = statements.reduce((total, group, index) =>
+        total + (results[(index + 1) * group.length - 1]?.meta.changes ?? 0), 0);
+      return {
+        deleted,
+        skippedDispatched: heldThreadCountRowSchema.parse(heldCount?.results[0]).count,
+      };
     },
     createReply: async (
       command: CreateCommentReply,
